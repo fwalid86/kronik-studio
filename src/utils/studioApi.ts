@@ -1,0 +1,371 @@
+import type {
+  AiImageProviderId,
+  AspectRatioMode,
+  ComicProject,
+  ProviderStatus,
+  TtsProviderId,
+} from '../shared/comicTypes';
+
+async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Permintaan gagal (${res.status}).`);
+  }
+  return data;
+}
+
+export async function fetchProviderCatalog(): Promise<ProviderStatus> {
+  return apiJson<ProviderStatus>('/api/providers');
+}
+
+export async function fetchAllProjects(): Promise<ComicProject[]> {
+  const res = await apiJson<{ projects: ComicProject[] }>('/api/projects');
+  return res.projects;
+}
+
+export async function createProjectOnServer(
+  title: string,
+  aspectRatio: AspectRatioMode,
+  customProject?: ComicProject
+): Promise<ComicProject> {
+  const res = await apiJson<{ project: ComicProject }>('/api/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(customProject ?? { title, aspectRatio }),
+  });
+  return res.project;
+}
+
+export async function saveProjectOnServer(project: ComicProject): Promise<ComicProject> {
+  const res = await apiJson<{ project: ComicProject }>(
+    `/api/projects/${encodeURIComponent(project.id)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(project),
+    }
+  );
+  return res.project;
+}
+
+export interface AssetLibraryItem {
+  filename: string;
+  url: string;
+  size: number;
+  updatedAt: string;
+  folder?: string;
+  tags?: string[];
+  favorite?: boolean;
+  lastUsedAt?: string;
+}
+
+export async function fetchAssetLibrary(): Promise<AssetLibraryItem[]> {
+  const res = await apiJson<{ assets: AssetLibraryItem[] }>('/api/assets');
+  return res.assets;
+}
+
+export async function uploadAssetToLibrary(file: File): Promise<AssetLibraryItem> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await apiJson<{ filename: string; url: string; mimeType: string }>(
+    '/api/assets',
+    { method: 'POST', body: fd }
+  );
+  return { filename: res.filename, url: res.url, size: 0, updatedAt: new Date().toISOString() };
+}
+
+export async function updateAssetMetaOnServer(
+  filename: string,
+  patch: { folder?: string; tags?: string[]; favorite?: boolean; touch?: boolean }
+): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/assets/${encodeURIComponent(filename)}/meta`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAssetFromLibrary(filename: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/assets/${encodeURIComponent(filename)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function deleteProjectOnServer(projectId: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function uploadProjectMedia(
+  projectId: string,
+  file: File
+): Promise<{
+  url: string;
+  filename: string;
+  mimeType: string;
+  durationSec: number;
+}> {
+  const fd = new FormData();
+  fd.append('file', file);
+  return apiJson(`/api/upload/${encodeURIComponent(projectId)}`, {
+    method: 'POST',
+    body: fd,
+  });
+}
+
+export async function generateTtsOnServer(params: {
+  projectId: string;
+  sceneId: string;
+  text: string;
+  provider: TtsProviderId;
+  voice: string;
+  stylePrompt?: string;
+}): Promise<{
+  audioUrl: string;
+  durationSec: number;
+  provider: TtsProviderId;
+  voice: string;
+  wordTimings?: Array<{ word: string; start: number; end: number }>;
+  cached?: boolean;
+  cacheKey?: string;
+  cachedAt?: string;
+}> {
+  return apiJson('/api/tts/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export interface TtsCacheEntryInfo {
+  key: string;
+  provider: TtsProviderId;
+  voice: string;
+  text: string;
+  durationSec: number;
+  bytes: number;
+  createdAt: string;
+  lastUsedAt: string;
+  projectId: string;
+  sceneId: string;
+}
+
+export interface TtsCacheResponse {
+  entries: TtsCacheEntryInfo[];
+  summary: { count: number; bytes: number };
+}
+
+export async function fetchTtsCache(): Promise<TtsCacheResponse> {
+  return apiJson('/api/tts/cache');
+}
+
+export async function deleteTtsCacheEntryOnServer(
+  key: string
+): Promise<TtsCacheResponse & { ok: true }> {
+  return apiJson(`/api/tts/cache/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function clearTtsCacheOnServer(): Promise<
+  TtsCacheResponse & { ok: true; deleted: number }
+> {
+  return apiJson('/api/tts/cache', { method: 'DELETE' });
+}
+
+export async function searchFreeImageOnServer(params: { query: string }): Promise<{ imageUrl: string; candidates?: string[] }> {
+  return apiJson('/api/ai/search-free-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function generateComicImageOnServer(params: {
+  projectId: string;
+  sceneId: string;
+  narrationText: string;
+  customVisualPrompt?: string;
+  stylePrompt: string;
+  aspectRatio: AspectRatioMode;
+  provider: AiImageProviderId;
+}): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  return apiJson('/api/ai/generate-comic', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function generateStoryboardOnServer(params: {
+  topic: string;
+  sceneCount: number;
+}): Promise<{
+  projectTitle: string;
+  scenes: Array<{
+    title: string;
+    yearLocation: string;
+    narrationText: string;
+    comicCaption: string;
+    visualPrompt: string;
+  }>;
+}> {
+  return apiJson('/api/ai/generate-storyboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export type RenderAspectRatio = '9:16' | '16:9' | '1:1';
+
+export type RenderStage =
+  | 'queued'
+  | 'prepare'
+  | 'frames'
+  | 'encoding'
+  | 'done'
+  | 'error'
+  | 'cancelled';
+
+export interface ServerRenderJob {
+  id: string;
+  projectId: string;
+  format: 'mp4' | 'webm';
+  status: 'queued' | 'rendering' | 'encoding' | 'done' | 'error' | 'cancelled';
+  stage: RenderStage;
+  progress: number;
+  message: string;
+  outputUrl?: string;
+  filename?: string;
+  error?: string;
+  outputAspectRatio?: string;
+  etaSec?: number;
+  timings?: Record<string, number>;
+  logUrl?: string;
+  outputPath?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export async function startRenderOnServer(
+  project: ComicProject,
+  format: 'mp4' | 'webm',
+  quality: 'standard' | 'hd' | 'preview',
+  aspectRatio?: RenderAspectRatio,
+  options?: { sceneIndex?: number; includeAudio?: boolean }
+): Promise<ServerRenderJob> {
+  const res = await apiJson<{ job: ServerRenderJob }>('/api/render', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      project,
+      format,
+      quality,
+      aspectRatio,
+      sceneIndex: options?.sceneIndex,
+      includeAudio: options?.includeAudio,
+    }),
+  });
+  return res.job;
+}
+
+export async function revealRenderOutput(
+  jobId: string
+): Promise<{ ok: boolean; folder?: string }> {
+  return apiJson(`/api/render/${encodeURIComponent(jobId)}/reveal`, { method: 'POST' });
+}
+
+export async function fetchTemplates(): Promise<
+  Array<{
+    id: string;
+    name: string;
+    createdAt: string;
+    aspectRatio: AspectRatioMode;
+    sceneCount: number;
+  }>
+> {
+  const res = await apiJson<{
+    templates: Array<{
+      id: string;
+      name: string;
+      createdAt: string;
+      aspectRatio: AspectRatioMode;
+      sceneCount: number;
+    }>;
+  }>('/api/templates');
+  return res.templates;
+}
+
+export async function saveProjectAsTemplate(
+  name: string,
+  project: ComicProject
+): Promise<void> {
+  await apiJson('/api/templates', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, project }),
+  });
+}
+
+export async function fetchTemplateProject(id: string): Promise<ComicProject> {
+  const res = await apiJson<{ template: { project: ComicProject } }>(
+    `/api/templates/${encodeURIComponent(id)}`
+  );
+  return res.template.project;
+}
+
+export async function deleteTemplateOnServer(id: string): Promise<void> {
+  await apiJson(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function pollRenderJob(jobId: string): Promise<ServerRenderJob> {
+  const res = await apiJson<{ job: ServerRenderJob }>(
+    `/api/render/${encodeURIComponent(jobId)}`
+  );
+  return res.job;
+}
+
+export async function cancelRenderJob(jobId: string): Promise<ServerRenderJob> {
+  const res = await apiJson<{ job: ServerRenderJob }>(
+    `/api/render/${encodeURIComponent(jobId)}/cancel`,
+    { method: 'POST' }
+  );
+  return res.job;
+}
+
+export interface AssistantAction {
+  type: string;
+  projectId?: string;
+  title?: string;
+  topic?: string;
+  aspectRatio?: '9:16' | '16:9';
+  sceneCount?: number;
+  sceneIndex?: number;
+  direction?: -1 | 1;
+  text?: string;
+  layerIndex?: number;
+  layerId?: string;
+  imageSrc?: string;
+  layerRole?: 'background' | 'object';
+  xPct?: number;
+  yPct?: number;
+  widthPct?: number;
+  heightPct?: number;
+  fontSize?: number;
+  layerPatch?: Record<string, unknown>;
+  patch?: Record<string, unknown>;
+}
+
+export async function sendStudioAssistantMessage(params: {
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  context: unknown;
+}): Promise<{ reply: string; actions: AssistantAction[]; statusLog?: string[]; rawResponse?: string }> {
+  return apiJson<{ reply: string; actions: AssistantAction[] }>('/api/ai/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}

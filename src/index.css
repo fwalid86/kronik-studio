@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+  }
+}
+
+/* Custom scrollbar untuk panel studio (tipis, mengikuti tema batu/amber). */
+@layer utilities {
+  .studio-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #475569 transparent;
+    scrollbar-gutter: stable;
+  }
+
+  .studio-scroll::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  .studio-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .studio-scroll::-webkit-scrollbar-thumb {
+    background-color: #334155;
+    border: 2px solid transparent;
+    border-radius: 9999px;
+    background-clip: content-box;
+  }
+
+  .studio-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: #94A3B8;
+  }
+
+  .studio-scroll::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+@keyframes kenBurnsZoomIn {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.1) translate3d(-1.5%, -1.5%, 0);
+  }
+}
+
+@keyframes kenBurnsPanUp {
+  0% {
+    transform: scale(1.09) translate3d(0, 3%, 0);
+  }
+  100% {
+    transform: scale(1.03) translate3d(0, -2.5%, 0);
+  }
+}
+
+@keyframes kenBurnsPanDown {
+  0% {
+    transform: scale(1.08) translate3d(1%, -2.5%, 0);
+  }
+  100% {
+    transform: scale(1.12) translate3d(-1%, 2%, 0);
+  }
+}
+
+@keyframes kenBurnsDriftRight {
+  0% {
+    transform: scale(1.08) translate3d(-2.5%, 0.5%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(2%, -1%, 0);
+  }
+}
+
+@keyframes kenBurnsGentleFloat {
+  0% {
+    transform: scale(1.03) translate3d(0, 1.5%, 0);
+  }
+  100% {
+    transform: scale(1.1) translate3d(0, -1.5%, 0);
+  }
+}
+
+.motion-ken-zoom-in {
+  animation: kenBurnsZoomIn 11s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+
+.motion-ken-pan-up {
+  animation: kenBurnsPanUp 11s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+
+.motion-ken-pan-down {
+  animation: kenBurnsPanDown 11s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+
+.motion-ken-drift-right {
+  animation: kenBurnsDriftRight 11s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+
+.motion-ken-float {
+  animation: kenBurnsGentleFloat 11s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+
+.motion-paused {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-ken-zoom-in,
+  .motion-ken-pan-up,
+  .motion-ken-pan-down,
+  .motion-ken-drift-right,
+  .motion-ken-float {
+    animation: none !important;
+    transform: none !important;
+  }
+}

@@ -1,0 +1,392 @@
+import { useEffect, useRef, useState } from 'react';
+import { Bot, MessageCircle, Plus, Send, Trash2, X } from 'lucide-react';
+import type { ComicProject } from '../../shared/comicTypes';
+
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  rawResponse?: string;
+  showRaw?: boolean;
+}
+
+interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  status: string | null;
+}
+
+const CHAT_STORAGE_KEY = 'kronik-ai-chat-sessions-v1';
+
+
+function generateSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `session-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+const DEFAULT_GREETING: ChatMessage = {
+  role: 'assistant',
+  content:
+    'Halo! Saya asisten Kronik Studio. Tanyakan apa saja atau perintahkan: buat proyek, tambah adegan, ubah narasi/subtitle, hapus, dll.',
+};
+
+function createSession(index: number): ChatSession {
+  return {
+    id: generateSessionId(),
+    title: `Sesi ${index}`,
+    messages: [DEFAULT_GREETING],
+    status: null,
+  };
+}
+
+interface Props {
+  project: ComicProject;
+  activeSceneIndex: number;
+  onSend: (
+    message: string,
+    context: unknown,
+    history: ChatMessage[]
+  ) => Promise<{ reply: string; status?: string; rawResponse?: string }>;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, onOpenChange }: Props) {
+  const [openInternal, setOpenInternal] = useState(false);
+  const open = openProp ?? openInternal;
+  const setOpen = (next: boolean) => {
+    onOpenChange?.(next);
+    if (openProp === undefined) setOpenInternal(next);
+  };
+  const [input, setInput] = useState('');
+  const [sessions, setSessions] = useState<ChatSession[]>(() => {
+    try {
+      const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ChatSession[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Abaikan error parse.
+    }
+    return [createSession(1)];
+  });
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    try {
+      const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ChatSession[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed[0].id;
+      }
+    } catch {
+      // Abaikan error parse.
+    }
+    return '';
+  });
+  const [busy, setBusy] = useState(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
+
+  useEffect(() => {
+    if (!activeSessionId && sessions.length > 0) {
+      setActiveSessionId(sessions[0].id);
+    }
+  }, [activeSessionId, sessions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(sessions));
+    } catch {
+      // Abaikan error storage.
+    }
+  }, [sessions]);
+  const messages = activeSession?.messages ?? [DEFAULT_GREETING];
+  const statusLine = activeSession?.status ?? null;
+
+  useEffect(() => {
+    if (listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+  }, [messages, open, activeSessionId]);
+
+  const handleSend = async () => {
+    const text = input.trim();
+    if (!text || busy || !activeSession) return;
+    setInput('');
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === activeSession.id
+          ? { ...s, messages: [...s.messages, { role: 'user', content: text }] }
+          : s
+      )
+    );
+    setBusy(true);
+    try {
+      const context = {
+        app: {
+          name: 'Kronik Studio',
+          capabilities: [
+            'create/rename/delete/select project',
+            'add/duplicate/delete/move/select scene',
+            'update scene (title, yearLocation, narrationText, durationSec, atmosphere, transition, camera, vignette)',
+            'update subtitle text/style/position',
+            'update title card',
+            'add/update/delete/move layer (position via keyframes x/y/scale/rotation/opacity, visible, fitMode, motionPreset)',
+            'add object layer with imageSrc, animation and transform',
+            'generate TTS per scene',
+            'generate AI image per scene',
+            'update project settings (aspectRatio, globalSubtitleEnabled, audioSettings)',
+          ],
+        },
+        canvas: {
+          aspectRatio: project.aspectRatio,
+          coordinateSystem:
+            'x,y (atau xPct/yPct) dalam persen 0-100 dari lebar/tinggi canvas; (0,0)=kiri-atas, (50,50)=tengah, (100,100)=kanan-bawah',
+          objectLayerBaseSize:
+            "contain = 78% canvas; transform translate(-50%,-50%) scale; scale 1.0 ≈ 78% canvas",
+          recommendedObjectScale: '0.25-0.55 untuk objek tambahan; 1.0-1.2 untuk background cover',
+          safeZone: 'posisi aman x 15-85, y 15-85 (hindari tepi)',
+        },
+        activeProject: {
+          id: project.id,
+          title: project.title,
+          aspectRatio: project.aspectRatio,
+          globalSubtitleEnabled: project.globalSubtitleEnabled,
+          audioSettings: project.audioSettings,
+          activeSceneIndex,
+          sceneCount: project.scenes.length,
+          scenes: project.scenes.map((s, i) => ({
+            index: i,
+            id: s.id,
+            title: s.title,
+            yearLocation: s.yearLocation,
+            narrationText: s.narrationText,
+            subtitle: s.subtitle,
+            titleCard: s.titleCard,
+            durationSec: s.durationSec,
+            atmosphere: s.atmosphere,
+            transition: s.transition,
+            cameraSweepX: s.cameraSweepX,
+            cameraSweepY: s.cameraSweepY,
+            vignetteIntensity: s.vignetteIntensity,
+            audio: s.audio,
+            layers: s.layers.map((l, li) => ({
+              index: li,
+              id: l.id,
+              name: l.name,
+              layerRole: l.layerRole,
+              visible: l.visible,
+              fitMode: l.fitMode,
+              motionPreset: l.motionPreset,
+              blendMode: l.blendMode,
+              keyframes: l.keyframes,
+            })),
+          })),
+        },
+      };
+      const res = await onSend(text, context, messages);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === activeSession.id
+            ? {
+                ...s,
+                messages: [
+                  ...s.messages,
+                  { role: 'assistant', content: res.reply, rawResponse: res.rawResponse, showRaw: false },
+                ],
+                status: res.status || null,
+              }
+            : s
+        )
+      );
+    } catch (err) {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === activeSession.id
+            ? {
+                ...s,
+                messages: [
+                  ...s.messages,
+                  {
+                    role: 'assistant',
+                    content: `Gagal: ${err instanceof Error ? err.message : 'Terjadi kesalahan.'}`,
+                  },
+                ],
+              }
+            : s
+        )
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleNewSession = () => {
+    const next = createSession(sessions.length + 1);
+    setSessions((prev) => [...prev, next]);
+    setActiveSessionId(next.id);
+    setInput('');
+  };
+
+  const toggleRaw = (index: number) => {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === activeSession.id
+          ? {
+              ...s,
+              messages: s.messages.map((m, i) =>
+                i === index ? { ...m, showRaw: !m.showRaw } : m
+              ),
+            }
+          : s
+      )
+    );
+  };
+
+  const handleDeleteSession = (id: string) => {
+    if (sessions.length <= 1) return;
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== id);
+      if (activeSessionId === id && remaining.length > 0) {
+        setActiveSessionId(remaining[remaining.length - 1].id);
+      }
+      return remaining;
+    });
+  };
+
+  return (
+    <>
+      {openProp === undefined && !open && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="fixed bottom-20 right-4 z-40 inline-flex h-11 w-11 items-center justify-center rounded-full border border-indigo-700/60 bg-[#1E293B]/95 text-indigo-300 shadow-lg backdrop-blur hover:bg-slate-800 hover:text-indigo-200"
+          aria-label="Buka asisten AI"
+          title="Asisten AI"
+        >
+          <MessageCircle className="h-5 w-5" />
+        </button>
+      )}
+      {open && (
+        <div className="fixed top-20 right-4 bottom-4 z-40 flex w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-slate-700 bg-[#1E293B] text-slate-100 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Bot className="h-4 w-4 text-indigo-300" />
+              Asisten Kronik Studio
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleNewSession}
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+                aria-label="Sesi baru"
+                title="Sesi baru"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+                aria-label="Tutup chat"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 border-b border-slate-800 px-2 py-1">
+            <select
+              value={activeSessionId}
+              onChange={(e) => setActiveSessionId(e.target.value)}
+              className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+            >
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => handleDeleteSession(activeSessionId)}
+              disabled={sessions.length <= 1}
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              aria-label="Hapus sesi"
+              title="Hapus sesi"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+          <div ref={listRef} className="flex-1 space-y-2 overflow-y-auto p-3 text-xs">
+            {messages.map((m, i) => (
+              <div
+                key={i}
+                className={`max-w-[85%] rounded px-2.5 py-1.5 ${
+                  m.role === 'user'
+                    ? 'ml-auto bg-[#4F46E5] text-white'
+                    : 'bg-slate-900 text-slate-200'
+                }`}
+              >
+                {m.content}
+                {m.role === 'assistant' && m.rawResponse && (
+                  <div className="mt-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleRaw(i)}
+                      className="text-[10px] text-indigo-300 hover:underline"
+                    >
+                      {m.showRaw ? 'Sembunyikan raw response' : 'Tampilkan raw response'}
+                    </button>
+                    {m.showRaw && (
+                      <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/40 p-1 text-[10px] text-slate-300 whitespace-pre-wrap break-all">
+                        {m.rawResponse}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+            {busy && (
+              <div className="max-w-[85%] rounded bg-slate-900 px-2.5 py-1.5 text-slate-400">
+                Memproses...
+              </div>
+            )}
+          </div>
+          {statusLine && (
+            <div className="border-t border-slate-800 bg-slate-950/60 px-3 py-1 text-[10px] text-slate-400">
+              {statusLine}
+            </div>
+          )}
+          <div className="border-t border-slate-800 p-2">
+            <div className="flex items-center gap-2">
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                placeholder="Ketik perintah..."
+                className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSend()}
+                disabled={busy || !input.trim()}
+                className="inline-flex h-8 w-8 items-center justify-center rounded bg-[#4F46E5] text-white disabled:opacity-50"
+                aria-label="Kirim"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,368 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Image as ImageIcon, Search, Star, Trash2, Upload, X } from 'lucide-react';
+import {
+  deleteAssetFromLibrary,
+  fetchAssetLibrary,
+  updateAssetMetaOnServer,
+  uploadAssetToLibrary,
+  type AssetLibraryItem,
+} from '../../utils/studioApi';
+import { isVideoSrc } from '../../shared/layerMedia';
+
+interface Props {
+  isOpen: boolean;
+  onClose: () => void;
+  onInsert: (asset: AssetLibraryItem) => void;
+}
+
+const LAST_FOLDER_KEY = 'kronik-studio:asset-folder';
+const NO_FOLDER = '__none__';
+const ALL_FOLDERS = '__all__';
+
+export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
+  const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [folder, setFolder] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(LAST_FOLDER_KEY) || ALL_FOLDERS;
+    } catch {
+      return ALL_FOLDERS;
+    }
+  });
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [newFolder, setNewFolder] = useState('');
+
+  const refresh = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setAssets(await fetchAssetLibrary());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat pustaka aset.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) void refresh();
+  }, [isOpen]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAST_FOLDER_KEY, folder);
+    } catch {
+      // localStorage opsional
+    }
+  }, [folder]);
+
+  const folders = useMemo(() => {
+    const set = new Set<string>();
+    assets.forEach((a) => {
+      if (a.folder?.trim()) set.add(a.folder.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [assets]);
+
+  const visibleAssets = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    return assets.filter((a) => {
+      if (onlyFavorites && !a.favorite) return false;
+      if (folder === NO_FOLDER && a.folder?.trim()) return false;
+      if (folder !== ALL_FOLDERS && folder !== NO_FOLDER && a.folder !== folder) return false;
+      if (!keyword) return true;
+      return (
+        a.filename.toLowerCase().includes(keyword) ||
+        (a.folder ?? '').toLowerCase().includes(keyword) ||
+        (a.tags ?? []).some((t) => t.toLowerCase().includes(keyword))
+      );
+    });
+  }, [assets, query, folder, onlyFavorites]);
+
+  if (!isOpen) return null;
+
+  const handleUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const targetFolder = folder !== ALL_FOLDERS && folder !== NO_FOLDER ? folder : '';
+      for (const file of Array.from(files)) {
+        const created = await uploadAssetToLibrary(file);
+        if (targetFolder && created.filename) {
+          await updateAssetMetaOnServer(created.filename, { folder: targetFolder });
+        }
+      }
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunggah aset.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (filename: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteAssetFromLibrary(filename);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menghapus aset.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const patchMeta = async (
+    filename: string,
+    patch: { folder?: string; favorite?: boolean; tags?: string[]; touch?: boolean }
+  ) => {
+    setError(null);
+    try {
+      await updateAssetMetaOnServer(filename, patch);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan metadata aset.');
+    }
+  };
+
+  const handleCreateFolder = () => {
+    const name = newFolder.trim();
+    if (!name) return;
+    setFolder(name);
+    setNewFolder('');
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded border border-slate-700 bg-[#1E293B] p-6 text-slate-100 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="font-serif text-xl font-semibold">Pustaka Aset</h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Cari, kelompokkan ke folder, dan tandai favorit agar aset mudah dipakai ulang.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+            aria-label="Tutup"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800">
+            <Upload className="h-3.5 w-3.5" />
+            <span>Unggah Aset</span>
+            <input
+              type="file"
+              multiple
+              accept="image/*,audio/*,video/*"
+              className="hidden"
+              onChange={(e) => {
+                void handleUpload(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          <label className="relative min-w-[160px] flex-1">
+            <span className="sr-only">Cari aset</span>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari nama, folder, atau tag…"
+              className="w-full rounded border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-2 text-xs text-slate-100 placeholder:text-slate-500"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => setOnlyFavorites((v) => !v)}
+            aria-pressed={onlyFavorites}
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] font-medium ${
+              onlyFavorites
+                ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Star className="h-3.5 w-3.5" fill={onlyFavorites ? 'currentColor' : 'none'} />
+            Favorit
+          </button>
+
+          {busy && <span className="text-xs text-slate-400">Memproses...</span>}
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <select
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+            aria-label="Filter folder aset"
+            className="min-h-[30px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+          >
+            <option value={ALL_FOLDERS}>Semua folder</option>
+            <option value={NO_FOLDER}>Tanpa folder</option>
+            {folders.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={newFolder}
+              onChange={(e) => setNewFolder(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleCreateFolder();
+                }
+              }}
+              placeholder="Folder baru…"
+              className="w-32 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={handleCreateFolder}
+              disabled={!newFolder.trim()}
+              className="rounded border border-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+            >
+              + Folder
+            </button>
+          </div>
+          <span className="ml-auto font-mono text-[10px] text-slate-500 tabular-nums">
+            {visibleAssets.length}/{assets.length} aset
+          </span>
+        </div>
+
+        {error && (
+          <div role="alert" className="mb-3 flex items-center justify-between gap-2 text-xs text-red-400">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              aria-label="Tutup pesan error"
+              className="shrink-0 rounded px-1.5 py-0.5 hover:bg-red-950/60"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        <div className="studio-scroll min-h-0 flex-1 overflow-y-auto">
+          {visibleAssets.length === 0 ? (
+            <p className="rounded border border-dashed border-slate-800 px-3 py-6 text-center text-xs text-slate-500">
+              {assets.length === 0
+                ? 'Belum ada aset. Unggah file untuk mulai.'
+                : 'Tidak ada aset yang cocok dengan filter.'}
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+              {visibleAssets.map((a) => (
+                <div
+                  key={a.filename}
+                  className="group relative overflow-hidden rounded border border-slate-800 bg-slate-900"
+                >
+                  <div className="relative aspect-square bg-slate-950">
+                    {isVideoSrc(a.url) ? (
+                      <video src={a.url} muted className="h-full w-full object-cover" />
+                    ) : a.url.match(/\.(mp3|wav|ogg|m4a)$/i) ? (
+                      <div className="flex h-full w-full items-center justify-center text-slate-500">
+                        <ImageIcon className="h-8 w-8" />
+                      </div>
+                    ) : (
+                      <img src={a.url} alt={a.filename} className="h-full w-full object-cover" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void patchMeta(a.filename, { favorite: !a.favorite })}
+                      aria-label={a.favorite ? 'Hapus dari favorit' : 'Tandai favorit'}
+                      className={`absolute left-1.5 top-1.5 rounded-full border p-1 backdrop-blur-sm ${
+                        a.favorite
+                          ? 'border-indigo-400 bg-indigo-500/30 text-indigo-300'
+                          : 'border-slate-700/80 bg-black/40 text-slate-300 opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      <Star className="h-3 w-3" fill={a.favorite ? 'currentColor' : 'none'} />
+                    </button>
+                  </div>
+                  <div className="p-2">
+                    <p className="truncate text-[11px] text-slate-200" title={a.filename}>
+                      {a.filename}
+                    </p>
+                    <select
+                      value={a.folder || ''}
+                      onChange={(e) => void patchMeta(a.filename, { folder: e.target.value })}
+                      aria-label="Folder aset"
+                      className="mt-1 w-full rounded border border-slate-800 bg-slate-950 px-1 py-0.5 text-[10px] text-slate-400"
+                    >
+                      <option value="">Tanpa folder</option>
+                      {folders.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      defaultValue={(a.tags ?? []).join(', ')}
+                      key={`${a.filename}-${(a.tags ?? []).join('|')}`}
+                      onBlur={(e) => {
+                        const tags = e.target.value
+                          .split(',')
+                          .map((t) => t.trim())
+                          .filter(Boolean);
+                        const current = a.tags ?? [];
+                        if (tags.join('|') !== current.join('|')) {
+                          void patchMeta(a.filename, { tags });
+                        }
+                      }}
+                      placeholder="tag1, tag2"
+                      aria-label="Tag aset"
+                      className="mt-1 w-full rounded border border-slate-800 bg-slate-950 px-1 py-0.5 text-[10px] text-slate-400 placeholder:text-slate-600"
+                    />
+                    <div className="mt-1.5 flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onInsert(a)}
+                        className="flex-1 rounded bg-[#4F46E5] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]"
+                      >
+                        Sisipkan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(a.filename)}
+                        className="rounded border border-slate-700 p-1 text-slate-400 hover:border-red-600 hover:text-red-400"
+                        aria-label="Hapus aset"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

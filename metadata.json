@@ -1,0 +1,6 @@
+{
+  "name": "Kronik Studio — Pembuat Komik Bergerak",
+  "description": "Studio pembuat komik bergerak multi-proyek (9:16 & 16:9) dengan animasi keyframe, posisi subtitle manual, suara narasi TTS tanpa kuota & tanpa putus, musik latar, generator gambar AI, dan render MP4/WebM via Node.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

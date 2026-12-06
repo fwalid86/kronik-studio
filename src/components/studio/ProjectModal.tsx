@@ -1,0 +1,541 @@
+import { useEffect, useState } from 'react';
+import { Bookmark, Copy, FolderOpen, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
+import type { AspectRatioMode, ComicProject, ProviderStatus } from '../../shared/comicTypes';
+import {
+  deleteTemplateOnServer,
+  fetchTemplateProject,
+  fetchTemplates,
+  saveProjectAsTemplate,
+} from '../../utils/studioApi';
+
+interface SavedTemplate {
+  id: string;
+  name: string;
+  createdAt: string;
+  aspectRatio: AspectRatioMode;
+  sceneCount: number;
+}
+
+interface ProjectModalProps {
+  isOpen: boolean;
+  projects: ComicProject[];
+  activeProjectId: string;
+  providers: ProviderStatus | null;
+  /** Bagian yang langsung disorot saat dialog dibuka. */
+  initialSection?: 'list' | 'create';
+  onClose: () => void;
+  onSelectProject: (id: string) => void;
+  onCreateBlankProject: (title: string, aspectRatio: AspectRatioMode) => Promise<void>;
+  onCreateTemplateProject: (
+    templateId: string,
+    title: string,
+    aspectRatio: AspectRatioMode
+  ) => Promise<void>;
+  onCreateAiProject: (
+    topic: string,
+    sceneCount: number,
+    aspectRatio: AspectRatioMode
+  ) => Promise<void>;
+  onDuplicateProject: (project: ComicProject) => Promise<void>;
+  onDeleteProject: (id: string) => Promise<void>;
+  activeProject?: ComicProject;
+  onApplyTemplateProject?: (project: ComicProject) => Promise<void>;
+}
+
+export function ProjectModal({
+  isOpen,
+  projects,
+  activeProjectId,
+  providers,
+  initialSection = 'list',
+  onClose,
+  onSelectProject,
+  onCreateBlankProject,
+  onCreateTemplateProject,
+  onCreateAiProject,
+  onDuplicateProject,
+  onDeleteProject,
+  activeProject,
+  onApplyTemplateProject,
+}: ProjectModalProps) {
+  const [newTitle, setNewTitle] = useState('');
+  const [query, setQuery] = useState('');
+  const [newRatio, setNewRatio] = useState<AspectRatioMode>('9:16');
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiSceneCount, setAiSceneCount] = useState(4);
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<SavedTemplate[]>([]);
+  const [templateName, setTemplateName] = useState('');
+  const [templateBusy, setTemplateBusy] = useState(false);
+
+  // Pencarian selalu dimulai dari daftar penuh setiap dialog dibuka.
+  useEffect(() => {
+    if (isOpen) setQuery('');
+  }, [isOpen]);
+
+  const refreshTemplates = async () => {
+    try {
+      setTemplates(await fetchTemplates());
+    } catch {
+      // daftar template bersifat opsional
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) void refreshTemplates();
+  }, [isOpen]);
+
+  const handleSaveTemplate = async () => {
+    if (!activeProject) return;
+    setTemplateBusy(true);
+    setErrorMsg(null);
+    try {
+      await saveProjectAsTemplate(
+        templateName.trim() || activeProject.title,
+        activeProject
+      );
+      setTemplateName('');
+      await refreshTemplates();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan template.');
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const handleUseTemplate = async (templateId: string) => {
+    if (!onApplyTemplateProject) return;
+    setTemplateBusy(true);
+    setErrorMsg(null);
+    try {
+      const project = await fetchTemplateProject(templateId);
+      await onApplyTemplateProject(project);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memakai template.');
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const handleDeleteTemplate = async (templateId: string) => {
+    setTemplateBusy(true);
+    setErrorMsg(null);
+    try {
+      await deleteTemplateOnServer(templateId);
+      await refreshTemplates();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus template.');
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const keyword = query.trim().toLowerCase();
+  const visibleProjects = keyword
+    ? projects.filter(
+        (p) =>
+          p.title.toLowerCase().includes(keyword) ||
+          (p.subtitle ?? '').toLowerCase().includes(keyword)
+      )
+    : projects;
+
+  const handleCreateBlank = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setBusyMsg('Membuat proyek baru...');
+    try {
+      await onCreateBlankProject(newTitle || 'Proyek Komik Baru', newRatio);
+      setNewTitle('');
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat proyek.');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleCreateAi = async () => {
+    if (!aiTopic.trim()) {
+      setErrorMsg('Tuliskan topik cerita terlebih dahulu.');
+      return;
+    }
+    setErrorMsg(null);
+    setBusyMsg('Menulis naskah adegan & membuat proyek...');
+    try {
+      await onCreateAiProject(aiTopic.trim(), aiSceneCount, newRatio);
+      setAiTopic('');
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat proyek AI.');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Manajer Proyek Komik"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded border border-slate-700 bg-[#1E293B] p-6 text-slate-100 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-6 flex items-center justify-between border-b border-slate-800 pb-4">
+          <div>
+            <h2 className="font-serif text-2xl font-semibold text-slate-100">
+              Manajer Multi-Proyek
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Muat proyek tersimpan, buat proyek baru, atau gandakan proyek yang ada.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup jendela proyek"
+            className="inline-flex h-9 w-9 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {busyMsg && (
+          <div className="mb-4 rounded border border-indigo-700/50 bg-indigo-950/60 px-4 py-2.5 text-xs text-indigo-200">
+            {busyMsg}
+          </div>
+        )}
+        {errorMsg && (
+          <div
+            role="alert"
+            className="mb-4 flex items-center justify-between gap-2 rounded border border-red-700/50 bg-red-950/60 px-4 py-2.5 text-xs text-red-200"
+          >
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              aria-label="Tutup pesan error"
+              className="shrink-0 rounded px-1.5 py-0.5 hover:bg-red-900/60"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
+          {/* Existing Projects List */}
+          <div className="space-y-3 md:col-span-6">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-400">
+              Proyek Tersimpan ({projects.length})
+            </h3>
+            <label className="relative block">
+              <span className="sr-only">Cari proyek tersimpan</span>
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Cari judul proyek…"
+                className="w-full rounded border border-slate-800 bg-slate-900 py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500"
+              />
+            </label>
+            <div className="max-h-[340px] space-y-2 overflow-y-auto pr-1">
+              {visibleProjects.length === 0 && (
+                <p className="rounded border border-dashed border-slate-800 px-3 py-6 text-center text-xs text-slate-500">
+                  Tidak ada proyek yang cocok dengan pencarian.
+                </p>
+              )}
+              {visibleProjects.map((p) => {
+                const isCurrent = p.id === activeProjectId;
+                return (
+                  <div
+                    key={p.id}
+                    className={`rounded border p-3 ${
+                      isCurrent
+                        ? 'border-[#4F46E5] bg-slate-800/90'
+                        : 'border-slate-800 bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectProject(p.id);
+                          onClose();
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate font-serif text-lg font-semibold text-slate-100">
+                          {p.title}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+                          {p.aspectRatio} · {p.scenes.length} adegan
+                        </p>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectProject(p.id);
+                            onClose();
+                          }}
+                          title="Buka proyek"
+                          className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-700"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDuplicateProject(p)}
+                          title="Duplikat proyek"
+                          className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-700"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={projects.length <= 1}
+                          onClick={async () => {
+                            setErrorMsg(null);
+                            try {
+                              await onDeleteProject(p.id);
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error ? err.message : 'Gagal menghapus proyek.'
+                              );
+                            }
+                          }}
+                          title="Hapus proyek"
+                          className="rounded border border-slate-700 p-1.5 text-slate-400 hover:border-red-600 hover:text-red-400 disabled:opacity-30"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Create New Project */}
+          <div className="space-y-5 border-t border-slate-800 pt-5 md:col-span-6 md:border-t-0 md:border-l md:pt-0 md:pl-6">
+            <form onSubmit={handleCreateBlank} className="space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-400">
+                Buat Proyek Baru
+              </h3>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">Judul Proyek</label>
+                <input
+                  type="text"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  autoFocus={initialSection === 'create'}
+                  placeholder="Misal: Misteri Kota Bawah Tanah Derinkuyu"
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">Format Video</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['9:16', '16:9'] as AspectRatioMode[]).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setNewRatio(r)}
+                      className={`rounded border px-3 py-2 text-xs font-semibold ${
+                        newRatio === r
+                          ? 'border-[#4F46E5] bg-[#4F46E5] text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {r === '9:16' ? '9:16 Vertikal' : '16:9 Lanskap'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={Boolean(busyMsg)}
+                className="flex w-full min-h-[38px] items-center justify-center gap-2 rounded bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Buat Proyek Kosong</span>
+              </button>
+            </form>
+
+            {/* Template cepat */}
+            <div className="space-y-2 border-t border-slate-800 pt-4">
+              <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-400">
+                Template Cepat
+              </h3>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'short', label: 'Kronik Singkat (3 adegan)' },
+                  { id: 'mystery', label: 'Misteri (4 adegan)' },
+                  { id: 'docu', label: 'Dokumenter (4 adegan)' },
+                  { id: 'history', label: 'Dokumenter Sejarah (4 adegan, grading)' },
+                ].map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    disabled={Boolean(busyMsg)}
+                    onClick={async () => {
+                      setErrorMsg(null);
+                      setBusyMsg('Membuat proyek dari template...');
+                      try {
+                        await onCreateTemplateProject(
+                          tpl.id,
+                          newTitle || `Proyek ${tpl.label}`,
+                          newRatio
+                        );
+                        setNewTitle('');
+                        onClose();
+                      } catch (err) {
+                        setErrorMsg(
+                          err instanceof Error ? err.message : 'Gagal membuat template.'
+                        );
+                      } finally {
+                        setBusyMsg(null);
+                      }
+                    }}
+                    className="rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Template pribadi */}
+            <div className="space-y-2 border-t border-slate-800 pt-4">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-slate-400">
+                <Bookmark className="h-3.5 w-3.5" />
+                Template Saya ({templates.length})
+              </h3>
+              {activeProject && (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={templateName}
+                    onChange={(e) => setTemplateName(e.target.value)}
+                    placeholder={`Nama template (default: ${activeProject.title})`}
+                    className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={templateBusy}
+                    onClick={() => void handleSaveTemplate()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <Save className="h-3 w-3" />
+                    Simpan
+                  </button>
+                </div>
+              )}
+              <p className="text-[10px] text-slate-500">
+                Menyimpan struktur adegan, grading, transisi, dan gaya subtitle proyek aktif.
+              </p>
+              {templates.length === 0 ? (
+                <p className="rounded border border-dashed border-slate-800 px-3 py-3 text-center text-[11px] text-slate-500">
+                  Belum ada template pribadi.
+                </p>
+              ) : (
+                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                  {templates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/60 px-2.5 py-1.5"
+                    >
+                      <button
+                        type="button"
+                        disabled={templateBusy || !onApplyTemplateProject}
+                        onClick={() => void handleUseTemplate(tpl.id)}
+                        className="min-w-0 flex-1 text-left disabled:opacity-50"
+                      >
+                        <span className="block truncate text-[11px] font-medium text-slate-100">
+                          {tpl.name}
+                        </span>
+                        <span className="block font-mono text-[10px] text-slate-500 tabular-nums">
+                          {tpl.aspectRatio} · {tpl.sceneCount} adegan
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={templateBusy}
+                        onClick={() => void handleDeleteTemplate(tpl.id)}
+                        aria-label="Hapus template"
+                        className="rounded p-1 text-slate-400 hover:text-red-400 disabled:opacity-30"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Optional AI Storyboard Wizard */}
+            <div className="space-y-3 border-t border-slate-800 pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-indigo-200">
+                  Penulis Naskah Adegan AI (Opsional)
+                </span>
+                {providers?.aiWriterConfigured ? (
+                  <span className="text-[10px] text-emerald-400">
+                    {providers.geminiKeyCount} kunci Gemini aktif (rotasi otomatis)
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-slate-400">Butuh GEMINI_API_KEY</span>
+                )}
+              </div>
+
+              <textarea
+                rows={2}
+                value={aiTopic}
+                onChange={(e) => setAiTopic(e.target.value)}
+                placeholder="Topik kisah unik: misal 'Ekspedisi Balon Kutub Utara 1897'..."
+                className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+              />
+
+              <div className="flex items-center gap-3">
+                <label className="text-xs text-slate-400 whitespace-nowrap">
+                  Jumlah Adegan:
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  max={8}
+                  value={aiSceneCount}
+                  onChange={(e) => setAiSceneCount(parseInt(e.target.value, 10) || 4)}
+                  className="w-20 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs tabular-nums text-slate-100"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={Boolean(busyMsg)}
+                onClick={handleCreateAi}
+                className="flex w-full min-h-[38px] items-center justify-center gap-2 rounded bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3730A3] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Buat Naskah Multi-Adegan AI</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

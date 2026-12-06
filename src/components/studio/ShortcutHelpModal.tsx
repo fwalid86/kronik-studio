@@ -1,0 +1,55 @@
+import { X } from 'lucide-react';
+
+interface Props {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+const shortcuts = [
+  { keys: 'Ctrl/Cmd + S', desc: 'Simpan proyek' },
+  { keys: 'Ctrl/Cmd + O', desc: 'Buka daftar proyek' },
+  { keys: 'Ctrl/Cmd + Alt + N', desc: 'Proyek baru' },
+  { keys: 'Ctrl/Cmd + B', desc: 'Toggle panel adegan kiri' },
+  { keys: 'Ctrl/Cmd + Shift + B', desc: 'Toggle panel inspector kanan' },
+  { keys: 'Ctrl/Cmd + Z', desc: 'Undo' },
+  { keys: 'Ctrl/Cmd + Y / Shift+Z', desc: 'Redo' },
+  { keys: 'Space', desc: 'Play/Pause (saat kanvas fokus)' },
+  { keys: '?', desc: 'Tampilkan bantuan pintasan' },
+];
+
+export function ShortcutHelpModal({ isOpen, onClose }: Props) {
+  if (!isOpen) return null;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded border border-slate-700 bg-[#1E293B] p-6 text-slate-100 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
+          <h2 className="font-serif text-xl font-semibold">Pintasan Keyboard</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+            aria-label="Tutup"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <ul className="space-y-2 text-xs">
+          {shortcuts.map((s) => (
+            <li key={s.keys} className="flex items-center justify-between gap-3">
+              <span className="font-mono text-indigo-300">{s.keys}</span>
+              <span className="text-slate-300">{s.desc}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,470 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import type { ComicProject } from '../src/shared/comicTypes.ts';
+import { createLeningradSeedProject } from '../src/shared/defaultProject.ts';
+import type { SubtitleConfig, TitleConfig } from '../src/shared/comicTypes.ts';
+
+export const ROOT_DIR = process.cwd();
+export const DATA_DIR = path.resolve(ROOT_DIR, 'data');
+export const MEDIA_DIR = path.resolve(DATA_DIR, 'media');
+export const RENDERS_DIR = path.resolve(DATA_DIR, 'renders');
+export const ASSET_DIR = path.resolve(DATA_DIR, 'asset-library');
+export const PROJECTS_FILE = path.resolve(DATA_DIR, 'projects.json');
+export const TEMPLATES_FILE = path.resolve(DATA_DIR, 'templates.json');
+export const ASSET_META_FILE = path.resolve(DATA_DIR, 'asset-meta.json');
+export const BUILTIN_IMAGES_DIR = path.resolve(ROOT_DIR, 'src', 'assets', 'images');
+
+export function ensureDataDirs() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+  fs.mkdirSync(RENDERS_DIR, { recursive: true });
+  fs.mkdirSync(ASSET_DIR, { recursive: true });
+}
+
+export function sanitizeId(raw: string): string {
+  const cleaned = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleaned || cleaned.length > 80) {
+    throw new Error('ID tidak valid.');
+  }
+  return cleaned;
+}
+
+export function sanitizeFilename(raw: string): string {
+  const base = path.basename(String(raw || 'file'));
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!cleaned) {
+    throw new Error('Nama berkas tidak valid.');
+  }
+  return cleaned;
+}
+
+export function getProjectMediaDir(projectId: string): string {
+  const safeId = sanitizeId(projectId);
+  const dir = path.resolve(MEDIA_DIR, safeId);
+  if (!dir.startsWith(MEDIA_DIR + path.sep)) {
+    throw new Error('Akses direktori media ditolak.');
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function resolveLocalAssetPath(urlPath: string | null | undefined): string | null {
+  if (!urlPath || typeof urlPath !== 'string') return null;
+
+  if (urlPath.startsWith('/src/assets/images/')) {
+    const rel = urlPath.slice('/src/assets/images/'.length);
+    const resolved = path.resolve(BUILTIN_IMAGES_DIR, rel);
+    if (
+      resolved.startsWith(BUILTIN_IMAGES_DIR + path.sep) &&
+      fs.existsSync(resolved)
+    ) {
+      return resolved;
+    }
+    return null;
+  }
+
+  if (urlPath.startsWith('/api/media/')) {
+    const rest = urlPath.slice('/api/media/'.length);
+    const parts = rest.split('/').filter(Boolean);
+    if (parts.length !== 2) return null;
+    const safeProject = sanitizeId(parts[0]);
+    const safeFile = sanitizeFilename(parts[1]);
+    const resolved = path.resolve(MEDIA_DIR, safeProject, safeFile);
+    if (resolved.startsWith(MEDIA_DIR + path.sep) && fs.existsSync(resolved)) {
+      return resolved;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+function asNum(value: unknown, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function normalizeSubtitle(raw: any, sceneIndex: number): SubtitleConfig {
+  const base: SubtitleConfig = {
+    enabled: true,
+    text: '',
+    titleTag: `ADEGAN ${String(sceneIndex + 1).padStart(2, '0')}`,
+    showTitleTag: false,
+    xPct: 50,
+    yPct: 83,
+    widthPct: 0,
+    heightPct: 0,
+    fontSize: 22,
+    titleFontSize: 18,
+    fontFamily: 'sans',
+    textAlign: 'left',
+    textColor: '#F7F4EE',
+    bgColor: '#141210',
+    bgOpacity: 0.78,
+    borderColor: '#F7F4EE',
+    borderWidth: 1,
+    borderOpacity: 0.16,
+    borderRadius: 6,
+  };
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const legacyPos = String(s.position || '').toLowerCase();
+  const posY =
+    legacyPos === 'top' ? 14 : legacyPos === 'center' ? 50 : legacyPos === 'bottom' ? 83 : base.yPct;
+  const posX = legacyPos ? 50 : base.xPct;
+  return {
+    ...base,
+    ...s,
+    enabled: typeof s.enabled === 'boolean' ? s.enabled : base.enabled,
+    text: typeof s.text === 'string' ? s.text : base.text,
+    titleTag: typeof s.titleTag === 'string' ? s.titleTag : base.titleTag,
+    showTitleTag: typeof s.showTitleTag === 'boolean' ? s.showTitleTag : base.showTitleTag,
+    xPct: asNum(s.xPct, posX),
+    yPct: asNum(s.yPct, posY),
+    widthPct: asNum(s.widthPct, base.widthPct),
+    heightPct: asNum(s.heightPct, 0),
+    fontSize: asNum(s.fontSize, base.fontSize),
+    titleFontSize: asNum(s.titleFontSize, 18),
+    titleFontFamily:
+      s.titleFontFamily === 'serif' || s.titleFontFamily === 'mono' || s.titleFontFamily === 'sans'
+        ? s.titleFontFamily
+        : base.titleFontFamily,
+    fontFamily:
+      s.fontFamily === 'serif' || s.fontFamily === 'mono' || s.fontFamily === 'sans'
+        ? s.fontFamily
+        : base.fontFamily,
+    textAlign:
+      s.textAlign === 'center' || s.textAlign === 'right' || s.textAlign === 'left'
+        ? s.textAlign
+        : base.textAlign,
+    textColor:
+      typeof s.textColor === 'string'
+        ? s.textColor
+        : typeof s.color === 'string'
+          ? s.color
+          : base.textColor,
+    bgColor:
+      typeof s.bgColor === 'string'
+        ? s.bgColor
+        : typeof s.backgroundColor === 'string'
+          ? s.backgroundColor
+          : base.bgColor,
+    bgOpacity: asNum(s.bgOpacity ?? s.backgroundOpacity, base.bgOpacity),
+    borderColor: typeof s.borderColor === 'string' ? s.borderColor : base.borderColor,
+    borderWidth: asNum(s.borderWidth, 1),
+    borderEnabled: typeof s.borderEnabled === 'boolean' ? s.borderEnabled : undefined,
+    borderOpacity: asNum(s.borderOpacity, 0.16),
+    borderRadius: asNum(s.borderRadius, 6),
+  };
+}
+
+function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number): TitleConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const base: TitleConfig = {
+    enabled: Boolean(raw.enabled),
+    kicker:
+      typeof raw.kicker === 'string'
+        ? raw.kicker
+        : typeof raw.subtitle === 'string'
+          ? raw.subtitle
+          : `ADEGAN ${String(sceneIndex + 1).padStart(2, '0')}`,
+    text: typeof raw.text === 'string' ? raw.text : fallbackTitle,
+    xPct: 50,
+    yPct: 19,
+    widthPct: 86,
+    fontSize: 38,
+    fontFamily: 'serif',
+    textAlign: 'left',
+    textColor: '#F7F4EE',
+    accentColor: '#E9A23B',
+    bgColor: '#141210',
+    bgOpacity: 0,
+    borderColor: '#E9A23B',
+    borderWidth: 0,
+    borderOpacity: 0.35,
+    borderRadius: 12,
+  };
+  const legacyPos = String(raw.position || '').toLowerCase();
+  const posY =
+    legacyPos === 'top' ? 14 : legacyPos === 'center' ? 50 : legacyPos === 'bottom' ? 78 : base.yPct;
+  const posX = legacyPos ? 50 : base.xPct;
+  return {
+    ...base,
+    ...raw,
+    enabled: Boolean(raw.enabled),
+    kicker:
+      typeof raw.kicker === 'string'
+        ? raw.kicker
+        : typeof raw.subtitle === 'string'
+          ? raw.subtitle
+          : base.kicker,
+    text: typeof raw.text === 'string' ? raw.text : base.text,
+    xPct: asNum(raw.xPct, posX),
+    yPct: asNum(raw.yPct, posY),
+    widthPct: asNum(raw.widthPct, base.widthPct),
+    fontSize: asNum(raw.fontSize, base.fontSize),
+    kickerFontSize: raw.kickerFontSize == null ? base.kickerFontSize : asNum(raw.kickerFontSize, base.kickerFontSize ?? 12),
+    kickerFontFamily:
+      raw.kickerFontFamily === 'serif' || raw.kickerFontFamily === 'sans' || raw.kickerFontFamily === 'mono'
+        ? raw.kickerFontFamily
+        : base.kickerFontFamily,
+    fontFamily:
+      raw.fontFamily === 'serif' || raw.fontFamily === 'sans' || raw.fontFamily === 'mono'
+        ? raw.fontFamily
+        : base.fontFamily,
+    textAlign:
+      raw.textAlign === 'center' || raw.textAlign === 'right' || raw.textAlign === 'left'
+        ? raw.textAlign
+        : base.textAlign,
+    textColor: typeof raw.textColor === 'string' ? raw.textColor : base.textColor,
+    accentColor: typeof raw.accentColor === 'string' ? raw.accentColor : base.accentColor,
+    bgColor: typeof raw.bgColor === 'string' ? raw.bgColor : base.bgColor,
+    bgOpacity: asNum(raw.bgOpacity, 0),
+    borderColor: typeof raw.borderColor === 'string' ? raw.borderColor : base.borderColor,
+    borderWidth: asNum(raw.borderWidth, 0),
+    borderEnabled: typeof raw.borderEnabled === 'boolean' ? raw.borderEnabled : undefined,
+    borderOpacity: asNum(raw.borderOpacity, 0.35),
+    borderRadius: asNum(raw.borderRadius, 12),
+  };
+}
+
+function normalizeProject(p: ComicProject): ComicProject {
+  return {
+    ...p,
+    globalSubtitleEnabled: p.globalSubtitleEnabled ?? false,
+    scenes: (p.scenes || []).map((sc: any, sceneIndex: number) => {
+      const titleCard = normalizeTitleCard(sc.titleCard, sc.title || `Adegan ${sceneIndex + 1}`, sceneIndex);
+      return {
+      ...sc,
+      titleCard,
+      subtitle: normalizeSubtitle(sc.subtitle, sceneIndex),
+      colorGrading: sc.colorGrading ?? {
+        brightness: 1,
+        contrast: 1,
+        saturation: 1,
+        temperature: 0,
+        tint: 0,
+      },
+      camera: sc.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 },
+      layers: (sc.layers || []).map((l: any) => {
+        const role =
+          l.layerRole ?? (l.fitMode === 'cover' ? 'background' : 'object');
+        return {
+          ...l,
+          layerRole: role,
+          particleEffect: (l as any).particleEffect ?? 'none',
+          mediaType: l.mediaType ?? (/(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(l.imageSrc || '') ? 'video' : 'image'),
+          keyframes: (l.keyframes || []).map((k: any) => ({
+            ...k,
+            bezierCp: k.bezierCp ?? [0.42, 0, 0.58, 1],
+          })),
+        };
+      }),
+    };}),
+  };
+}
+
+export function loadAllProjects(): ComicProject[] {
+  ensureDataDirs();
+  if (!fs.existsSync(PROJECTS_FILE)) {
+    const seed = [createLeningradSeedProject()];
+    fs.writeFileSync(PROJECTS_FILE, JSON.stringify(seed, null, 2), 'utf8');
+    return seed;
+  }
+  try {
+    const raw = fs.readFileSync(PROJECTS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as ComicProject[];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      const seed = [createLeningradSeedProject()];
+      fs.writeFileSync(PROJECTS_FILE, JSON.stringify(seed, null, 2), 'utf8');
+      return seed;
+    }
+    return parsed.map(normalizeProject);
+  } catch {
+    const seed = [createLeningradSeedProject()];
+    fs.writeFileSync(PROJECTS_FILE, JSON.stringify(seed, null, 2), 'utf8');
+    return seed;
+  }
+}
+
+export function saveAllProjects(projects: ComicProject[]) {
+  ensureDataDirs();
+  fs.writeFileSync(PROJECTS_FILE, JSON.stringify(projects, null, 2), 'utf8');
+}
+
+export function getProjectById(id: string): ComicProject | null {
+  const safeId = sanitizeId(id);
+  const all = loadAllProjects();
+  return all.find((p) => p.id === safeId) ?? null;
+}
+
+export function upsertProject(project: ComicProject): ComicProject {
+  const safeId = sanitizeId(project.id);
+  const all = loadAllProjects();
+  const updated: ComicProject = {
+    ...project,
+    id: safeId,
+    updatedAt: new Date().toISOString(),
+  };
+  const idx = all.findIndex((p) => p.id === safeId);
+  if (idx >= 0) {
+    all[idx] = updated;
+  } else {
+    all.unshift(updated);
+  }
+  saveAllProjects(all);
+  return updated;
+}
+
+export function deleteProjectById(id: string): boolean {
+  const safeId = sanitizeId(id);
+  const all = loadAllProjects();
+  if (all.length <= 1) {
+    throw new Error('Minimal harus ada satu proyek aktif.');
+  }
+  const filtered = all.filter((p) => p.id !== safeId);
+  if (filtered.length === all.length) return false;
+  saveAllProjects(filtered);
+  return true;
+}
+
+export interface ProjectTemplate {
+  id: string;
+  name: string;
+  createdAt: string;
+  aspectRatio: ComicProject['aspectRatio'];
+  sceneCount: number;
+  project: ComicProject;
+}
+
+function readTemplates(): ProjectTemplate[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(TEMPLATES_FILE, 'utf8')) as ProjectTemplate[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTemplates(templates: ProjectTemplate[]) {
+  ensureDataDirs();
+  fs.writeFileSync(TEMPLATES_FILE, JSON.stringify(templates, null, 2), 'utf8');
+}
+
+export function listTemplates(): Omit<ProjectTemplate, 'project'>[] {
+  return readTemplates()
+    .map(({ project: _project, ...meta }) => meta)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function getTemplate(id: string): ProjectTemplate | null {
+  const safe = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  return readTemplates().find((t) => t.id === safe) ?? null;
+}
+
+/** Simpan project aktif sebagai template pribadi (tanpa id project). */
+export function saveTemplate(name: string, project: ComicProject): Omit<ProjectTemplate, 'project'> {
+  const cleanName = String(name || '').trim().slice(0, 80);
+  if (!cleanName) throw new Error('Nama template wajib diisi.');
+  const templates = readTemplates();
+  const template: ProjectTemplate = {
+    id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    createdAt: new Date().toISOString(),
+    aspectRatio: project.aspectRatio,
+    sceneCount: (project.scenes || []).length,
+    project: { ...project, id: `template-${Date.now()}` },
+  };
+  templates.unshift(template);
+  writeTemplates(templates);
+  const { project: _project, ...meta } = template;
+  return meta;
+}
+
+export function deleteTemplate(id: string): boolean {
+  const templates = readTemplates();
+  const filtered = templates.filter((t) => t.id !== id);
+  if (filtered.length === templates.length) return false;
+  writeTemplates(filtered);
+  return true;
+}
+
+export interface AssetMeta {
+  folder: string;
+  tags: string[];
+  favorite: boolean;
+  lastUsedAt?: string;
+}
+
+const DEFAULT_ASSET_META: AssetMeta = { folder: '', tags: [], favorite: false };
+
+export function loadAssetMeta(): Record<string, AssetMeta> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(ASSET_META_FILE, 'utf8')) as Record<string, AssetMeta>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, AssetMeta> = {};
+    for (const [file, meta] of Object.entries(parsed)) {
+      out[file] = {
+        folder: typeof meta?.folder === 'string' ? meta.folder.slice(0, 60) : '',
+        tags: Array.isArray(meta?.tags)
+          ? meta.tags.filter((t) => typeof t === 'string').slice(0, 12)
+          : [],
+        favorite: Boolean(meta?.favorite),
+        lastUsedAt: typeof meta?.lastUsedAt === 'string' ? meta.lastUsedAt : undefined,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function updateAssetMeta(filename: string, patch: Partial<AssetMeta>): AssetMeta {
+  const safe = sanitizeFilename(filename);
+  const all = loadAssetMeta();
+  const next: AssetMeta = { ...DEFAULT_ASSET_META, ...(all[safe] ?? {}), ...patch };
+  next.folder = String(next.folder || '').trim().slice(0, 60);
+  next.tags = Array.from(
+    new Set((next.tags || []).map((t) => String(t).trim().slice(0, 24)).filter(Boolean))
+  ).slice(0, 12);
+  all[safe] = next;
+  ensureDataDirs();
+  fs.writeFileSync(ASSET_META_FILE, JSON.stringify(all, null, 2), 'utf8');
+  return next;
+}
+
+export function removeAssetMeta(filename: string) {
+  const safe = sanitizeFilename(filename);
+  const all = loadAssetMeta();
+  if (!(safe in all)) return;
+  delete all[safe];
+  ensureDataDirs();
+  fs.writeFileSync(ASSET_META_FILE, JSON.stringify(all, null, 2), 'utf8');
+}
+
+export function probeAudioDurationSec(filePath: string): Promise<number> {
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        filePath,
+      ],
+      { shell: false }
+    );
+    let out = '';
+    proc.stdout.on('data', (chunk) => {
+      out += String(chunk);
+    });
+    proc.on('close', () => {
+      const val = parseFloat(out.trim());
+      resolve(Number.isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : 0);
+    });
+    proc.on('error', () => resolve(0));
+  });
+}

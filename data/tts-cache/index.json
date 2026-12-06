@@ -1,0 +1,3511 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "ab286ca3ace8af2ec5edb56ae7cc2285c8337a38",
+      "file": "ab286ca3ace8af2ec5edb56ae7cc2285c8337a38.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Bayangkan sebuah benda kecil yang tumbuh di pohon, tetapi mampu mengubah arah sejarah dunia. Namanya pala. Berabad-abad lalu, bangsa-bangsa Eropa rela mengarungi samudra berbahaya hanya untuk mendapatkannya. Namun, tahukah kamu bahwa pusat dari perdagangan paling berharga ini ternyata hanyalah gugusan pulau kecil di timur Indonesia? Inilah kisah Kepulauan Banda, tempat rempah pernah menjadi harta yang lebih berharga daripada emas.",
+      "stylePrompt": "",
+      "durationSec": 33.82,
+      "bytes": 202896,
+      "createdAt": "2026-12-06T06:11:40.816Z",
+      "lastUsedAt": "2026-12-06T06:11:40.816Z",
+      "projectId": "kronik-jalur-rempah-001",
+      "sceneId": "scene-001",
+      "wordTimings": [
+        {
+          "word": "Bayangkan",
+          "start": 0.1,
+          "end": 0.825
+        },
+        {
+          "word": "sebuah",
+          "start": 0.825,
+          "end": 1.1749999999999998
+        },
+        {
+          "word": "benda",
+          "start": 1.175,
+          "end": 1.425
+        },
+        {
+          "word": "kecil",
+          "start": 1.425,
+          "end": 1.8375
+        },
+        {
+          "word": "yang",
+          "start": 1.8375,
+          "end": 2.0124999999999997
+        },
+        {
+          "word": "tumbuh",
+          "start": 2.0125,
+          "end": 2.4000000000000004
+        },
+        {
+          "word": "di",
+          "start": 2.4,
+          "end": 2.5
+        },
+        {
+          "word": "pohon",
+          "start": 2.5,
+          "end": 3.075
+        },
+        {
+          "word": "tetapi",
+          "start": 3.4,
+          "end": 3.8375
+        },
+        {
+          "word": "mampu",
+          "start": 3.8375,
+          "end": 4.275
+        },
+        {
+          "word": "mengubah",
+          "start": 4.275,
+          "end": 4.737500000000001
+        },
+        {
+          "word": "arah",
+          "start": 4.7375,
+          "end": 5.1499999999999995
+        },
+        {
+          "word": "sejarah",
+          "start": 5.15,
+          "end": 5.75
+        },
+        {
+          "word": "dunia",
+          "start": 5.75,
+          "end": 6.425
+        },
+        {
+          "word": "Namanya",
+          "start": 7.2625,
+          "end": 7.9125000000000005
+        },
+        {
+          "word": "pala",
+          "start": 7.9125,
+          "end": 8.5875
+        },
+        {
+          "word": "Berabad-abad",
+          "start": 9.425,
+          "end": 10.225000000000001
+        },
+        {
+          "word": "lalu",
+          "start": 10.225,
+          "end": 10.737499999999999
+        },
+        {
+          "word": "bangsa-bangsa",
+          "start": 11.1625,
+          "end": 11.924999999999999
+        },
+        {
+          "word": "Eropa",
+          "start": 11.925,
+          "end": 12.325000000000001
+        },
+        {
+          "word": "rela",
+          "start": 12.325,
+          "end": 12.674999999999999
+        },
+        {
+          "word": "mengarungi",
+          "start": 12.675,
+          "end": 13.162500000000001
+        },
+        {
+          "word": "samudra",
+          "start": 13.1625,
+          "end": 13.7125
+        },
+        {
+          "word": "berbahaya",
+          "start": 13.7125,
+          "end": 14.3625
+        },
+        {
+          "word": "hanya",
+          "start": 14.3625,
+          "end": 14.9
+        },
+        {
+          "word": "untuk",
+          "start": 14.9,
+          "end": 15.4
+        },
+        {
+          "word": "mendapatkannya",
+          "start": 15.4,
+          "end": 16.4
+        },
+        {
+          "word": "Namun",
+          "start": 17.2375,
+          "end": 17.875
+        },
+        {
+          "word": "tahukah",
+          "start": 18.275,
+          "end": 18.775
+        },
+        {
+          "word": "kamu",
+          "start": 18.775,
+          "end": 19.162499999999998
+        },
+        {
+          "word": "bahwa",
+          "start": 19.1625,
+          "end": 19.450000000000003
+        },
+        {
+          "word": "pusat",
+          "start": 19.45,
+          "end": 19.9375
+        },
+        {
+          "word": "dari",
+          "start": 19.9375,
+          "end": 20.125
+        },
+        {
+          "word": "perdagangan",
+          "start": 20.125,
+          "end": 20.7
+        },
+        {
+          "word": "paling",
+          "start": 20.7,
+          "end": 21.075
+        },
+        {
+          "word": "berharga",
+          "start": 21.075,
+          "end": 21.4625
+        },
+        {
+          "word": "ini",
+          "start": 21.4625,
+          "end": 21.799999999999997
+        },
+        {
+          "word": "ternyata",
+          "start": 21.8,
+          "end": 22.3
+        },
+        {
+          "word": "hanyalah",
+          "start": 22.3,
+          "end": 22.7875
+        },
+        {
+          "word": "gugusan",
+          "start": 22.7875,
+          "end": 23.275000000000002
+        },
+        {
+          "word": "pulau",
+          "start": 23.275,
+          "end": 23.575
+        },
+        {
+          "word": "kecil",
+          "start": 23.575,
+          "end": 24.037499999999998
+        },
+        {
+          "word": "di",
+          "start": 24.0375,
+          "end": 24.1625
+        },
+        {
+          "word": "timur",
+          "start": 24.1625,
+          "end": 24.5375
+        },
+        {
+          "word": "Indonesia",
+          "start": 24.5375,
+          "end": 25.425
+        },
+        {
+          "word": "Inilah",
+          "start": 26.2625,
+          "end": 26.724999999999998
+        },
+        {
+          "word": "kisah",
+          "start": 26.725,
+          "end": 27.087500000000002
+        },
+        {
+          "word": "Kepulauan",
+          "start": 27.0875,
+          "end": 27.612499999999997
+        },
+        {
+          "word": "Banda",
+          "start": 27.6125,
+          "end": 28.1875
+        },
+        {
+          "word": "tempat",
+          "start": 28.5375,
+          "end": 28.9875
+        },
+        {
+          "word": "rempah",
+          "start": 28.9875,
+          "end": 29.275000000000002
+        },
+        {
+          "word": "pernah",
+          "start": 29.275,
+          "end": 29.674999999999997
+        },
+        {
+          "word": "menjadi",
+          "start": 29.675,
+          "end": 30.0125
+        },
+        {
+          "word": "harta",
+          "start": 30.0125,
+          "end": 30.4625
+        },
+        {
+          "word": "yang",
+          "start": 30.4625,
+          "end": 30.65
+        },
+        {
+          "word": "lebih",
+          "start": 30.65,
+          "end": 30.9375
+        },
+        {
+          "word": "berharga",
+          "start": 30.9375,
+          "end": 31.6
+        },
+        {
+          "word": "daripada",
+          "start": 31.6,
+          "end": 32.25
+        },
+        {
+          "word": "emas",
+          "start": 32.25,
+          "end": 32.975
+        }
+      ]
+    },
+    {
+      "key": "886846ef5821037a8bad045d29e6b54b2c9f9a87",
+      "file": "886846ef5821037a8bad045d29e6b54b2c9f9a87.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Namun pohonnya tidak pernah berhenti berbuah. Setiap pagi, petani Banda masih memanjat, memetik, dan menjemur biji yang dulu menggerakkan kapal-kapal dunia. Sejarah tidak selalu ditulis oleh raja. Kadang ia ditulis oleh sebutir biji kecil, yang bertahan jauh lebih lama daripada kerajaan yang memperebutkannya.",
+      "stylePrompt": "",
+      "durationSec": 20.02,
+      "bytes": 120096,
+      "createdAt": "2026-12-05T21:17:50.432Z",
+      "lastUsedAt": "2026-12-06T03:54:01.477Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-08",
+      "wordTimings": [
+        {
+          "word": "Namun",
+          "start": 0.1,
+          "end": 0.5
+        },
+        {
+          "word": "pohonnya",
+          "start": 0.5,
+          "end": 0.9375
+        },
+        {
+          "word": "tidak",
+          "start": 0.9375,
+          "end": 1.175
+        },
+        {
+          "word": "pernah",
+          "start": 1.175,
+          "end": 1.4375
+        },
+        {
+          "word": "berhenti",
+          "start": 1.4375,
+          "end": 1.7875
+        },
+        {
+          "word": "berbuah",
+          "start": 1.7875,
+          "end": 2.425
+        },
+        {
+          "word": "Setiap",
+          "start": 3.275,
+          "end": 3.6
+        },
+        {
+          "word": "pagi",
+          "start": 3.6,
+          "end": 4.125
+        },
+        {
+          "word": "petani",
+          "start": 4.4375,
+          "end": 4.7375
+        },
+        {
+          "word": "Banda",
+          "start": 4.7375,
+          "end": 5.0125
+        },
+        {
+          "word": "masih",
+          "start": 5.0125,
+          "end": 5.2625
+        },
+        {
+          "word": "memanjat",
+          "start": 5.2625,
+          "end": 5.8875
+        },
+        {
+          "word": "memetik",
+          "start": 6.125,
+          "end": 6.625
+        },
+        {
+          "word": "dan",
+          "start": 6.9,
+          "end": 7.1000000000000005
+        },
+        {
+          "word": "menjemur",
+          "start": 7.1,
+          "end": 7.449999999999999
+        },
+        {
+          "word": "biji",
+          "start": 7.45,
+          "end": 7.7875000000000005
+        },
+        {
+          "word": "yang",
+          "start": 7.7875,
+          "end": 7.925
+        },
+        {
+          "word": "dulu",
+          "start": 7.925,
+          "end": 8.125
+        },
+        {
+          "word": "menggerakkan",
+          "start": 8.125,
+          "end": 8.6125
+        },
+        {
+          "word": "kapal-kapal",
+          "start": 8.6125,
+          "end": 9.15
+        },
+        {
+          "word": "dunia",
+          "start": 9.15,
+          "end": 9.675
+        },
+        {
+          "word": "Sejarah",
+          "start": 10.5125,
+          "end": 11.024999999999999
+        },
+        {
+          "word": "tidak",
+          "start": 11.025,
+          "end": 11.25
+        },
+        {
+          "word": "selalu",
+          "start": 11.25,
+          "end": 11.5625
+        },
+        {
+          "word": "ditulis",
+          "start": 11.5625,
+          "end": 11.9625
+        },
+        {
+          "word": "oleh",
+          "start": 11.9625,
+          "end": 12.15
+        },
+        {
+          "word": "raja",
+          "start": 12.15,
+          "end": 12.6875
+        },
+        {
+          "word": "Kadang",
+          "start": 13.5375,
+          "end": 13.799999999999999
+        },
+        {
+          "word": "ia",
+          "start": 13.8,
+          "end": 13.9375
+        },
+        {
+          "word": "ditulis",
+          "start": 13.9375,
+          "end": 14.3125
+        },
+        {
+          "word": "oleh",
+          "start": 14.3125,
+          "end": 14.475
+        },
+        {
+          "word": "sebutir",
+          "start": 14.475,
+          "end": 14.8375
+        },
+        {
+          "word": "biji",
+          "start": 14.8375,
+          "end": 15.0875
+        },
+        {
+          "word": "kecil",
+          "start": 15.0875,
+          "end": 15.625
+        },
+        {
+          "word": "yang",
+          "start": 15.925,
+          "end": 16.087500000000002
+        },
+        {
+          "word": "bertahan",
+          "start": 16.0875,
+          "end": 16.45
+        },
+        {
+          "word": "jauh",
+          "start": 16.45,
+          "end": 16.8
+        },
+        {
+          "word": "lebih",
+          "start": 16.8,
+          "end": 17.0125
+        },
+        {
+          "word": "lama",
+          "start": 17.0125,
+          "end": 17.3125
+        },
+        {
+          "word": "daripada",
+          "start": 17.3125,
+          "end": 17.65
+        },
+        {
+          "word": "kerajaan",
+          "start": 17.65,
+          "end": 18.125
+        },
+        {
+          "word": "yang",
+          "start": 18.125,
+          "end": 18.2625
+        },
+        {
+          "word": "memperebutkannya",
+          "start": 18.2625,
+          "end": 19.175
+        }
+      ]
+    },
+    {
+      "key": "387ee5c9ea8bf70d27668d484e8106d27091977a",
+      "file": "387ee5c9ea8bf70d27668d484e8106d27091977a.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Selama dua abad, pala menjadi monokultur yang dijaga ketat. Harga jatuh ketika pohon itu berhasil ditanam di tempat lain. Pulau-pulau kembali sunyi, dan kebun-kebun tua tumbuh liar.",
+      "stylePrompt": "",
+      "durationSec": 12.41,
+      "bytes": 74448,
+      "createdAt": "2026-12-05T21:17:39.987Z",
+      "lastUsedAt": "2026-12-05T21:17:39.987Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-07",
+      "wordTimings": [
+        {
+          "word": "Selama",
+          "start": 0.1,
+          "end": 0.4625
+        },
+        {
+          "word": "dua",
+          "start": 0.4625,
+          "end": 0.625
+        },
+        {
+          "word": "abad",
+          "start": 0.625,
+          "end": 1.125
+        },
+        {
+          "word": "pala",
+          "start": 1.4,
+          "end": 1.5999999999999999
+        },
+        {
+          "word": "menjadi",
+          "start": 1.6,
+          "end": 1.925
+        },
+        {
+          "word": "monokultur",
+          "start": 1.925,
+          "end": 2.4625
+        },
+        {
+          "word": "yang",
+          "start": 2.4625,
+          "end": 2.6125
+        },
+        {
+          "word": "dijaga",
+          "start": 2.6125,
+          "end": 3
+        },
+        {
+          "word": "ketat",
+          "start": 3,
+          "end": 3.3875
+        },
+        {
+          "word": "Harga",
+          "start": 4.225,
+          "end": 4.5375
+        },
+        {
+          "word": "jatuh",
+          "start": 4.5375,
+          "end": 4.8999999999999995
+        },
+        {
+          "word": "ketika",
+          "start": 4.9,
+          "end": 5.175000000000001
+        },
+        {
+          "word": "pohon",
+          "start": 5.175,
+          "end": 5.3875
+        },
+        {
+          "word": "itu",
+          "start": 5.3875,
+          "end": 5.6625000000000005
+        },
+        {
+          "word": "berhasil",
+          "start": 5.6625,
+          "end": 6.074999999999999
+        },
+        {
+          "word": "ditanam",
+          "start": 6.075,
+          "end": 6.5
+        },
+        {
+          "word": "di",
+          "start": 6.5,
+          "end": 6.5875
+        },
+        {
+          "word": "tempat",
+          "start": 6.5875,
+          "end": 6.8875
+        },
+        {
+          "word": "lain",
+          "start": 6.8875,
+          "end": 7.3625
+        },
+        {
+          "word": "Pulau-pulau",
+          "start": 8.2125,
+          "end": 8.75
+        },
+        {
+          "word": "kembali",
+          "start": 8.75,
+          "end": 9.05
+        },
+        {
+          "word": "sunyi",
+          "start": 9.05,
+          "end": 9.5625
+        },
+        {
+          "word": "dan",
+          "start": 9.8375,
+          "end": 10.0875
+        },
+        {
+          "word": "kebun-kebun",
+          "start": 10.0875,
+          "end": 10.625
+        },
+        {
+          "word": "tua",
+          "start": 10.625,
+          "end": 10.8125
+        },
+        {
+          "word": "tumbuh",
+          "start": 10.8125,
+          "end": 11.075
+        },
+        {
+          "word": "liar",
+          "start": 11.075,
+          "end": 11.549999999999999
+        }
+      ]
+    },
+    {
+      "key": "177b48402d5e4244aa0dfb083a3dabe1fd5390a5",
+      "file": "177b48402d5e4244aa0dfb083a3dabe1fd5390a5.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Tahun 1667, di kota Breda, dua kerajaan menandatangani pertukaran yang aneh. Inggris menyerahkan Pulau Run yang kecil kepada Belanda. Sebagai gantinya, Belanda melepas sebuah pelabuhan bernama New Amsterdam, yang kini dikenal sebagai Manhattan.",
+      "stylePrompt": "",
+      "durationSec": 17.18,
+      "bytes": 103104,
+      "createdAt": "2026-12-05T21:17:33.132Z",
+      "lastUsedAt": "2026-12-05T21:17:33.132Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-06",
+      "wordTimings": [
+        {
+          "word": "Tahun",
+          "start": 0.1125,
+          "end": 0.35
+        },
+        {
+          "word": "1667",
+          "start": 0.35,
+          "end": 1.9625
+        },
+        {
+          "word": "di",
+          "start": 2.225,
+          "end": 2.35
+        },
+        {
+          "word": "kota",
+          "start": 2.35,
+          "end": 2.575
+        },
+        {
+          "word": "Breda",
+          "start": 2.575,
+          "end": 3.125
+        },
+        {
+          "word": "dua",
+          "start": 3.4125,
+          "end": 3.6375
+        },
+        {
+          "word": "kerajaan",
+          "start": 3.6375,
+          "end": 4.075
+        },
+        {
+          "word": "menandatangani",
+          "start": 4.075,
+          "end": 4.7250000000000005
+        },
+        {
+          "word": "pertukaran",
+          "start": 4.725,
+          "end": 5.2375
+        },
+        {
+          "word": "yang",
+          "start": 5.2375,
+          "end": 5.3875
+        },
+        {
+          "word": "aneh",
+          "start": 5.3875,
+          "end": 5.875
+        },
+        {
+          "word": "Inggris",
+          "start": 6.7125,
+          "end": 7.1000000000000005
+        },
+        {
+          "word": "menyerahkan",
+          "start": 7.1,
+          "end": 7.574999999999999
+        },
+        {
+          "word": "Pulau",
+          "start": 7.575,
+          "end": 7.875
+        },
+        {
+          "word": "Run",
+          "start": 7.875,
+          "end": 8.0625
+        },
+        {
+          "word": "yang",
+          "start": 8.0625,
+          "end": 8.225
+        },
+        {
+          "word": "kecil",
+          "start": 8.225,
+          "end": 8.575
+        },
+        {
+          "word": "kepada",
+          "start": 8.575,
+          "end": 8.862499999999999
+        },
+        {
+          "word": "Belanda",
+          "start": 8.8625,
+          "end": 9.4625
+        },
+        {
+          "word": "Sebagai",
+          "start": 10.3125,
+          "end": 10.675
+        },
+        {
+          "word": "gantinya",
+          "start": 10.675,
+          "end": 11.3625
+        },
+        {
+          "word": "Belanda",
+          "start": 11.65,
+          "end": 12
+        },
+        {
+          "word": "melepas",
+          "start": 12,
+          "end": 12.3
+        },
+        {
+          "word": "sebuah",
+          "start": 12.3,
+          "end": 12.55
+        },
+        {
+          "word": "pelabuhan",
+          "start": 12.55,
+          "end": 13
+        },
+        {
+          "word": "bernama",
+          "start": 13,
+          "end": 13.3375
+        },
+        {
+          "word": "New",
+          "start": 13.3375,
+          "end": 13.5
+        },
+        {
+          "word": "Amsterdam",
+          "start": 13.5,
+          "end": 14.2125
+        },
+        {
+          "word": "yang",
+          "start": 14.5125,
+          "end": 14.712499999999999
+        },
+        {
+          "word": "kini",
+          "start": 14.7125,
+          "end": 14.9125
+        },
+        {
+          "word": "dikenal",
+          "start": 14.9125,
+          "end": 15.275
+        },
+        {
+          "word": "sebagai",
+          "start": 15.275,
+          "end": 15.65
+        },
+        {
+          "word": "Manhattan",
+          "start": 15.65,
+          "end": 16.3375
+        }
+      ]
+    },
+    {
+      "key": "b12ae5c08a1adcc86d266f23dd211418b865003b",
+      "file": "b12ae5c08a1adcc86d266f23dd211418b865003b.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Di Eropa, pala dipercaya menyembuhkan wabah, menghangatkan tubuh, dan menandai kelas sosial. Satu karung kecil bisa membiayai hidup seorang dokter selama setahun.",
+      "stylePrompt": "",
+      "durationSec": 10.97,
+      "bytes": 65808,
+      "createdAt": "2026-12-05T21:17:23.071Z",
+      "lastUsedAt": "2026-12-05T21:17:23.071Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-05",
+      "wordTimings": [
+        {
+          "word": "Di",
+          "start": 0.1125,
+          "end": 0.25
+        },
+        {
+          "word": "Eropa",
+          "start": 0.25,
+          "end": 0.85
+        },
+        {
+          "word": "pala",
+          "start": 1.175,
+          "end": 1.375
+        },
+        {
+          "word": "dipercaya",
+          "start": 1.375,
+          "end": 1.8125
+        },
+        {
+          "word": "menyembuhkan",
+          "start": 1.8125,
+          "end": 2.3
+        },
+        {
+          "word": "wabah",
+          "start": 2.3,
+          "end": 2.8499999999999996
+        },
+        {
+          "word": "menghangatkan",
+          "start": 3.1,
+          "end": 3.6500000000000004
+        },
+        {
+          "word": "tubuh",
+          "start": 3.65,
+          "end": 4.1625
+        },
+        {
+          "word": "dan",
+          "start": 4.4,
+          "end": 4.612500000000001
+        },
+        {
+          "word": "menandai",
+          "start": 4.6125,
+          "end": 5.0249999999999995
+        },
+        {
+          "word": "kelas",
+          "start": 5.025,
+          "end": 5.25
+        },
+        {
+          "word": "sosial",
+          "start": 5.25,
+          "end": 5.8375
+        },
+        {
+          "word": "Satu",
+          "start": 6.675,
+          "end": 7
+        },
+        {
+          "word": "karung",
+          "start": 7,
+          "end": 7.2
+        },
+        {
+          "word": "kecil",
+          "start": 7.2,
+          "end": 7.525
+        },
+        {
+          "word": "bisa",
+          "start": 7.525,
+          "end": 7.75
+        },
+        {
+          "word": "membiayai",
+          "start": 7.75,
+          "end": 8.225
+        },
+        {
+          "word": "hidup",
+          "start": 8.225,
+          "end": 8.5375
+        },
+        {
+          "word": "seorang",
+          "start": 8.5375,
+          "end": 8.825
+        },
+        {
+          "word": "dokter",
+          "start": 8.825,
+          "end": 9.174999999999999
+        },
+        {
+          "word": "selama",
+          "start": 9.175,
+          "end": 9.4875
+        },
+        {
+          "word": "setahun",
+          "start": 9.4875,
+          "end": 10.125
+        }
+      ]
+    },
+    {
+      "key": "9febf67a0bc895c951370403c0b4113f29d361c5",
+      "file": "9febf67a0bc895c951370403c0b4113f29d361c5.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Tahun 1621, Gubernur Jenderal Coen mengirim pasukan. Penduduk yang menolak monopoli dibunuh atau diusir. Ribuan jiwa hilang, dan kebun-kebun pala berpindah tangan.",
+      "stylePrompt": "",
+      "durationSec": 12.91,
+      "bytes": 77472,
+      "createdAt": "2026-12-05T21:17:15.409Z",
+      "lastUsedAt": "2026-12-05T21:17:15.409Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-04",
+      "wordTimings": [
+        {
+          "word": "Tahun",
+          "start": 0.1125,
+          "end": 0.3625
+        },
+        {
+          "word": "1621",
+          "start": 0.3625,
+          "end": 1.9625000000000001
+        },
+        {
+          "word": "Gubernur",
+          "start": 2.275,
+          "end": 2.75
+        },
+        {
+          "word": "Jenderal",
+          "start": 2.75,
+          "end": 3.125
+        },
+        {
+          "word": "Coen",
+          "start": 3.125,
+          "end": 3.375
+        },
+        {
+          "word": "mengirim",
+          "start": 3.375,
+          "end": 3.7125
+        },
+        {
+          "word": "pasukan",
+          "start": 3.7125,
+          "end": 4.35
+        },
+        {
+          "word": "Penduduk",
+          "start": 5.1875,
+          "end": 5.625
+        },
+        {
+          "word": "yang",
+          "start": 5.625,
+          "end": 5.7375
+        },
+        {
+          "word": "menolak",
+          "start": 5.7375,
+          "end": 6
+        },
+        {
+          "word": "monopoli",
+          "start": 6,
+          "end": 6.4875
+        },
+        {
+          "word": "dibunuh",
+          "start": 6.4875,
+          "end": 6.975
+        },
+        {
+          "word": "atau",
+          "start": 6.975,
+          "end": 7.25
+        },
+        {
+          "word": "diusir",
+          "start": 7.25,
+          "end": 7.8625
+        },
+        {
+          "word": "Ribuan",
+          "start": 8.7,
+          "end": 9.112499999999999
+        },
+        {
+          "word": "jiwa",
+          "start": 9.1125,
+          "end": 9.325000000000001
+        },
+        {
+          "word": "hilang",
+          "start": 9.325,
+          "end": 9.837499999999999
+        },
+        {
+          "word": "dan",
+          "start": 10.125,
+          "end": 10.375
+        },
+        {
+          "word": "kebun-kebun",
+          "start": 10.375,
+          "end": 10.9375
+        },
+        {
+          "word": "pala",
+          "start": 10.9375,
+          "end": 11.1375
+        },
+        {
+          "word": "berpindah",
+          "start": 11.1375,
+          "end": 11.5625
+        },
+        {
+          "word": "tangan",
+          "start": 11.5625,
+          "end": 12.075
+        }
+      ]
+    },
+    {
+      "key": "cee31f647e1bc8254524723c933802d22606e8a8",
+      "file": "cee31f647e1bc8254524723c933802d22606e8a8.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Abad keenam belas. Kapal-kapal Portugis, lalu Belanda, menyeberangi setengah dunia hanya untuk mencium aroma ini. Mereka menyebut Banda sebagai taman dunia.",
+      "stylePrompt": "",
+      "durationSec": 11.4,
+      "bytes": 68400,
+      "createdAt": "2026-12-05T21:17:07.482Z",
+      "lastUsedAt": "2026-12-05T21:17:07.482Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-03",
+      "wordTimings": [
+        {
+          "word": "Abad",
+          "start": 0.1,
+          "end": 0.48750000000000004
+        },
+        {
+          "word": "keenam",
+          "start": 0.4875,
+          "end": 0.8
+        },
+        {
+          "word": "belas",
+          "start": 0.8,
+          "end": 1.3125
+        },
+        {
+          "word": "Kapal-kapal",
+          "start": 2.1625,
+          "end": 2.675
+        },
+        {
+          "word": "Portugis",
+          "start": 2.675,
+          "end": 3.3874999999999997
+        },
+        {
+          "word": "lalu",
+          "start": 3.6,
+          "end": 3.8125
+        },
+        {
+          "word": "Belanda",
+          "start": 3.8125,
+          "end": 4.4125
+        },
+        {
+          "word": "menyeberangi",
+          "start": 4.7125,
+          "end": 5.2
+        },
+        {
+          "word": "setengah",
+          "start": 5.2,
+          "end": 5.5
+        },
+        {
+          "word": "dunia",
+          "start": 5.5,
+          "end": 5.8625
+        },
+        {
+          "word": "hanya",
+          "start": 5.8625,
+          "end": 6.125
+        },
+        {
+          "word": "untuk",
+          "start": 6.125,
+          "end": 6.325
+        },
+        {
+          "word": "mencium",
+          "start": 6.325,
+          "end": 6.675
+        },
+        {
+          "word": "aroma",
+          "start": 6.675,
+          "end": 6.95
+        },
+        {
+          "word": "ini",
+          "start": 6.95,
+          "end": 7.375
+        },
+        {
+          "word": "Mereka",
+          "start": 8.2125,
+          "end": 8.5625
+        },
+        {
+          "word": "menyebut",
+          "start": 8.5625,
+          "end": 8.9125
+        },
+        {
+          "word": "Banda",
+          "start": 8.9125,
+          "end": 9.3125
+        },
+        {
+          "word": "sebagai",
+          "start": 9.3125,
+          "end": 9.7
+        },
+        {
+          "word": "taman",
+          "start": 9.7,
+          "end": 10
+        },
+        {
+          "word": "dunia",
+          "start": 10,
+          "end": 10.55
+        }
+      ]
+    },
+    {
+      "key": "d80e9fdd23fca4829aec883a3abb35683eadd321",
+      "file": "d80e9fdd23fca4829aec883a3abb35683eadd321.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Daging buahnya manis, bunganya merah menyala, dan bijinya gelap seperti batu. Tiga lapis itu dibungkus dalam satu buah kecil yang hanya muncul beberapa minggu setiap tahun.",
+      "stylePrompt": "",
+      "durationSec": 10.85,
+      "bytes": 65088,
+      "createdAt": "2026-12-05T21:17:02.737Z",
+      "lastUsedAt": "2026-12-05T21:17:02.737Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-02",
+      "wordTimings": [
+        {
+          "word": "Daging",
+          "start": 0.1,
+          "end": 0.5125
+        },
+        {
+          "word": "buahnya",
+          "start": 0.5125,
+          "end": 0.825
+        },
+        {
+          "word": "manis",
+          "start": 0.825,
+          "end": 1.3624999999999998
+        },
+        {
+          "word": "bunganya",
+          "start": 1.6125,
+          "end": 2.0125
+        },
+        {
+          "word": "merah",
+          "start": 2.0125,
+          "end": 2.2125000000000004
+        },
+        {
+          "word": "menyala",
+          "start": 2.2125,
+          "end": 2.7874999999999996
+        },
+        {
+          "word": "dan",
+          "start": 3.05,
+          "end": 3.275
+        },
+        {
+          "word": "bijinya",
+          "start": 3.275,
+          "end": 3.6625
+        },
+        {
+          "word": "gelap",
+          "start": 3.6625,
+          "end": 3.9250000000000003
+        },
+        {
+          "word": "seperti",
+          "start": 3.925,
+          "end": 4.25
+        },
+        {
+          "word": "batu",
+          "start": 4.25,
+          "end": 4.75
+        },
+        {
+          "word": "Tiga",
+          "start": 5.5875,
+          "end": 5.8375
+        },
+        {
+          "word": "lapis",
+          "start": 5.8375,
+          "end": 6.075
+        },
+        {
+          "word": "itu",
+          "start": 6.075,
+          "end": 6.3375
+        },
+        {
+          "word": "dibungkus",
+          "start": 6.3375,
+          "end": 6.7875000000000005
+        },
+        {
+          "word": "dalam",
+          "start": 6.7875,
+          "end": 7
+        },
+        {
+          "word": "satu",
+          "start": 7,
+          "end": 7.2375
+        },
+        {
+          "word": "buah",
+          "start": 7.2375,
+          "end": 7.4375
+        },
+        {
+          "word": "kecil",
+          "start": 7.4375,
+          "end": 7.7875
+        },
+        {
+          "word": "yang",
+          "start": 7.7875,
+          "end": 7.925
+        },
+        {
+          "word": "hanya",
+          "start": 7.925,
+          "end": 8.1375
+        },
+        {
+          "word": "muncul",
+          "start": 8.1375,
+          "end": 8.487499999999999
+        },
+        {
+          "word": "beberapa",
+          "start": 8.4875,
+          "end": 8.8375
+        },
+        {
+          "word": "minggu",
+          "start": 8.8375,
+          "end": 9.15
+        },
+        {
+          "word": "setiap",
+          "start": 9.15,
+          "end": 9.5
+        },
+        {
+          "word": "tahun",
+          "start": 9.5,
+          "end": 10.0125
+        }
+      ]
+    },
+    {
+      "key": "1bbb2e336e80159526b45c73333721369a47ebd9",
+      "file": "1bbb2e336e80159526b45c73333721369a47ebd9.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Pala hanya tumbuh subur di kepulauan kecil ini. Dari pohon yang sama lahir tiga hal: daging buah yang manis, bunga merah yang disebut mace, dan biji gelap yang membuat Eropa kehilangan akal.",
+      "stylePrompt": "",
+      "durationSec": 11.64,
+      "bytes": 69840,
+      "createdAt": "2026-12-05T21:16:57.065Z",
+      "lastUsedAt": "2026-12-05T21:16:57.065Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-01",
+      "wordTimings": [
+        {
+          "word": "Pala",
+          "start": 0.1,
+          "end": 0.325
+        },
+        {
+          "word": "hanya",
+          "start": 0.325,
+          "end": 0.55
+        },
+        {
+          "word": "tumbuh",
+          "start": 0.55,
+          "end": 0.8
+        },
+        {
+          "word": "subur",
+          "start": 0.8,
+          "end": 1.1625
+        },
+        {
+          "word": "di",
+          "start": 1.1625,
+          "end": 1.2750000000000001
+        },
+        {
+          "word": "kepulauan",
+          "start": 1.275,
+          "end": 1.7249999999999999
+        },
+        {
+          "word": "kecil",
+          "start": 1.725,
+          "end": 1.975
+        },
+        {
+          "word": "ini",
+          "start": 1.975,
+          "end": 2.4125
+        },
+        {
+          "word": "Dari",
+          "start": 3.2625,
+          "end": 3.475
+        },
+        {
+          "word": "pohon",
+          "start": 3.475,
+          "end": 3.75
+        },
+        {
+          "word": "yang",
+          "start": 3.75,
+          "end": 3.8625
+        },
+        {
+          "word": "sama",
+          "start": 3.8625,
+          "end": 4.0874999999999995
+        },
+        {
+          "word": "lahir",
+          "start": 4.0875,
+          "end": 4.3500000000000005
+        },
+        {
+          "word": "tiga",
+          "start": 4.35,
+          "end": 4.625
+        },
+        {
+          "word": "hal",
+          "start": 4.625,
+          "end": 5.025
+        },
+        {
+          "word": "daging",
+          "start": 5.2875,
+          "end": 5.6499999999999995
+        },
+        {
+          "word": "buah",
+          "start": 5.65,
+          "end": 5.8375
+        },
+        {
+          "word": "yang",
+          "start": 5.8375,
+          "end": 5.9750000000000005
+        },
+        {
+          "word": "manis",
+          "start": 5.975,
+          "end": 6.475
+        },
+        {
+          "word": "bunga",
+          "start": 6.7125,
+          "end": 6.9625
+        },
+        {
+          "word": "merah",
+          "start": 6.9625,
+          "end": 7.2250000000000005
+        },
+        {
+          "word": "yang",
+          "start": 7.225,
+          "end": 7.35
+        },
+        {
+          "word": "disebut",
+          "start": 7.35,
+          "end": 7.6625
+        },
+        {
+          "word": "mace",
+          "start": 7.6625,
+          "end": 8.174999999999999
+        },
+        {
+          "word": "dan",
+          "start": 8.45,
+          "end": 8.674999999999999
+        },
+        {
+          "word": "biji",
+          "start": 8.675,
+          "end": 8.925
+        },
+        {
+          "word": "gelap",
+          "start": 8.925,
+          "end": 9.200000000000001
+        },
+        {
+          "word": "yang",
+          "start": 9.2,
+          "end": 9.3125
+        },
+        {
+          "word": "membuat",
+          "start": 9.3125,
+          "end": 9.575
+        },
+        {
+          "word": "Eropa",
+          "start": 9.575,
+          "end": 9.875
+        },
+        {
+          "word": "kehilangan",
+          "start": 9.875,
+          "end": 10.3
+        },
+        {
+          "word": "akal",
+          "start": 10.3,
+          "end": 10.8
+        }
+      ]
+    },
+    {
+      "key": "4bbacaa454ece90e79dca12007d09ded76ba264d",
+      "file": "4bbacaa454ece90e79dca12007d09ded76ba264d.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Di antara ribuan pulau di Laut Banda, ada satu biji yang harganya pernah melebihi emas. Ia tidak tumbuh di mana-mana. Dan karena itu, seluruh dunia datang untuk merebutnya.",
+      "stylePrompt": "",
+      "durationSec": 12.02,
+      "bytes": 72144,
+      "createdAt": "2026-12-05T21:16:53.165Z",
+      "lastUsedAt": "2026-12-05T21:16:53.165Z",
+      "projectId": "pala-banda-2026",
+      "sceneId": "pala-00",
+      "wordTimings": [
+        {
+          "word": "Di",
+          "start": 0.1125,
+          "end": 0.225
+        },
+        {
+          "word": "antara",
+          "start": 0.225,
+          "end": 0.525
+        },
+        {
+          "word": "ribuan",
+          "start": 0.525,
+          "end": 0.825
+        },
+        {
+          "word": "pulau",
+          "start": 0.825,
+          "end": 1.1124999999999998
+        },
+        {
+          "word": "di",
+          "start": 1.1125,
+          "end": 1.2
+        },
+        {
+          "word": "Laut",
+          "start": 1.2,
+          "end": 1.425
+        },
+        {
+          "word": "Banda",
+          "start": 1.425,
+          "end": 1.9875
+        },
+        {
+          "word": "ada",
+          "start": 2.3,
+          "end": 2.5
+        },
+        {
+          "word": "satu",
+          "start": 2.5,
+          "end": 2.7125
+        },
+        {
+          "word": "biji",
+          "start": 2.7125,
+          "end": 3.025
+        },
+        {
+          "word": "yang",
+          "start": 3.025,
+          "end": 3.125
+        },
+        {
+          "word": "harganya",
+          "start": 3.125,
+          "end": 3.5625
+        },
+        {
+          "word": "pernah",
+          "start": 3.5625,
+          "end": 3.85
+        },
+        {
+          "word": "melebihi",
+          "start": 3.85,
+          "end": 4.2125
+        },
+        {
+          "word": "emas",
+          "start": 4.2125,
+          "end": 4.7250000000000005
+        },
+        {
+          "word": "Ia",
+          "start": 5.5625,
+          "end": 5.825
+        },
+        {
+          "word": "tidak",
+          "start": 5.825,
+          "end": 6.075
+        },
+        {
+          "word": "tumbuh",
+          "start": 6.075,
+          "end": 6.4
+        },
+        {
+          "word": "di",
+          "start": 6.4,
+          "end": 6.487500000000001
+        },
+        {
+          "word": "mana-mana",
+          "start": 6.4875,
+          "end": 7.1625
+        },
+        {
+          "word": "Dan",
+          "start": 8,
+          "end": 8.2625
+        },
+        {
+          "word": "karena",
+          "start": 8.2625,
+          "end": 8.475
+        },
+        {
+          "word": "itu",
+          "start": 8.475,
+          "end": 8.95
+        },
+        {
+          "word": "seluruh",
+          "start": 9.2375,
+          "end": 9.6125
+        },
+        {
+          "word": "dunia",
+          "start": 9.6125,
+          "end": 9.875
+        },
+        {
+          "word": "datang",
+          "start": 9.875,
+          "end": 10.2375
+        },
+        {
+          "word": "untuk",
+          "start": 10.2375,
+          "end": 10.475000000000001
+        },
+        {
+          "word": "merebutnya",
+          "start": 10.475,
+          "end": 11.174999999999999
+        }
+      ]
+    },
+    {
+      "key": "edf5b56103db651523ebf316ee107c4bd3b87d68",
+      "file": "edf5b56103db651523ebf316ee107c4bd3b87d68.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Perjalanan kasus berlanjut ke ruang sidang. Ferdy Sambo dan sejumlah terdakwa lainnya menjalani proses peradilan atas keterlibatan mereka dalam pembunuhan Brigadir J dan perkara terkait. Pada Februari 2023, Pengadilan Negeri Jakarta Selatan menjatuhkan vonis pidana mati kepada Ferdy Sambo. Putusan tersebut kemudian mengalami perubahan pada tingkat kasasi menjadi pidana penjara seumur hidup. Perkara ini meninggalkan pelajaran besar tentang pentingnya transparansi, pengawasan, dan keadilan. Sebuah kasus yang bermula dari informasi yang dipertanyakan akhirnya membuka dugaan upaya sistematis untuk menutupi kebenaran. Namun, satu pertanyaan tetap membekas: bagaimana jika keluarga korban tidak pernah berani mempertanyakan kejanggalan itu?",
+      "stylePrompt": "",
+      "durationSec": 43.75,
+      "bytes": 262512,
+      "createdAt": "2026-12-05T00:17:45.669Z",
+      "lastUsedAt": "2026-12-05T00:17:45.669Z",
+      "projectId": "kronik-brigadir-j-2026",
+      "sceneId": "scene-004",
+      "wordTimings": [
+        {
+          "word": "Perjalanan",
+          "start": 0.1,
+          "end": 0.725
+        },
+        {
+          "word": "kasus",
+          "start": 0.725,
+          "end": 1.0625
+        },
+        {
+          "word": "berlanjut",
+          "start": 1.0625,
+          "end": 1.55
+        },
+        {
+          "word": "ke",
+          "start": 1.55,
+          "end": 1.6375
+        },
+        {
+          "word": "ruang",
+          "start": 1.6375,
+          "end": 1.825
+        },
+        {
+          "word": "sidang",
+          "start": 1.825,
+          "end": 2.3875
+        },
+        {
+          "word": "Ferdy",
+          "start": 3.225,
+          "end": 3.5375
+        },
+        {
+          "word": "Sambo",
+          "start": 3.5375,
+          "end": 3.9125
+        },
+        {
+          "word": "dan",
+          "start": 3.9125,
+          "end": 4.05
+        },
+        {
+          "word": "sejumlah",
+          "start": 4.05,
+          "end": 4.4375
+        },
+        {
+          "word": "terdakwa",
+          "start": 4.4375,
+          "end": 4.8375
+        },
+        {
+          "word": "lainnya",
+          "start": 4.8375,
+          "end": 5.1875
+        },
+        {
+          "word": "menjalani",
+          "start": 5.1875,
+          "end": 5.5875
+        },
+        {
+          "word": "proses",
+          "start": 5.5875,
+          "end": 5.9125000000000005
+        },
+        {
+          "word": "peradilan",
+          "start": 5.9125,
+          "end": 6.4125
+        },
+        {
+          "word": "atas",
+          "start": 6.4125,
+          "end": 6.6625
+        },
+        {
+          "word": "keterlibatan",
+          "start": 6.6625,
+          "end": 7.199999999999999
+        },
+        {
+          "word": "mereka",
+          "start": 7.2,
+          "end": 7.525
+        },
+        {
+          "word": "dalam",
+          "start": 7.525,
+          "end": 7.7625
+        },
+        {
+          "word": "pembunuhan",
+          "start": 7.7625,
+          "end": 8.1875
+        },
+        {
+          "word": "Brigadir",
+          "start": 8.1875,
+          "end": 8.6375
+        },
+        {
+          "word": "J",
+          "start": 8.6375,
+          "end": 8.924999999999999
+        },
+        {
+          "word": "dan",
+          "start": 8.925,
+          "end": 9.125
+        },
+        {
+          "word": "perkara",
+          "start": 9.125,
+          "end": 9.3875
+        },
+        {
+          "word": "terkait",
+          "start": 9.3875,
+          "end": 9.975
+        },
+        {
+          "word": "Pada",
+          "start": 10.825,
+          "end": 11.0375
+        },
+        {
+          "word": "Februari 2023",
+          "start": 11.0375,
+          "end": 12.5
+        },
+        {
+          "word": "Pengadilan",
+          "start": 12.8125,
+          "end": 13.2125
+        },
+        {
+          "word": "Negeri",
+          "start": 13.2125,
+          "end": 13.450000000000001
+        },
+        {
+          "word": "Jakarta",
+          "start": 13.45,
+          "end": 13.8125
+        },
+        {
+          "word": "Selatan",
+          "start": 13.8125,
+          "end": 14.1875
+        },
+        {
+          "word": "menjatuhkan",
+          "start": 14.1875,
+          "end": 14.725
+        },
+        {
+          "word": "vonis",
+          "start": 14.725,
+          "end": 15
+        },
+        {
+          "word": "pidana",
+          "start": 15,
+          "end": 15.3
+        },
+        {
+          "word": "mati",
+          "start": 15.3,
+          "end": 15.637500000000001
+        },
+        {
+          "word": "kepada",
+          "start": 15.6375,
+          "end": 15.962499999999999
+        },
+        {
+          "word": "Ferdy",
+          "start": 15.9625,
+          "end": 16.2875
+        },
+        {
+          "word": "Sambo",
+          "start": 16.2875,
+          "end": 16.85
+        },
+        {
+          "word": "Putusan",
+          "start": 17.6875,
+          "end": 18.0625
+        },
+        {
+          "word": "tersebut",
+          "start": 18.0625,
+          "end": 18.4625
+        },
+        {
+          "word": "kemudian",
+          "start": 18.4625,
+          "end": 18.8375
+        },
+        {
+          "word": "mengalami",
+          "start": 18.8375,
+          "end": 19.1875
+        },
+        {
+          "word": "perubahan",
+          "start": 19.1875,
+          "end": 19.675
+        },
+        {
+          "word": "pada",
+          "start": 19.675,
+          "end": 19.85
+        },
+        {
+          "word": "tingkat",
+          "start": 19.85,
+          "end": 20.137500000000003
+        },
+        {
+          "word": "kasasi",
+          "start": 20.1375,
+          "end": 20.6375
+        },
+        {
+          "word": "menjadi",
+          "start": 20.6375,
+          "end": 20.9875
+        },
+        {
+          "word": "pidana",
+          "start": 20.9875,
+          "end": 21.275000000000002
+        },
+        {
+          "word": "penjara",
+          "start": 21.275,
+          "end": 21.6875
+        },
+        {
+          "word": "seumur",
+          "start": 21.6875,
+          "end": 22.0375
+        },
+        {
+          "word": "hidup",
+          "start": 22.0375,
+          "end": 22.5375
+        },
+        {
+          "word": "Perkara",
+          "start": 23.3875,
+          "end": 23.662499999999998
+        },
+        {
+          "word": "ini",
+          "start": 23.6625,
+          "end": 23.887500000000003
+        },
+        {
+          "word": "meninggalkan",
+          "start": 23.8875,
+          "end": 24.3875
+        },
+        {
+          "word": "pelajaran",
+          "start": 24.3875,
+          "end": 24.7625
+        },
+        {
+          "word": "besar",
+          "start": 24.7625,
+          "end": 25.0625
+        },
+        {
+          "word": "tentang",
+          "start": 25.0625,
+          "end": 25.35
+        },
+        {
+          "word": "pentingnya",
+          "start": 25.35,
+          "end": 25.75
+        },
+        {
+          "word": "transparansi",
+          "start": 25.75,
+          "end": 26.675
+        },
+        {
+          "word": "pengawasan",
+          "start": 26.95,
+          "end": 27.7
+        },
+        {
+          "word": "dan",
+          "start": 27.925,
+          "end": 28.225
+        },
+        {
+          "word": "keadilan",
+          "start": 28.225,
+          "end": 28.9375
+        },
+        {
+          "word": "Sebuah",
+          "start": 29.775,
+          "end": 30.15
+        },
+        {
+          "word": "kasus",
+          "start": 30.15,
+          "end": 30.474999999999998
+        },
+        {
+          "word": "yang",
+          "start": 30.475,
+          "end": 30.587500000000002
+        },
+        {
+          "word": "bermula",
+          "start": 30.5875,
+          "end": 30.924999999999997
+        },
+        {
+          "word": "dari",
+          "start": 30.925,
+          "end": 31.087500000000002
+        },
+        {
+          "word": "informasi",
+          "start": 31.0875,
+          "end": 31.6375
+        },
+        {
+          "word": "yang",
+          "start": 31.6375,
+          "end": 31.724999999999998
+        },
+        {
+          "word": "dipertanyakan",
+          "start": 31.725,
+          "end": 32.3375
+        },
+        {
+          "word": "akhirnya",
+          "start": 32.3375,
+          "end": 32.7875
+        },
+        {
+          "word": "membuka",
+          "start": 32.7875,
+          "end": 33.125
+        },
+        {
+          "word": "dugaan",
+          "start": 33.125,
+          "end": 33.425
+        },
+        {
+          "word": "upaya",
+          "start": 33.425,
+          "end": 33.724999999999994
+        },
+        {
+          "word": "sistematis",
+          "start": 33.725,
+          "end": 34.4125
+        },
+        {
+          "word": "untuk",
+          "start": 34.4125,
+          "end": 34.7
+        },
+        {
+          "word": "menutupi",
+          "start": 34.7,
+          "end": 35.075
+        },
+        {
+          "word": "kebenaran",
+          "start": 35.075,
+          "end": 35.737500000000004
+        },
+        {
+          "word": "Namun",
+          "start": 36.5875,
+          "end": 37.0875
+        },
+        {
+          "word": "satu",
+          "start": 37.3625,
+          "end": 37.637499999999996
+        },
+        {
+          "word": "pertanyaan",
+          "start": 37.6375,
+          "end": 38.125
+        },
+        {
+          "word": "tetap",
+          "start": 38.125,
+          "end": 38.3375
+        },
+        {
+          "word": "membekas",
+          "start": 38.3375,
+          "end": 38.949999999999996
+        },
+        {
+          "word": "bagaimana",
+          "start": 39.225,
+          "end": 39.7625
+        },
+        {
+          "word": "jika",
+          "start": 39.7625,
+          "end": 39.975
+        },
+        {
+          "word": "keluarga",
+          "start": 39.975,
+          "end": 40.3375
+        },
+        {
+          "word": "korban",
+          "start": 40.3375,
+          "end": 40.699999999999996
+        },
+        {
+          "word": "tidak",
+          "start": 40.7,
+          "end": 40.9125
+        },
+        {
+          "word": "pernah",
+          "start": 40.9125,
+          "end": 41.1375
+        },
+        {
+          "word": "berani",
+          "start": 41.1375,
+          "end": 41.425000000000004
+        },
+        {
+          "word": "mempertanyakan",
+          "start": 41.425,
+          "end": 42.037499999999994
+        },
+        {
+          "word": "kejanggalan",
+          "start": 42.0375,
+          "end": 42.487500000000004
+        },
+        {
+          "word": "itu",
+          "start": 42.4875,
+          "end": 42.912499999999994
+        }
+      ]
+    },
+    {
+      "key": "e17a1add2bbe81baeec3b0a2229fdc217a55c6aa",
+      "file": "e17a1add2bbe81baeec3b0a2229fdc217a55c6aa.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Titik balik terjadi pada Agustus 2022. Setelah menjalani pemeriksaan, Bharada Richard Eliezer mengubah keterangannya dan mengungkapkan informasi penting mengenai peristiwa tersebut. Penyelidikan kemudian mengungkap bahwa narasi awal tentang baku tembak tidak sesuai dengan fakta yang ditemukan. Kapolri mengumumkan penetapan Ferdy Sambo sebagai tersangka bersama sejumlah orang lainnya. Terungkap pula adanya dugaan rekayasa tempat kejadian perkara dan upaya menghalangi penyidikan. Kasus ini bukan lagi sekadar peristiwa kematian seorang anggota polisi, melainkan perkara besar yang mengguncang institusi kepolisian.",
+      "stylePrompt": "",
+      "durationSec": 35.23,
+      "bytes": 211392,
+      "createdAt": "2026-12-05T00:16:58.507Z",
+      "lastUsedAt": "2026-12-05T00:16:58.507Z",
+      "projectId": "kronik-brigadir-j-2026",
+      "sceneId": "scene-003",
+      "wordTimings": [
+        {
+          "word": "Titik",
+          "start": 0.1,
+          "end": 0.375
+        },
+        {
+          "word": "balik",
+          "start": 0.375,
+          "end": 0.6625
+        },
+        {
+          "word": "terjadi",
+          "start": 0.6625,
+          "end": 1.125
+        },
+        {
+          "word": "pada",
+          "start": 1.125,
+          "end": 1.325
+        },
+        {
+          "word": "Agustus 2022",
+          "start": 1.325,
+          "end": 2.7874999999999996
+        },
+        {
+          "word": "Setelah",
+          "start": 3.6375,
+          "end": 3.975
+        },
+        {
+          "word": "menjalani",
+          "start": 3.975,
+          "end": 4.3375
+        },
+        {
+          "word": "pemeriksaan",
+          "start": 4.3375,
+          "end": 5.1000000000000005
+        },
+        {
+          "word": "Bharada",
+          "start": 5.4,
+          "end": 5.800000000000001
+        },
+        {
+          "word": "Richard",
+          "start": 5.8,
+          "end": 6.0874999999999995
+        },
+        {
+          "word": "Eliezer",
+          "start": 6.0875,
+          "end": 6.5625
+        },
+        {
+          "word": "mengubah",
+          "start": 6.5625,
+          "end": 6.875
+        },
+        {
+          "word": "keterangannya",
+          "start": 6.875,
+          "end": 7.5
+        },
+        {
+          "word": "dan",
+          "start": 7.5,
+          "end": 7.7
+        },
+        {
+          "word": "mengungkapkan",
+          "start": 7.7,
+          "end": 8.2
+        },
+        {
+          "word": "informasi",
+          "start": 8.2,
+          "end": 8.6875
+        },
+        {
+          "word": "penting",
+          "start": 8.6875,
+          "end": 9.05
+        },
+        {
+          "word": "mengenai",
+          "start": 9.05,
+          "end": 9.375
+        },
+        {
+          "word": "peristiwa",
+          "start": 9.375,
+          "end": 9.7875
+        },
+        {
+          "word": "tersebut",
+          "start": 9.7875,
+          "end": 10.375
+        },
+        {
+          "word": "Penyelidikan",
+          "start": 11.2125,
+          "end": 11.775
+        },
+        {
+          "word": "kemudian",
+          "start": 11.775,
+          "end": 12.137500000000001
+        },
+        {
+          "word": "mengungkap",
+          "start": 12.1375,
+          "end": 12.575
+        },
+        {
+          "word": "bahwa",
+          "start": 12.575,
+          "end": 12.85
+        },
+        {
+          "word": "narasi",
+          "start": 12.85,
+          "end": 13.15
+        },
+        {
+          "word": "awal",
+          "start": 13.15,
+          "end": 13.450000000000001
+        },
+        {
+          "word": "tentang",
+          "start": 13.45,
+          "end": 13.725
+        },
+        {
+          "word": "baku",
+          "start": 13.725,
+          "end": 13.9125
+        },
+        {
+          "word": "tembak",
+          "start": 13.9125,
+          "end": 14.299999999999999
+        },
+        {
+          "word": "tidak",
+          "start": 14.3,
+          "end": 14.512500000000001
+        },
+        {
+          "word": "sesuai",
+          "start": 14.5125,
+          "end": 14.862499999999999
+        },
+        {
+          "word": "dengan",
+          "start": 14.8625,
+          "end": 15.100000000000001
+        },
+        {
+          "word": "fakta",
+          "start": 15.1,
+          "end": 15.4375
+        },
+        {
+          "word": "yang",
+          "start": 15.4375,
+          "end": 15.5875
+        },
+        {
+          "word": "ditemukan",
+          "start": 15.5875,
+          "end": 16.25
+        },
+        {
+          "word": "Kapolri",
+          "start": 17.0875,
+          "end": 17.5
+        },
+        {
+          "word": "mengumumkan",
+          "start": 17.5,
+          "end": 18.0375
+        },
+        {
+          "word": "penetapan",
+          "start": 18.0375,
+          "end": 18.462500000000002
+        },
+        {
+          "word": "Ferdy",
+          "start": 18.4625,
+          "end": 18.724999999999998
+        },
+        {
+          "word": "Sambo",
+          "start": 18.725,
+          "end": 19.150000000000002
+        },
+        {
+          "word": "sebagai",
+          "start": 19.15,
+          "end": 19.474999999999998
+        },
+        {
+          "word": "tersangka",
+          "start": 19.475,
+          "end": 19.975
+        },
+        {
+          "word": "bersama",
+          "start": 19.975,
+          "end": 20.400000000000002
+        },
+        {
+          "word": "sejumlah",
+          "start": 20.4,
+          "end": 20.825
+        },
+        {
+          "word": "orang",
+          "start": 20.825,
+          "end": 21.05
+        },
+        {
+          "word": "lainnya",
+          "start": 21.05,
+          "end": 21.587500000000002
+        },
+        {
+          "word": "Terungkap",
+          "start": 22.425,
+          "end": 22.775000000000002
+        },
+        {
+          "word": "pula",
+          "start": 22.775,
+          "end": 23.025
+        },
+        {
+          "word": "adanya",
+          "start": 23.025,
+          "end": 23.362499999999997
+        },
+        {
+          "word": "dugaan",
+          "start": 23.3625,
+          "end": 23.7
+        },
+        {
+          "word": "rekayasa",
+          "start": 23.7,
+          "end": 24.1375
+        },
+        {
+          "word": "tempat",
+          "start": 24.1375,
+          "end": 24.425
+        },
+        {
+          "word": "kejadian",
+          "start": 24.425,
+          "end": 24.837500000000002
+        },
+        {
+          "word": "perkara",
+          "start": 24.8375,
+          "end": 25.2625
+        },
+        {
+          "word": "dan",
+          "start": 25.2625,
+          "end": 25.4375
+        },
+        {
+          "word": "upaya",
+          "start": 25.4375,
+          "end": 25.8
+        },
+        {
+          "word": "menghalangi",
+          "start": 25.8,
+          "end": 26.25
+        },
+        {
+          "word": "penyidikan",
+          "start": 26.25,
+          "end": 26.9375
+        },
+        {
+          "word": "Kasus",
+          "start": 27.7875,
+          "end": 28.075000000000003
+        },
+        {
+          "word": "ini",
+          "start": 28.075,
+          "end": 28.3
+        },
+        {
+          "word": "bukan",
+          "start": 28.3,
+          "end": 28.525000000000002
+        },
+        {
+          "word": "lagi",
+          "start": 28.525,
+          "end": 28.75
+        },
+        {
+          "word": "sekadar",
+          "start": 28.75,
+          "end": 29.05
+        },
+        {
+          "word": "peristiwa",
+          "start": 29.05,
+          "end": 29.5
+        },
+        {
+          "word": "kematian",
+          "start": 29.5,
+          "end": 29.925
+        },
+        {
+          "word": "seorang",
+          "start": 29.925,
+          "end": 30.2
+        },
+        {
+          "word": "anggota",
+          "start": 30.2,
+          "end": 30.5
+        },
+        {
+          "word": "polisi",
+          "start": 30.5,
+          "end": 31.1125
+        },
+        {
+          "word": "melainkan",
+          "start": 31.4625,
+          "end": 31.9
+        },
+        {
+          "word": "perkara",
+          "start": 31.9,
+          "end": 32.137499999999996
+        },
+        {
+          "word": "besar",
+          "start": 32.1375,
+          "end": 32.45
+        },
+        {
+          "word": "yang",
+          "start": 32.45,
+          "end": 32.587500000000006
+        },
+        {
+          "word": "mengguncang",
+          "start": 32.5875,
+          "end": 33.025
+        },
+        {
+          "word": "institusi",
+          "start": 33.025,
+          "end": 33.6
+        },
+        {
+          "word": "kepolisian",
+          "start": 33.6,
+          "end": 34.375
+        }
+      ]
+    },
+    {
+      "key": "6259177b2705644e9e6ab7ba0ed07b2ccda3434b",
+      "file": "6259177b2705644e9e6ab7ba0ed07b2ccda3434b.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Awalnya, publik menerima informasi bahwa terjadi baku tembak antara dua anggota polisi. Namun, keluarga Brigadir J mempertanyakan banyak hal, termasuk kondisi jenazah dan rekaman kamera pengawas di sekitar lokasi. Kecurigaan tersebut semakin meluas setelah berbagai informasi bermunculan di media. Tekanan publik pun meningkat. Kepolisian akhirnya membentuk tim khusus untuk menyelidiki peristiwa tersebut secara lebih mendalam. Kasus yang semula terlihat sederhana mulai berubah menjadi penyelidikan besar yang melibatkan sejumlah personel kepolisian.",
+      "stylePrompt": "",
+      "durationSec": 32.71,
+      "bytes": 196272,
+      "createdAt": "2026-12-05T00:10:30.788Z",
+      "lastUsedAt": "2026-12-05T00:10:30.788Z",
+      "projectId": "kronik-brigadir-j-2026",
+      "sceneId": "scene-002",
+      "wordTimings": [
+        {
+          "word": "Awalnya",
+          "start": 0.1125,
+          "end": 0.7875000000000001
+        },
+        {
+          "word": "publik",
+          "start": 1.1,
+          "end": 1.4000000000000001
+        },
+        {
+          "word": "menerima",
+          "start": 1.4,
+          "end": 1.6875
+        },
+        {
+          "word": "informasi",
+          "start": 1.6875,
+          "end": 2.275
+        },
+        {
+          "word": "bahwa",
+          "start": 2.275,
+          "end": 2.5124999999999997
+        },
+        {
+          "word": "terjadi",
+          "start": 2.5125,
+          "end": 2.8875
+        },
+        {
+          "word": "baku",
+          "start": 2.8875,
+          "end": 3.1
+        },
+        {
+          "word": "tembak",
+          "start": 3.1,
+          "end": 3.4875000000000003
+        },
+        {
+          "word": "antara",
+          "start": 3.4875,
+          "end": 3.8
+        },
+        {
+          "word": "dua",
+          "start": 3.8,
+          "end": 4.0249999999999995
+        },
+        {
+          "word": "anggota",
+          "start": 4.025,
+          "end": 4.375
+        },
+        {
+          "word": "polisi",
+          "start": 4.375,
+          "end": 4.9875
+        },
+        {
+          "word": "Namun",
+          "start": 5.8375,
+          "end": 6.3375
+        },
+        {
+          "word": "keluarga",
+          "start": 6.625,
+          "end": 6.9875
+        },
+        {
+          "word": "Brigadir",
+          "start": 6.9875,
+          "end": 7.425
+        },
+        {
+          "word": "J",
+          "start": 7.425,
+          "end": 7.6
+        },
+        {
+          "word": "mempertanyakan",
+          "start": 7.6,
+          "end": 8.2
+        },
+        {
+          "word": "banyak",
+          "start": 8.2,
+          "end": 8.475
+        },
+        {
+          "word": "hal",
+          "start": 8.475,
+          "end": 8.8875
+        },
+        {
+          "word": "termasuk",
+          "start": 9.1625,
+          "end": 9.5375
+        },
+        {
+          "word": "kondisi",
+          "start": 9.5375,
+          "end": 9.85
+        },
+        {
+          "word": "jenazah",
+          "start": 9.85,
+          "end": 10.3375
+        },
+        {
+          "word": "dan",
+          "start": 10.3375,
+          "end": 10.512500000000001
+        },
+        {
+          "word": "rekaman",
+          "start": 10.5125,
+          "end": 10.85
+        },
+        {
+          "word": "kamera",
+          "start": 10.85,
+          "end": 11.1
+        },
+        {
+          "word": "pengawas",
+          "start": 11.1,
+          "end": 11.5625
+        },
+        {
+          "word": "di",
+          "start": 11.5625,
+          "end": 11.6375
+        },
+        {
+          "word": "sekitar",
+          "start": 11.6375,
+          "end": 12
+        },
+        {
+          "word": "lokasi",
+          "start": 12,
+          "end": 12.625
+        },
+        {
+          "word": "Kecurigaan",
+          "start": 13.4625,
+          "end": 13.9625
+        },
+        {
+          "word": "tersebut",
+          "start": 13.9625,
+          "end": 14.3625
+        },
+        {
+          "word": "semakin",
+          "start": 14.3625,
+          "end": 14.6875
+        },
+        {
+          "word": "meluas",
+          "start": 14.6875,
+          "end": 15.0625
+        },
+        {
+          "word": "setelah",
+          "start": 15.0625,
+          "end": 15.35
+        },
+        {
+          "word": "berbagai",
+          "start": 15.35,
+          "end": 15.75
+        },
+        {
+          "word": "informasi",
+          "start": 15.75,
+          "end": 16.325
+        },
+        {
+          "word": "bermunculan",
+          "start": 16.325,
+          "end": 16.9
+        },
+        {
+          "word": "di",
+          "start": 16.9,
+          "end": 16.974999999999998
+        },
+        {
+          "word": "media",
+          "start": 16.975,
+          "end": 17.525000000000002
+        },
+        {
+          "word": "Tekanan",
+          "start": 18.3625,
+          "end": 18.7625
+        },
+        {
+          "word": "publik",
+          "start": 18.7625,
+          "end": 19.0625
+        },
+        {
+          "word": "pun",
+          "start": 19.0625,
+          "end": 19.25
+        },
+        {
+          "word": "meningkat",
+          "start": 19.25,
+          "end": 19.9
+        },
+        {
+          "word": "Kepolisian",
+          "start": 20.7375,
+          "end": 21.35
+        },
+        {
+          "word": "akhirnya",
+          "start": 21.35,
+          "end": 21.712500000000002
+        },
+        {
+          "word": "membentuk",
+          "start": 21.7125,
+          "end": 22.075
+        },
+        {
+          "word": "tim",
+          "start": 22.075,
+          "end": 22.2375
+        },
+        {
+          "word": "khusus",
+          "start": 22.2375,
+          "end": 22.6625
+        },
+        {
+          "word": "untuk",
+          "start": 22.6625,
+          "end": 22.9125
+        },
+        {
+          "word": "menyelidiki",
+          "start": 22.9125,
+          "end": 23.375
+        },
+        {
+          "word": "peristiwa",
+          "start": 23.375,
+          "end": 23.7625
+        },
+        {
+          "word": "tersebut",
+          "start": 23.7625,
+          "end": 24.2
+        },
+        {
+          "word": "secara",
+          "start": 24.2,
+          "end": 24.537499999999998
+        },
+        {
+          "word": "lebih",
+          "start": 24.5375,
+          "end": 24.7375
+        },
+        {
+          "word": "mendalam",
+          "start": 24.7375,
+          "end": 25.375
+        },
+        {
+          "word": "Kasus",
+          "start": 26.2125,
+          "end": 26.5625
+        },
+        {
+          "word": "yang",
+          "start": 26.5625,
+          "end": 26.6625
+        },
+        {
+          "word": "semula",
+          "start": 26.6625,
+          "end": 26.950000000000003
+        },
+        {
+          "word": "terlihat",
+          "start": 26.95,
+          "end": 27.3125
+        },
+        {
+          "word": "sederhana",
+          "start": 27.3125,
+          "end": 27.7875
+        },
+        {
+          "word": "mulai",
+          "start": 27.7875,
+          "end": 28.012500000000003
+        },
+        {
+          "word": "berubah",
+          "start": 28.0125,
+          "end": 28.412499999999998
+        },
+        {
+          "word": "menjadi",
+          "start": 28.4125,
+          "end": 28.762500000000003
+        },
+        {
+          "word": "penyelidikan",
+          "start": 28.7625,
+          "end": 29.2625
+        },
+        {
+          "word": "besar",
+          "start": 29.2625,
+          "end": 29.5875
+        },
+        {
+          "word": "yang",
+          "start": 29.5875,
+          "end": 29.724999999999998
+        },
+        {
+          "word": "melibatkan",
+          "start": 29.725,
+          "end": 30.225
+        },
+        {
+          "word": "sejumlah",
+          "start": 30.225,
+          "end": 30.637500000000003
+        },
+        {
+          "word": "personel",
+          "start": 30.6375,
+          "end": 31.075
+        },
+        {
+          "word": "kepolisian",
+          "start": 31.075,
+          "end": 31.8625
+        }
+      ]
+    },
+    {
+      "key": "bf9c3908936fea26a74a50d65fb97ee6058ffd46",
+      "file": "bf9c3908936fea26a74a50d65fb97ee6058ffd46.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "8 Juli 2022. Indonesia dikejutkan oleh kabar kematian seorang anggota polisi bernama Nofriansyah Yosua Hutabarat, atau Brigadir J. Peristiwa itu terjadi di rumah dinas seorang pejabat tinggi kepolisian di kawasan Duren Tiga, Jakarta Selatan. Informasi awal menyebutkan bahwa kematian tersebut terjadi akibat baku tembak. Namun, keluarga korban menemukan sejumlah kejanggalan. Pertanyaan demi pertanyaan mulai bermunculan. Benarkah semua yang disampaikan kepada publik merupakan kejadian sebenarnya?",
+      "stylePrompt": "",
+      "durationSec": 33.14,
+      "bytes": 198864,
+      "createdAt": "2026-12-05T00:09:34.303Z",
+      "lastUsedAt": "2026-12-05T00:09:34.303Z",
+      "projectId": "kronik-brigadir-j-2026",
+      "sceneId": "scene-001",
+      "wordTimings": [
+        {
+          "word": "8 Juli 2022",
+          "start": 0.1,
+          "end": 1.9000000000000001
+        },
+        {
+          "word": "Indonesia",
+          "start": 2.75,
+          "end": 3.225
+        },
+        {
+          "word": "dikejutkan",
+          "start": 3.225,
+          "end": 3.7375
+        },
+        {
+          "word": "oleh",
+          "start": 3.7375,
+          "end": 3.9124999999999996
+        },
+        {
+          "word": "kabar",
+          "start": 3.9125,
+          "end": 4.1375
+        },
+        {
+          "word": "kematian",
+          "start": 4.1375,
+          "end": 4.6125
+        },
+        {
+          "word": "seorang",
+          "start": 4.6125,
+          "end": 4.8875
+        },
+        {
+          "word": "anggota",
+          "start": 4.8875,
+          "end": 5.2
+        },
+        {
+          "word": "polisi",
+          "start": 5.2,
+          "end": 5.5875
+        },
+        {
+          "word": "bernama",
+          "start": 5.5875,
+          "end": 5.925000000000001
+        },
+        {
+          "word": "Nofriansyah",
+          "start": 5.925,
+          "end": 6.4875
+        },
+        {
+          "word": "Yosua",
+          "start": 6.4875,
+          "end": 6.8125
+        },
+        {
+          "word": "Hutabarat",
+          "start": 6.8125,
+          "end": 7.5
+        },
+        {
+          "word": "atau",
+          "start": 7.7875,
+          "end": 8.0625
+        },
+        {
+          "word": "Brigadir",
+          "start": 8.0625,
+          "end": 8.6125
+        },
+        {
+          "word": "J",
+          "start": 8.6125,
+          "end": 9.025
+        },
+        {
+          "word": "Peristiwa",
+          "start": 9.875,
+          "end": 10.225
+        },
+        {
+          "word": "itu",
+          "start": 10.225,
+          "end": 10.475
+        },
+        {
+          "word": "terjadi",
+          "start": 10.475,
+          "end": 10.9125
+        },
+        {
+          "word": "di",
+          "start": 10.9125,
+          "end": 11
+        },
+        {
+          "word": "rumah",
+          "start": 11,
+          "end": 11.1875
+        },
+        {
+          "word": "dinas",
+          "start": 11.1875,
+          "end": 11.5
+        },
+        {
+          "word": "seorang",
+          "start": 11.5,
+          "end": 11.75
+        },
+        {
+          "word": "pejabat",
+          "start": 11.75,
+          "end": 12.125
+        },
+        {
+          "word": "tinggi",
+          "start": 12.125,
+          "end": 12.375
+        },
+        {
+          "word": "kepolisian",
+          "start": 12.375,
+          "end": 12.9625
+        },
+        {
+          "word": "di",
+          "start": 12.9625,
+          "end": 13.0375
+        },
+        {
+          "word": "kawasan",
+          "start": 13.0375,
+          "end": 13.4375
+        },
+        {
+          "word": "Duren",
+          "start": 13.4375,
+          "end": 13.6625
+        },
+        {
+          "word": "Tiga",
+          "start": 13.6625,
+          "end": 14.174999999999999
+        },
+        {
+          "word": "Jakarta",
+          "start": 14.425,
+          "end": 14.925
+        },
+        {
+          "word": "Selatan",
+          "start": 14.925,
+          "end": 15.537500000000001
+        },
+        {
+          "word": "Informasi",
+          "start": 16.375,
+          "end": 16.95
+        },
+        {
+          "word": "awal",
+          "start": 16.95,
+          "end": 17.175
+        },
+        {
+          "word": "menyebutkan",
+          "start": 17.175,
+          "end": 17.75
+        },
+        {
+          "word": "bahwa",
+          "start": 17.75,
+          "end": 18.0125
+        },
+        {
+          "word": "kematian",
+          "start": 18.0125,
+          "end": 18.375
+        },
+        {
+          "word": "tersebut",
+          "start": 18.375,
+          "end": 18.7875
+        },
+        {
+          "word": "terjadi",
+          "start": 18.7875,
+          "end": 19.225
+        },
+        {
+          "word": "akibat",
+          "start": 19.225,
+          "end": 19.6125
+        },
+        {
+          "word": "baku",
+          "start": 19.6125,
+          "end": 19.8625
+        },
+        {
+          "word": "tembak",
+          "start": 19.8625,
+          "end": 20.400000000000002
+        },
+        {
+          "word": "Namun",
+          "start": 21.2375,
+          "end": 21.7875
+        },
+        {
+          "word": "keluarga",
+          "start": 22.1,
+          "end": 22.475
+        },
+        {
+          "word": "korban",
+          "start": 22.475,
+          "end": 22.825000000000003
+        },
+        {
+          "word": "menemukan",
+          "start": 22.825,
+          "end": 23.275
+        },
+        {
+          "word": "sejumlah",
+          "start": 23.275,
+          "end": 23.7
+        },
+        {
+          "word": "kejanggalan",
+          "start": 23.7,
+          "end": 24.4625
+        },
+        {
+          "word": "Pertanyaan",
+          "start": 25.3,
+          "end": 25.925
+        },
+        {
+          "word": "demi",
+          "start": 25.925,
+          "end": 26.087500000000002
+        },
+        {
+          "word": "pertanyaan",
+          "start": 26.0875,
+          "end": 26.65
+        },
+        {
+          "word": "mulai",
+          "start": 26.65,
+          "end": 26.9375
+        },
+        {
+          "word": "bermunculan",
+          "start": 26.9375,
+          "end": 27.7625
+        },
+        {
+          "word": "Benarkah",
+          "start": 28.6,
+          "end": 29.0625
+        },
+        {
+          "word": "semua",
+          "start": 29.0625,
+          "end": 29.3625
+        },
+        {
+          "word": "yang",
+          "start": 29.3625,
+          "end": 29.5
+        },
+        {
+          "word": "disampaikan",
+          "start": 29.5,
+          "end": 30.1
+        },
+        {
+          "word": "kepada",
+          "start": 30.1,
+          "end": 30.3625
+        },
+        {
+          "word": "publik",
+          "start": 30.3625,
+          "end": 30.7375
+        },
+        {
+          "word": "merupakan",
+          "start": 30.7375,
+          "end": 31.150000000000002
+        },
+        {
+          "word": "kejadian",
+          "start": 31.15,
+          "end": 31.5625
+        },
+        {
+          "word": "sebenarnya",
+          "start": 31.5625,
+          "end": 32.2875
+        }
+      ]
+    },
+    {
+      "key": "fcda23f30a9d48ce5d6923cd28d91e4eadc6a9f8",
+      "file": "fcda23f30a9d48ce5d6923cd28d91e4eadc6a9f8.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Layar monitor mendadak berubah menjadi merah darah tanpa peringatan. Jutaan data rahasia warga lenyap dalam hitungan detik oleh tangan tak kasat mata.",
+      "stylePrompt": "",
+      "durationSec": 11.38,
+      "bytes": 68256,
+      "createdAt": "2026-12-04T22:39:07.186Z",
+      "lastUsedAt": "2026-12-04T22:39:07.186Z",
+      "projectId": "proj-1796423931260-rufk",
+      "sceneId": "scene-1796423931260-8b4a",
+      "wordTimings": [
+        {
+          "word": "Layar",
+          "start": 0.1,
+          "end": 0.525
+        },
+        {
+          "word": "monitor",
+          "start": 0.525,
+          "end": 1.05
+        },
+        {
+          "word": "mendadak",
+          "start": 1.05,
+          "end": 1.4625
+        },
+        {
+          "word": "berubah",
+          "start": 1.4625,
+          "end": 1.9625
+        },
+        {
+          "word": "menjadi",
+          "start": 1.9625,
+          "end": 2.3375
+        },
+        {
+          "word": "merah",
+          "start": 2.3375,
+          "end": 2.8249999999999997
+        },
+        {
+          "word": "darah",
+          "start": 2.825,
+          "end": 3.1750000000000003
+        },
+        {
+          "word": "tanpa",
+          "start": 3.175,
+          "end": 3.6125
+        },
+        {
+          "word": "peringatan",
+          "start": 3.6125,
+          "end": 4.425
+        },
+        {
+          "word": "Jutaan",
+          "start": 5.2625,
+          "end": 5.8500000000000005
+        },
+        {
+          "word": "data",
+          "start": 5.85,
+          "end": 6.125
+        },
+        {
+          "word": "rahasia",
+          "start": 6.125,
+          "end": 6.575
+        },
+        {
+          "word": "warga",
+          "start": 6.575,
+          "end": 6.9625
+        },
+        {
+          "word": "lenyap",
+          "start": 6.9625,
+          "end": 7.425000000000001
+        },
+        {
+          "word": "dalam",
+          "start": 7.425,
+          "end": 7.7124999999999995
+        },
+        {
+          "word": "hitungan",
+          "start": 7.7125,
+          "end": 8.1625
+        },
+        {
+          "word": "detik",
+          "start": 8.1625,
+          "end": 8.549999999999999
+        },
+        {
+          "word": "oleh",
+          "start": 8.55,
+          "end": 8.912500000000001
+        },
+        {
+          "word": "tangan",
+          "start": 8.9125,
+          "end": 9.35
+        },
+        {
+          "word": "tak",
+          "start": 9.35,
+          "end": 9.575
+        },
+        {
+          "word": "kasat",
+          "start": 9.575,
+          "end": 9.975
+        },
+        {
+          "word": "mata",
+          "start": 9.975,
+          "end": 10.525
+        }
+      ]
+    },
+    {
+      "key": "5522b1c0aee52b908f020935c36995f4d5123d3f",
+      "file": "5522b1c0aee52b908f020935c36995f4d5123d3f.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Di bawah langit malam yang sunyi, bayangan masa lalu mulai berbisik di antara reruntuhan kota.",
+      "stylePrompt": "",
+      "durationSec": 7.22,
+      "bytes": 43344,
+      "createdAt": "2026-12-04T22:34:32.047Z",
+      "lastUsedAt": "2026-12-04T22:35:04.206Z",
+      "projectId": "proj-1796422191914-fd2a",
+      "sceneId": "scene-1796422191914-73z4",
+      "wordTimings": [
+        {
+          "word": "Di",
+          "start": 0.1,
+          "end": 0.2875
+        },
+        {
+          "word": "bawah",
+          "start": 0.2875,
+          "end": 0.6625
+        },
+        {
+          "word": "langit",
+          "start": 0.6625,
+          "end": 1
+        },
+        {
+          "word": "malam",
+          "start": 1,
+          "end": 1.2875
+        },
+        {
+          "word": "yang",
+          "start": 1.2875,
+          "end": 1.4375
+        },
+        {
+          "word": "sunyi",
+          "start": 1.4375,
+          "end": 1.9875
+        },
+        {
+          "word": "bayangan",
+          "start": 2.375,
+          "end": 2.85
+        },
+        {
+          "word": "masa",
+          "start": 2.85,
+          "end": 3.1625
+        },
+        {
+          "word": "lalu",
+          "start": 3.1625,
+          "end": 3.475
+        },
+        {
+          "word": "mulai",
+          "start": 3.475,
+          "end": 3.8125
+        },
+        {
+          "word": "berbisik",
+          "start": 3.8125,
+          "end": 4.5
+        },
+        {
+          "word": "di",
+          "start": 4.5,
+          "end": 4.6375
+        },
+        {
+          "word": "antara",
+          "start": 4.6375,
+          "end": 5.1125
+        },
+        {
+          "word": "reruntuhan",
+          "start": 5.1125,
+          "end": 5.85
+        },
+        {
+          "word": "kota",
+          "start": 5.85,
+          "end": 6.387499999999999
+        }
+      ]
+    }
+  ]
+}
