@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Clapperboard, Copy, CopyPlus, FolderOpen, Image as ImageIcon, Mic, PanelLeftClose, Plus, Trash2, Upload, Volume2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Clapperboard, Copy, CopyPlus, FolderOpen, Image as ImageIcon, Layers, Mic, PanelLeftClose, Plus, Trash2, Type as TypeIcon, Upload, Volume2 } from 'lucide-react';
 import { fetchAssetLibrary, uploadAssetToLibrary, type AssetLibraryItem } from '../../utils/studioApi';
 import type { AspectRatioMode, ComicProject, ComicScene, ProviderStatus, TtsProviderId } from '../../shared/comicTypes';
 import { getEffectiveSceneDuration } from '../../shared/motionEngine';
@@ -10,10 +10,16 @@ interface SceneRailProps {
   project: ComicProject;
   providers: ProviderStatus | null;
   activeSceneIndex: number;
+  selectedLayerId?: string | null;
+  activeTab?: string;
   aspectRatio: AspectRatioMode;
   autoFitDuration: boolean;
   busyMessage: string | null;
   onSelectScene: (idx: number) => void;
+  onSelectSceneDetail?: (idx: number) => void;
+  onSelectLayerInScene?: (sceneIdx: number, layerId: string) => void;
+  onSelectSubtitleInScene?: (sceneIdx: number) => void;
+  onSelectTitleCardInScene?: (sceneIdx: number) => void;
   onAddScene: () => void;
   onDuplicateScene: (idx: number) => void;
   onDuplicateVariant: (idx: number) => void;
@@ -32,10 +38,16 @@ export function SceneRail({
   project,
   providers,
   activeSceneIndex,
+  selectedLayerId,
+  activeTab,
   aspectRatio,
   autoFitDuration,
   busyMessage,
   onSelectScene,
+  onSelectSceneDetail,
+  onSelectLayerInScene,
+  onSelectSubtitleInScene,
+  onSelectTitleCardInScene,
   onAddScene,
   onDuplicateScene,
   onDuplicateVariant,
@@ -51,6 +63,16 @@ export function SceneRail({
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [overIdx, setOverIdx] = useState<number | null>(null);
   const [tab, setTab] = useState<'scenes' | 'narration' | 'assets'>('scenes');
+  const [expandedScenes, setExpandedScenes] = useState<Set<number>>(
+    () => new Set([activeSceneIndex])
+  );
+  useEffect(() => {
+    setExpandedScenes((prev) => {
+      const next = new Set(prev);
+      next.add(activeSceneIndex);
+      return next;
+    });
+  }, [activeSceneIndex]);
   const [fullNarrationOpen, setFullNarrationOpen] = useState(false);
   const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
   const [assetBusy, setAssetBusy] = useState(false);
@@ -144,17 +166,17 @@ export function SceneRail({
 
       {tab === 'scenes' && (
         <>
-          {/* Scene List */}
-          <div className="studio-scroll grid min-h-0 grid-cols-2 gap-1.5 overflow-y-auto pr-1 lg:flex-1">
+          {/* Scene Tree */}
+          <div className="studio-scroll min-h-0 space-y-1.5 overflow-y-auto pr-1 lg:flex-1">
             {scenes.map((scene, idx) => {
               const isActive = idx === activeSceneIndex;
+              const isExpanded = expandedScenes.has(idx);
               const thumbSrc = scene.layers.find((l) => l.visible)?.imageSrc;
               const effDur = getEffectiveSceneDuration(scene, autoFitDuration);
 
               return (
                 <div
                   key={scene.id}
-                  onClick={() => onSelectScene(idx)}
                   draggable={Boolean(onReorderScenes)}
                   onDragStart={(e) => {
                     if (!onReorderScenes) return;
@@ -181,70 +203,145 @@ export function SceneRail({
                     setDragIdx(null);
                     setOverIdx(null);
                   }}
-                  style={{ contentVisibility: 'auto', containIntrinsicSize: '150px' }}
-                  className={`group cursor-pointer rounded border p-1.5 transition-colors ${
+                  className={`rounded border transition-colors ${
                     overIdx === idx && dragIdx !== null && dragIdx !== idx
                       ? 'border-indigo-400 ring-1 ring-indigo-400/60'
                       : isActive
-                        ? 'border-[#4F46E5] bg-slate-800/90'
-                        : 'border-slate-800 bg-slate-900/60 hover:border-slate-700 hover:bg-slate-900'
+                        ? 'border-[#4F46E5] bg-slate-800/70'
+                        : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
                   } ${dragIdx === idx ? 'opacity-60' : ''}`}
                 >
-                  <div className="flex flex-col gap-1.5">
-                    <div
-                      className={`overflow-hidden rounded-xs border border-slate-700 bg-slate-950 ${
-                        aspectRatio === '9:16' ? 'h-16 w-full' : 'h-10 w-full'
-                      }`}
+                  <div className="flex items-start gap-1.5 p-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedScenes((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(idx)) next.delete(idx);
+                          else next.add(idx);
+                          return next;
+                        });
+                      }}
+                      aria-label={isExpanded ? 'Tutup isi adegan' : 'Buka isi adegan'}
+                      className="mt-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-700 hover:text-slate-100"
                     >
-                      {thumbSrc ? (
-                        isVideoSrc(thumbSrc) ? (
-                          <video src={thumbSrc} muted className="h-full w-full object-cover" />
-                        ) : (
-                          <img
-                            src={thumbSrc}
-                            alt={scene.title}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        )
+                      {isExpanded ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[10px] text-slate-600">
-                          Kosong
-                        </div>
+                        <ChevronRight className="h-3.5 w-3.5" />
                       )}
-                    </div>
+                    </button>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-mono text-[10px] text-indigo-300 tabular-nums">
-                          #{String(idx + 1).padStart(2, '0')} · {effDur.toFixed(1)}s
-                        </span>
-                        <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-                          {scene.layers.length} layer
-                        </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectScene(idx);
+                        onSelectSceneDetail?.(idx);
+                      }}
+                      className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                    >
+                      <div
+                        className={`mt-0.5 h-10 w-8 shrink-0 overflow-hidden rounded-xs border border-slate-700 bg-slate-950 ${
+                          aspectRatio === '9:16' ? 'h-12 w-8' : 'h-8 w-12'
+                        }`}
+                      >
+                        {thumbSrc ? (
+                          isVideoSrc(thumbSrc) ? (
+                            <video src={thumbSrc} muted className="h-full w-full object-cover" />
+                          ) : (
+                            <img
+                              src={thumbSrc}
+                              alt={scene.title}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          )
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[9px] text-slate-600">
+                            —
+                          </div>
+                        )}
                       </div>
-                      <p className="mt-0.5 truncate text-xs font-medium text-slate-100">
-                        {scene.title}
-                      </p>
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
-                        <Volume2
-                          className={`h-3 w-3 shrink-0 ${
-                            scene.audio?.src ? 'text-emerald-400' : 'text-slate-600'
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-[10px] text-indigo-300 tabular-nums">
+                            #{String(idx + 1).padStart(2, '0')} · {effDur.toFixed(1)}s
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                            {scene.layers.length} obj
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs font-medium text-slate-100">
+                          {scene.title}
+                        </p>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400">
+                          <Volume2
+                            className={`h-3 w-3 shrink-0 ${
+                              scene.audio?.src ? 'text-emerald-400' : 'text-slate-600'
+                            }`}
+                          />
+                          <span className="truncate">
+                            {scene.audio?.src ? `Audio ${scene.audio.durationSec.toFixed(1)}s` : 'Tanpa audio'}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="border-t border-slate-800/80 px-1.5 pb-1.5 pt-1">
+                      <div className="ml-4 space-y-0.5 border-l border-slate-700/70 pl-2">
+                        {scene.layers.map((layer) => {
+                          const selected = isActive && selectedLayerId === layer.id && activeTab === 'layers';
+                          return (
+                            <button
+                              key={layer.id}
+                              type="button"
+                              onClick={() => onSelectLayerInScene?.(idx, layer.id)}
+                              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                                selected
+                                  ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
+                                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
+                              }`}
+                            >
+                              {layer.layerRole === 'background' || (layer.layerRole === undefined && layer.fitMode === 'cover') ? (
+                                <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              ) : (
+                                <Layers className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              )}
+                              <span className="min-w-0 flex-1 truncate">{layer.name || 'Objek'}</span>
+                              <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-500">
+                                {layer.layerRole === 'background' || (layer.layerRole === undefined && layer.fitMode === 'cover')
+                                  ? 'BG'
+                                  : 'OBJ'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => onSelectSubtitleInScene?.(idx)}
+                          className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                            isActive && activeTab === 'subtitle'
+                              ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
+                              : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
                           }`}
-                        />
-                        <span className="truncate">
-                          {scene.audio?.src
-                            ? `${scene.audio.sourceType === 'tts' ? 'TTS' : 'VO'} · ${scene.audio.durationSec.toFixed(1)}s`
-                            : 'Belum ada suara'}
-                        </span>
+                        >
+                          <TypeIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="min-w-0 flex-1 truncate">Subtitle</span>
+                          <span className={`shrink-0 text-[9px] ${scene.subtitle.enabled ? 'text-emerald-400' : 'text-slate-500'}`}>
+                            {scene.subtitle.enabled ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
                       </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Action bar */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="mt-1.5 flex items-center justify-end gap-0.5 border-t border-slate-800/80 pt-1"
+                    className="flex items-center justify-end gap-0.5 border-t border-slate-800/80 px-1.5 py-1"
                   >
                     <button
                       type="button"

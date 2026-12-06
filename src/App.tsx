@@ -778,6 +778,29 @@ export default function App() {
     }
   };
 
+  // Navigasi treeview adegan: pilih adegan lalu tampilkan properti elemen yang diklik.
+  const handleSelectSceneDetail = useCallback((idx: number) => {
+    handleSelectScene(idx);
+    setActiveTab('scene');
+  }, [handleSelectScene]);
+
+  const handleSelectLayerInScene = useCallback(
+    (sceneIdx: number, layerId: string) => {
+      handleSelectScene(sceneIdx);
+      setSelectedLayerId(layerId);
+      setActiveTab('layers');
+    },
+    [handleSelectScene]
+  );
+
+  const handleSelectSubtitleInScene = useCallback(
+    (sceneIdx: number) => {
+      handleSelectScene(sceneIdx);
+      setActiveTab('subtitle');
+    },
+    [handleSelectScene]
+  );
+
   // Pratinjau transisi: mulai sedikit sebelum batas adegan agar animasi terlihat utuh.
   const handlePreviewTransition = useCallback(() => {
     if (!activeSpan || activeSceneIndex <= 0) return;
@@ -2842,10 +2865,15 @@ export default function App() {
               project={activeProject}
               providers={providers}
               activeSceneIndex={activeSceneIndex}
+              selectedLayerId={selectedLayerId}
+              activeTab={activeTab}
               aspectRatio={activeProject.aspectRatio}
               autoFitDuration={activeProject.audioSettings.autoFitSceneDuration}
               busyMessage={busyMessage}
               onSelectScene={handleSelectScene}
+              onSelectSceneDetail={handleSelectSceneDetail}
+              onSelectLayerInScene={handleSelectLayerInScene}
+              onSelectSubtitleInScene={handleSelectSubtitleInScene}
               onAddScene={handleAddScene}
               onDuplicateScene={handleDuplicateScene}
               onDuplicateVariant={handleDuplicateVariant}
