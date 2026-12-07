@@ -803,9 +803,20 @@ export default function App() {
             return [imported, ...prev];
           });
           setActiveProjectId(imported.id);
-          setErrorMessage(null);
+          setActiveSceneIndex(0);
           setImportModalOpen(false);
           setImportText('');
+          // Proyek impor harus langsung tersimpan, bukan hanya ada di state lokal.
+          try {
+            await saveProjectOnServer(imported);
+            setErrorMessage(null);
+          } catch (saveErr) {
+            setErrorMessage(
+              saveErr instanceof Error
+                ? `Proyek diimpor, tetapi gagal disimpan: ${saveErr.message}`
+                : 'Proyek diimpor, tetapi gagal disimpan ke server.'
+            );
+          }
           return;
         }
         setErrorMessage('Format JSON tidak dikenali. Gunakan export proyek atau actions.');
