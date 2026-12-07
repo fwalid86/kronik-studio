@@ -53,6 +53,7 @@ interface SceneRailProps {
   onInsertObjectTemplateInScene?: (sceneIdx: number, templateId: string) => void;
   onDeleteGroupInScene?: (groupId: string) => void;
   onDeleteObjectTemplate?: (templateId: string) => void;
+  onRenameObjectTemplate?: (templateId: string, name: string) => void;
   onUpdateSubtitleCues?: (sceneIdx: number, cues: Array<{ id: string; start: number; end: number; text: string }>) => void;
   onSelectTitleCardInScene?: (sceneIdx: number) => void;
   onAddScene: () => void;
@@ -108,6 +109,7 @@ export function SceneRail({
   onInsertObjectTemplateInScene,
   onDeleteGroupInScene,
   onDeleteObjectTemplate,
+  onRenameObjectTemplate,
   onUpdateSubtitleCues,
   onSelectTitleCardInScene,
   onAddScene,
@@ -1156,8 +1158,13 @@ export function SceneRail({
                   className="rounded border border-slate-800 bg-slate-950/60 p-2"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-[11px] font-semibold text-slate-200">{tpl.name}</p>
+                    <div className="min-w-0 flex-1">
+                      <input
+                        type="text"
+                        value={tpl.name}
+                        onChange={(e) => onRenameObjectTemplate?.(tpl.id, e.target.value)}
+                        className="w-full truncate rounded border border-transparent bg-transparent px-1 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-slate-700 focus:border-slate-600 focus:bg-slate-900 focus:outline-none"
+                      />
                       <p className="text-[10px] text-slate-500">Template grup</p>
                     </div>
                     <button

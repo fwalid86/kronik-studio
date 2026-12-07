@@ -2397,6 +2397,23 @@ export default function App() {
     [objectTemplates]
   );
 
+  const handleRenameObjectTemplate = useCallback(
+    (templateId: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const next = objectTemplates.map((t) =>
+        t.id === templateId ? { ...t, name: trimmed } : t
+      );
+      setObjectTemplates(next);
+      try {
+        localStorage.setItem(OBJECT_TEMPLATES_KEY, JSON.stringify(next));
+      } catch {
+        /* abaikan */
+      }
+    },
+    [objectTemplates]
+  );
+
   // Ctrl/Cmd+G = grup, Ctrl/Cmd+U = lepas grup, Ctrl/Cmd+C/V = salin/tempel.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -4181,6 +4198,7 @@ export default function App() {
               onSaveObjectTemplate={handleSaveObjectTemplate}
               onInsertObjectTemplateInScene={handleInsertObjectTemplateInScene}
               onDeleteObjectTemplate={handleDeleteObjectTemplate}
+              onRenameObjectTemplate={handleRenameObjectTemplate}
               onUpdateSubtitleCues={handleUpdateSubtitleCuesInScene}
               onAddGroupInScene={handleAddGroup}
               onToggleGroupCollapsed={(groupId) => {
