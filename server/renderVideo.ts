@@ -14,6 +14,7 @@ import {
 import { drawSubtitleCanvas, getSubtitleDisplayDurationSec } from '../src/shared/subtitleLayout.ts';
 import { drawTitleCanvas } from '../src/shared/titleLayout.ts';
 import {
+  evaluateKeyframesAtTime,
   evaluateLayerAtTime,
   getEffectiveSceneDuration,
 } from '../src/shared/motionEngine.ts';
@@ -286,25 +287,16 @@ async function executeRenderJob(
       startSec: number;
       durationSec: number;
       particles: AtmosphereParticle[];
-      layerParticles: Map<string, AtmosphereParticle[]>;
     }> = [];
 
     let cursorSec = 0;
     for (const scene of scenesToRender) {
       const dur = getEffectiveSceneDuration(scene, autoFit);
-      const layerParticles = new Map<string, AtmosphereParticle[]>();
-      for (const layer of scene.layers || []) {
-        const effect = (layer as any).particleEffect ?? 'none';
-        if (effect && effect !== 'none') {
-          layerParticles.set(layer.id, createAtmosphereParticles(effect));
-        }
-      }
       timeline.push({
         scene,
         startSec: cursorSec,
         durationSec: dur,
         particles: createAtmosphereParticles(scene.atmosphere),
-        layerParticles,
       });
       cursorSec += dur;
     }
@@ -539,7 +531,7 @@ async function executeRenderJob(
       globalAlpha = 1,
       drawOverlays = true
     ) => {
-      const { scene, particles, layerParticles } = item;
+      const { scene, particles } = item;
       ctx.save();
       ctx.globalAlpha = globalAlpha;
 
@@ -623,25 +615,6 @@ async function executeRenderJob(
         ctx.scale(tr.scale, tr.scale);
         ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
 
-        const layerEffect = ((layer as any).particleEffect ?? 'none') as string;
-        const lp = layerParticles.get(layer.id);
-        if (layerEffect !== 'none' && lp && lp.length > 0) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(-drawW / 2, -drawH / 2, drawW, drawH);
-          ctx.clip();
-          ctx.translate(-drawW / 2, -drawH / 2);
-          drawAtmosphere(ctx, {
-            atmosphere: layerEffect as any,
-            timeSec: localT,
-            width: drawW,
-            height: drawH,
-            particles: lp,
-            opacity: 1,
-          });
-          ctx.restore();
-        }
-
         ctx.restore();
       }
 
@@ -679,8 +652,17 @@ async function executeRenderJob(
       ctx.restore();
 
       if (drawOverlays) {
-        // Judul adegan — elemen terpisah di atas subtitle
-        drawTitleCanvas(ctx, scene.titleCard, { width, height }, globalAlpha);
+        // Judul adegan (legacy) — hanya jika belum dimigrasi ke object text
+        if (scene.titleCard?.enabled && !(scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
+          const titleKf = scene.titleCard?.keyframes && scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(scene.titleCard.keyframes, localT) : null;
+          const effectiveTitle = titleKf ? ({ ...scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : scene.titleCard;
+          drawTitleCanvas(ctx, effectiveTitle, { width, height }, globalAlpha, titleKf ? { scale: titleKf.scale, rotation: titleKf.rotationDeg, opacity: titleKf.opacity } : undefined);
+        }
+        (scene.textOverlays || []).forEach((t: any) => {
+          const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
+          const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
+          drawTitleCanvas(ctx, effective, { width, height }, globalAlpha, kf ? { scale: kf.scale, rotation: kf.rotationDeg, opacity: kf.opacity } : undefined);
+        });
 
         // Subtitle — same layout as the editor preview
         drawSubtitleCanvas(
@@ -774,7 +756,16 @@ async function executeRenderJob(
         // (sama seperti editor yang menempatkannya sebagai overlay absolut).
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, frame.incoming.opacity));
-        drawTitleCanvas(ctx, currentItem.scene.titleCard, { width, height }, frame.incoming.opacity);
+        if (currentItem.scene.titleCard?.enabled && !(currentItem.scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
+          const titleKf = currentItem.scene.titleCard?.keyframes && currentItem.scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(currentItem.scene.titleCard.keyframes, localT) : null;
+          const effectiveTitle = titleKf ? ({ ...currentItem.scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : currentItem.scene.titleCard;
+          drawTitleCanvas(ctx, effectiveTitle, { width, height }, frame.incoming.opacity, titleKf ? { scale: titleKf.scale, rotation: titleKf.rotationDeg, opacity: titleKf.opacity } : undefined);
+        }
+        (currentItem.scene.textOverlays || []).forEach((t: any) => {
+          const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
+          const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
+          drawTitleCanvas(ctx, effective, { width, height }, frame.incoming.opacity, kf ? { scale: kf.scale, rotation: kf.rotationDeg, opacity: kf.opacity } : undefined);
+        });
         drawSubtitleCanvas(
           ctx,
           currentItem.scene.subtitle,
@@ -792,7 +783,16 @@ async function executeRenderJob(
       } else {
         await drawSceneFrame(currentItem, localT, 1, false);
         // Judul & subtitle sebagai overlay (tidak ikut kamera).
-        drawTitleCanvas(ctx, currentItem.scene.titleCard, { width, height }, 1);
+        if (currentItem.scene.titleCard?.enabled && !(currentItem.scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
+          const titleKf = currentItem.scene.titleCard?.keyframes && currentItem.scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(currentItem.scene.titleCard.keyframes, localT) : null;
+          const effectiveTitle = titleKf ? ({ ...currentItem.scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : currentItem.scene.titleCard;
+          drawTitleCanvas(ctx, effectiveTitle, { width, height }, 1, titleKf ? { scale: titleKf.scale, rotation: titleKf.rotationDeg, opacity: titleKf.opacity } : undefined);
+        }
+        (currentItem.scene.textOverlays || []).forEach((t: any) => {
+          const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
+          const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
+          drawTitleCanvas(ctx, effective, { width, height }, 1, kf ? { scale: kf.scale, rotation: kf.rotationDeg, opacity: kf.opacity } : undefined);
+        });
         drawSubtitleCanvas(
           ctx,
           currentItem.scene.subtitle,

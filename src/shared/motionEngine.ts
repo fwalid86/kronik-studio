@@ -9,6 +9,9 @@ export interface EvaluatedLayerTransform {
   xPct: number;
   yPct: number;
   scale: number;
+  /** Rasio tambahan per sumbu (1 = normal). */
+  scaleX: number;
+  scaleY: number;
   rotationDeg: number;
   opacity: number;
 }
@@ -64,7 +67,7 @@ export function evaluateKeyframesAtTime(
   timeSec: number
 ): EvaluatedLayerTransform {
   if (!keyframes || keyframes.length === 0) {
-    return { xPct: 50, yPct: 50, scale: 1, rotationDeg: 0, opacity: 1 };
+    return { xPct: 50, yPct: 50, scale: 1, scaleX: 1, scaleY: 1, rotationDeg: 0, opacity: 1 };
   }
 
   const sorted = [...keyframes].sort((a, b) => a.time - b.time);
@@ -75,6 +78,8 @@ export function evaluateKeyframesAtTime(
       xPct: k.x,
       yPct: k.y,
       scale: k.scale,
+      scaleX: k.scaleX ?? 1,
+      scaleY: k.scaleY ?? 1,
       rotationDeg: k.rotation,
       opacity: k.opacity,
     };
@@ -86,6 +91,8 @@ export function evaluateKeyframesAtTime(
       xPct: last.x,
       yPct: last.y,
       scale: last.scale,
+      scaleX: last.scaleX ?? 1,
+      scaleY: last.scaleY ?? 1,
       rotationDeg: last.rotation,
       opacity: last.opacity,
     };
@@ -102,13 +109,15 @@ export function evaluateKeyframesAtTime(
         xPct: a.x + (b.x - a.x) * e,
         yPct: a.y + (b.y - a.y) * e,
         scale: a.scale + (b.scale - a.scale) * e,
+        scaleX: (a.scaleX ?? 1) + ((b.scaleX ?? 1) - (a.scaleX ?? 1)) * e,
+        scaleY: (a.scaleY ?? 1) + ((b.scaleY ?? 1) - (a.scaleY ?? 1)) * e,
         rotationDeg: a.rotation + (b.rotation - a.rotation) * e,
         opacity: a.opacity + (b.opacity - a.opacity) * e,
       };
     }
   }
 
-  return { xPct: 50, yPct: 50, scale: 1, rotationDeg: 0, opacity: 1 };
+  return { xPct: 50, yPct: 50, scale: 1, scaleX: 1, scaleY: 1, rotationDeg: 0, opacity: 1 };
 }
 
 export function evaluateLayerAtTime(
@@ -152,14 +161,24 @@ export function evaluateLayerAtTime(
   // tidak turun sampai nol, jadi gerakan Ken Burns terasa mengalir, bukan
   // "diam lalu bergerak" yang terlihat kaku/terputus.
   const smooth = 0.5 * progress + 0.25 * (1 - Math.cos(Math.PI * progress));
-  const intensity = layer.motionIntensity ?? 1;
+  // Preset gerak per-layer lebih spesifik: kalau layer punya preset sendiri,
+  // pakai itu; kalau tidak, pakai preset kamera level adegan.
+  const layerPreset = (layer as any).motionPreset;
+  const scenePreset =
+    layerPreset && layerPreset !== 'none'
+      ? layerPreset
+      : (scene.cameraMotionPreset ?? 'none');
+  const intensity =
+    layerPreset && layerPreset !== 'none'
+      ? ((layer as any).motionIntensity ?? 1)
+      : (scene.cameraMotionIntensity ?? (layer as any).motionIntensity ?? 1);
 
   let dxPct = 0;
   let dyPct = 0;
   let dScale = 1;
   let dRot = 0;
 
-  switch (layer.motionPreset) {
+  switch (scenePreset) {
     case 'ken-zoom-in':
       dScale = 1 + 0.09 * intensity * smooth;
       dxPct = -0.9 * intensity * smooth;
@@ -238,6 +257,8 @@ export function evaluateLayerAtTime(
     xPct: kf.xPct + dxPct + cameraDx + animX,
     yPct: kf.yPct + dyPct + cameraDy + animY,
     scale: Math.max(0.05, kf.scale * dScale * animScale),
+    scaleX: kf.scaleX,
+    scaleY: kf.scaleY,
     rotationDeg: kf.rotationDeg + dRot,
     opacity: Math.max(0, Math.min(1, kf.opacity * animOpacity)),
   };

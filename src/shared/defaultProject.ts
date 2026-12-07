@@ -3,8 +3,30 @@ import type {
   ComicProject,
   ComicScene,
   SceneLayer,
+  SceneTextOverlay,
   TitleConfig,
 } from './comicTypes.ts';
+
+export function createDefaultTextOverlay(text: string, kicker = ''): SceneTextOverlay {
+  const id = `text-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const base = createDefaultTitleCard(text, kicker);
+  return {
+    id,
+    ...base,
+    keyframes: [
+      {
+        id: `${id}-kf-0`,
+        time: 0,
+        x: base.xPct,
+        y: base.yPct,
+        scale: 1,
+        rotation: 0,
+        opacity: 1,
+        easing: 'easeInOut',
+      },
+    ],
+  };
+}
 
 export function createDefaultTitleCard(text: string, kicker = ''): TitleConfig {
   return {
@@ -25,6 +47,18 @@ export function createDefaultTitleCard(text: string, kicker = ''): TitleConfig {
     borderWidth: 0,
     borderOpacity: 0.35,
     borderRadius: 12,
+    keyframes: [
+      {
+        id: `title-kf-0`,
+        time: 0,
+        x: 50,
+        y: 19,
+        scale: 1,
+        rotation: 0,
+        opacity: 1,
+        easing: 'easeInOut',
+      },
+    ],
   };
 }
 
@@ -46,7 +80,6 @@ export function createDefaultLayer(
     motionPreset,
     motionIntensity: 1,
     blendMode: 'normal',
-    particleEffect: 'none',
     keyframes: [
       {
         id: `${id}-kf-0`,
@@ -79,8 +112,14 @@ export function createBlankScene(index: number, title?: string): ComicScene {
     camera: { panX: 0, panY: 0, zoom: 1, tilt: 0 },
     cameraSweepX: 0.35,
     cameraSweepY: -0.15,
+    cameraMotionPreset: 'none',
+    cameraMotionIntensity: 1,
     layers: [],
-    titleCard: createDefaultTitleCard(title || `Adegan ${num}`, `ADEGAN ${num}`),
+    textOverlays: [
+      { id: '__title_card__', ...createDefaultTitleCard(title || `Adegan ${num}`, `ADEGAN ${num}`) },
+      { id: '__title_tag__', ...createDefaultTitleCard(`ADEGAN ${num}`, ''), text: `ADEGAN ${num}`, kicker: '', enabled: false, yPct: 73, widthPct: 40, fontSize: 28, fontFamily: 'sans', textAlign: 'center', bgOpacity: 0.35, borderWidth: 0 } as any,
+    ],
+    titleCard: { ...createDefaultTitleCard(title || `Adegan ${num}`, `ADEGAN ${num}`), enabled: false },
     subtitle: {
       enabled: true,
       text: 'Tuliskan teks subtitle atau kutipan komik yang dapat digeser posisinya secara manual.',

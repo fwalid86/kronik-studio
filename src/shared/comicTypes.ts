@@ -48,6 +48,9 @@ export interface LayerKeyframe {
   x: number;
   y: number;
   scale: number;
+  /** Rasio skala per sumbu (default 1). Dipakai handle tepi untuk ubah satu sisi. */
+  scaleX?: number;
+  scaleY?: number;
   rotation: number;
   opacity: number;
   easing: KeyframeEasing;
@@ -81,20 +84,32 @@ export interface SceneLayer {
   id: string;
   name: string;
   imageSrc: string;
+  /** Grup objek adegan tempat layer ini bergabung (opsional). */
+  groupId?: string | null;
   mediaType?: LayerMediaType;
   visible: boolean;
+  /** Waktu tampil (detik) dalam adegan. Default 0. */
+  visibleFromSec?: number;
+  /** Waktu akhir tampil (detik). null/undefined = sampai akhir adegan. */
+  visibleToSec?: number | null;
   layerRole?: 'background' | 'object';
   fitMode: 'cover' | 'contain';
   motionPreset: LayerMotionPreset;
   motionIntensity: number;
   blendMode: 'normal' | 'multiply' | 'screen' | 'overlay';
-  /** Efek partikel yang digambar di atas gambar/layer ini. */
-  particleEffect?: AtmosphereType;
   keyframes: LayerKeyframe[];
 }
 
 export interface TitleConfig {
   enabled: boolean;
+  /** Nama objek teks (opsional). */
+  name?: string;
+  /** Keyframe animasi posisi/skala/rotasi/opasitas (opsional). */
+  keyframes?: LayerKeyframe[];
+  /** Waktu tampil (detik) dalam adegan. Default 0. */
+  visibleFromSec?: number;
+  /** Waktu akhir tampil (detik). null/undefined = sampai akhir adegan. */
+  visibleToSec?: number | null;
   kicker: string;
   kickerFontFamily?: 'serif' | 'sans' | 'mono';
   kickerFontSize?: number;
@@ -107,6 +122,11 @@ export interface TitleConfig {
   textAlign: 'left' | 'center' | 'right';
   textColor: string;
   accentColor: string;
+  /** Format teks dasar. */
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
   /** Kotak latar di belakang judul. Opasitas 0 = transparan (tanpa kotak). */
   bgColor?: string;
   bgOpacity?: number;
@@ -117,6 +137,53 @@ export interface TitleConfig {
   borderEnabled?: boolean;
   borderOpacity?: number;
   borderRadius?: number;
+}
+
+export interface SceneTextOverlay extends TitleConfig {
+  id: string;
+  /** Grup objek adegan tempat teks ini bergabung (opsional). */
+  groupId?: string | null;
+}
+
+/** Grup objek untuk merapikan layer, teks, dan bentuk di treeview. */
+export interface SceneGroup {
+  id: string;
+  name: string;
+  collapsed?: boolean;
+}
+
+export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
+
+/** Bentuk dekoratif (kotak, elips, segitiga, garis) di atas layer adegan. */
+export interface SceneShapeOverlay {
+  id: string;
+  name?: string;
+  /** Grup objek adegan tempat bentuk ini bergabung (opsional). */
+  groupId?: string | null;
+  shape: SceneShapeKind;
+  /** Pusat objek dalam persen frame. */
+  xPct: number;
+  yPct: number;
+  /** Ukuran kotak dalam persen frame. */
+  widthPct: number;
+  heightPct: number;
+  rotationDeg: number;
+  /** Skala tampilan bentuk (1 = ukuran asli). Default 1. */
+  scale?: number;
+  fillColor: string;
+  /** 0..1 */
+  fillOpacity: number;
+  strokeColor: string;
+  /** Ketebalan garis dalam px layar (0 = tanpa garis). */
+  strokeWidth: number;
+  /** 0..1 */
+  strokeOpacity: number;
+  /** Sudut membulat kotak (px), hanya untuk bentuk persegi panjang. */
+  borderRadius: number;
+  /** Keyframe animasi bentuk (posisi, skala, rotasi, opasitas). */
+  keyframes?: LayerKeyframe[];
+  visibleFromSec?: number;
+  visibleToSec?: number | null;
 }
 
 export interface SubtitleConfig {
@@ -138,6 +205,10 @@ export interface SubtitleConfig {
   fontFamily: 'serif' | 'sans' | 'mono';
   textAlign: 'left' | 'center' | 'right';
   textColor: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
   bgColor: string;
   bgOpacity: number;
   borderColor?: string;
@@ -164,6 +235,22 @@ export interface SceneAudio {
   wordTimings?: SceneAudioWordTiming[];
 }
 
+export type SceneAudioKind = 'narration' | 'sfx' | 'music' | 'ambience';
+
+export interface SceneAudioObject {
+  id: string;
+  name: string;
+  src: string;
+  kind: SceneAudioKind;
+  volume: number;
+  startSec: number;
+  durationSec?: number | null;
+  fadeInSec: number;
+  fadeOutSec: number;
+  loop: boolean;
+  muted: boolean;
+}
+
 export interface ComicScene {
   id: string;
   title: string;
@@ -177,6 +264,9 @@ export interface ComicScene {
   camera?: CameraRig;
   cameraSweepX: number;
   cameraSweepY: number;
+  /** Preset gerak kamera Ken Burns level adegan (bukan per objek). */
+  cameraMotionPreset?: LayerMotionPreset;
+  cameraMotionIntensity?: number;
   /** Optional scene-level sound effect played when the scene starts. */
   sfxSrc?: string | null;
   sfxName?: string | null;
@@ -184,6 +274,14 @@ export interface ComicScene {
   layers: SceneLayer[];
   /** Judul adegan — elemen terpisah dari subtitle, posisinya independen. */
   titleCard?: TitleConfig;
+  /** Objek teks pada adegan — dapat ditambah/dihapus, posisinya independen. */
+  textOverlays?: SceneTextOverlay[];
+  /** Objek bentuk dekoratif pada adegan. */
+  shapes?: SceneShapeOverlay[];
+  /** Grup objek pada adegan. */
+  groups?: SceneGroup[];
+  /** Objek audio pada adegan (narasi, SFX, musik, ambience). */
+  audioObjects?: SceneAudioObject[];
   subtitle: SubtitleConfig;
   audio: SceneAudio;
 }

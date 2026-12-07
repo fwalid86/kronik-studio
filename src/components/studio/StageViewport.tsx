@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Image as ImageIcon, Move } from 'lucide-react';
-import type { AspectRatioMode, ComicScene } from '../../shared/comicTypes';
+import type { AspectRatioMode, ComicScene, SceneShapeOverlay } from '../../shared/comicTypes';
 import { resolveLayerMediaType } from '../../shared/layerMedia';
-import { evaluateLayerAtTime } from '../../shared/motionEngine';
+import { evaluateKeyframesAtTime, evaluateLayerAtTime } from '../../shared/motionEngine';
 import {
   computeTransitionFrame,
   resolveSceneTransition,
@@ -20,6 +20,36 @@ import { coverLayerOverscan, resolveFrameCamera } from '../../shared/cameraFrame
 import { measureTextBrowser } from '../../utils/canvasTextMeasure';
 import { AtmosphereCanvas } from '../AtmosphereCanvas';
 
+/** Ubah warna hex (#rgb / #rrggbb) menjadi rgba dengan opasitas 0..1. */
+function withAlpha(color: string | undefined, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  const hex = (color || '#000000').trim();
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex);
+  if (!match) return hex;
+  const raw = match[1];
+  const full =
+    raw.length === 3
+      ? raw
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : raw;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+export type CanvasGroupMember = {
+  type: 'layer' | 'text' | 'shape';
+  id: string;
+  xPct: number;
+  yPct: number;
+  widthPct?: number;
+  heightPct?: number;
+  scale?: number;
+};
+
 interface StageViewportProps {
   scene: ComicScene;
   previousScene: ComicScene | null;
@@ -32,12 +62,67 @@ interface StageViewportProps {
   sceneStartSec?: number;
   sceneDurationSec?: number;
   selectedLayerId: string | null;
-  activeTab: 'layers' | 'scene' | 'narration' | 'subtitle' | 'audio';
+  selectedTextId: string | null;
+  selectedShapeId?: string | null;
+  selectedGroupId?: string | null;
+  multiSelection?: { type: 'layer' | 'text' | 'shape'; id: string }[];
+  onToggleCanvasSelection?: (type: 'layer' | 'text' | 'shape', id: string) => void;
+  activeTab: 'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group';
   onSelectLayer: (layerId: string) => void;
+  onSelectText: (textId: string) => void;
+  onSelectShape?: (shapeId: string) => void;
+  onSelectSubtitle?: () => void;
   onDragLayerPosition: (layerId: string, xPct: number, yPct: number) => void;
+  onDragTextPosition: (textId: string, xPct: number, yPct: number) => void;
+  onDragShapePosition?: (shapeId: string, xPct: number, yPct: number) => void;
+  onResizeShape?: (shapeId: string, patch: Partial<SceneShapeOverlay>) => void;
+  onResizeText?: (textId: string, patch: { widthPct: number; xPct?: number }) => void;
+  onResizeTextScale?: (textId: string, scale: number) => void;
+  onResizeTextScaleRatios?: (
+    textId: string,
+    scaleX: number,
+    scaleY: number,
+    xPct: number,
+    yPct: number
+  ) => void;
+  onResizeSubtitle?: (patch: {
+    widthPct: number;
+    heightPct: number;
+    xPct?: number;
+    yPct?: number;
+  }) => void;
+  onResizeLayerScale?: (layerId: string, scale: number) => void;
+  onResizeLayerScaleRatios?: (
+    layerId: string,
+    scaleX: number,
+    scaleY: number,
+    xPct: number,
+    yPct: number
+  ) => void;
+  onDragGroupMembers?: (members: CanvasGroupMember[], dxPct: number, dyPct: number) => void;
+  onResizeGroupMembers?: (members: CanvasGroupMember[], factor: number) => void;
   onDragSubtitlePosition: (xPct: number, yPct: number) => void;
   onDragTitlePosition: (xPct: number, yPct: number) => void;
 }
+
+// Titik pegangan di sudut dan tepi objek: sumbu menentukan dimensi yang berubah.
+const RESIZE_HANDLES: {
+  pos: string;
+  cursor: string;
+  axis: 'x' | 'y' | 'both';
+  /** Sisi yang digerakkan: -1 = kiri/atas, +1 = kanan/bawah, 0 = tidak. */
+  sx: number;
+  sy: number;
+}[] = [
+  { pos: '-top-2 -left-2', cursor: 'cursor-nwse-resize', axis: 'both', sx: -1, sy: -1 },
+  { pos: '-top-2 -right-2', cursor: 'cursor-nesw-resize', axis: 'both', sx: 1, sy: -1 },
+  { pos: '-bottom-2 -left-2', cursor: 'cursor-nesw-resize', axis: 'both', sx: -1, sy: 1 },
+  { pos: '-bottom-2 -right-2', cursor: 'cursor-nwse-resize', axis: 'both', sx: 1, sy: 1 },
+  { pos: '-top-2 left-1/2 -translate-x-1/2', cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: -1 },
+  { pos: '-bottom-2 left-1/2 -translate-x-1/2', cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: 1 },
+  { pos: 'top-1/2 -left-2 -translate-y-1/2', cursor: 'cursor-ew-resize', axis: 'x', sx: -1, sy: 0 },
+  { pos: 'top-1/2 -right-2 -translate-y-1/2', cursor: 'cursor-ew-resize', axis: 'x', sx: 1, sy: 0 },
+];
 
 export function StageViewport({
   scene,
@@ -51,9 +136,28 @@ export function StageViewport({
   sceneStartSec = 0,
   sceneDurationSec,
   selectedLayerId,
+  selectedTextId,
+  selectedShapeId,
+  selectedGroupId,
+  multiSelection,
+  onToggleCanvasSelection,
   activeTab,
   onSelectLayer,
+  onSelectText,
+  onSelectShape,
+  onSelectSubtitle,
   onDragLayerPosition,
+  onDragTextPosition,
+  onDragShapePosition,
+  onResizeShape,
+  onResizeText,
+  onResizeTextScale,
+  onResizeTextScaleRatios,
+  onResizeSubtitle,
+  onResizeLayerScale,
+  onResizeLayerScaleRatios,
+  onDragGroupMembers,
+  onResizeGroupMembers,
   onDragSubtitlePosition,
   onDragTitlePosition,
 }: StageViewportProps) {
@@ -68,9 +172,137 @@ export function StageViewport({
   // Rasio aspek media asli per layer, agar border seleksi bisa mengikuti ukuran objek.
   const [mediaAspectById, setMediaAspectById] = useState<Record<string, number>>({});
   const [dragTarget, setDragTarget] = useState<
-    | { type: 'layer'; layerId: string; startX: number; startY: number; origX: number; origY: number }
-    | { type: 'subtitle'; startX: number; startY: number; origX: number; origY: number }
-    | { type: 'title'; startX: number; startY: number; origX: number; origY: number }
+    | {
+        type: 'layer';
+        layerId: string;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | {
+        type: 'subtitle';
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | {
+        type: 'title';
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | {
+        type: 'text';
+        textId: string;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | {
+        type: 'shape';
+        shapeId: string;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | null
+  >(null);
+  // Snap: garis bantu dari viewport + objek lain, dihitung sekali saat drag mulai.
+  const snapDataRef = useRef<{
+    halfW: number;
+    halfH: number;
+    linesX: number[];
+    linesY: number[];
+  } | null>(null);
+  const [snapGuides, setSnapGuides] = useState<{ x: number | null; y: number | null }>({
+    x: null,
+    y: null,
+  });
+  // Tarik sudut kanan-bawah objek terpilih untuk mengatur lebar/tinggi/skala.
+  const [resizeTarget, setResizeTarget] = useState<
+    | {
+        type: 'shape';
+        id: string;
+        baseW: number;
+        baseH: number;
+        baseX: number;
+        baseY: number;
+        startX: number;
+        startY: number;
+        axis?: 'x' | 'y' | 'both';
+        sx?: number;
+        sy?: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | {
+        type: 'text';
+        id: string;
+        baseW: number;
+        baseX: number;
+        startX: number;
+        startY: number;
+        sx?: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | {
+        type: 'textScale';
+        id: string;
+        baseScale: number;
+        baseScaleX: number;
+        baseScaleY: number;
+        baseHalfW: number;
+        baseHalfH: number;
+        baseX: number;
+        baseY: number;
+        startX: number;
+        startY: number;
+        axis?: 'x' | 'y' | 'both';
+        sx?: number;
+        sy?: number;
+        groupBase?: CanvasGroupMember[];
+      }
+    | {
+        type: 'subtitle';
+        baseW: number;
+        baseH: number;
+        baseX: number;
+        baseY: number;
+        startX: number;
+        startY: number;
+        axis?: 'x' | 'y' | 'both';
+        sx?: number;
+        sy?: number;
+      }
+    | {
+        type: 'layer';
+        id: string;
+        startX: number;
+        startY: number;
+        baseScale: number;
+        baseScaleX: number;
+        baseScaleY: number;
+        baseHalfW: number;
+        baseHalfH: number;
+        baseX: number;
+        baseY: number;
+        axis?: 'x' | 'y' | 'both';
+        sx?: number;
+        sy?: number;
+        centerX: number;
+        centerY: number;
+        baseDist: number;
+        groupBase?: CanvasGroupMember[];
+      }
     | null
   >(null);
 
@@ -197,7 +429,7 @@ export function StageViewport({
         el.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0');
       const availHeight =
         el.clientHeight - parseFloat(cs.paddingTop || '0') - parseFloat(cs.paddingBottom || '0');
-      if (availWidth < 80 || availHeight < 80) {
+      if (availWidth <= 0 || availHeight <= 0) {
         setFrameBox({ width: 0, height: 0 });
         return;
       }
@@ -273,29 +505,489 @@ export function StageViewport({
     transform: `translate3d(${frame.translateX * 100}%, ${frame.translateY * 100}%, 0) scale(${frame.scale}) ${cameraTransform(sc)}`,
   });
 
+  // Jarak snap dalam piksel layar; dikonversi ke persen panggung per sumbu.
+  const SNAP_THRESHOLD_PX = 7;
+
+  /** Setengah ukuran (dalam persen panggung) sebuah layer, mengikuti fitMode & skala. */
+  const layerHalfSizePct = (
+    layer: ComicScene['layers'][number],
+    scale: number,
+    ratioX = 1,
+    ratioY = 1
+  ) => {
+    const boxAspect = isPortrait ? 9 / 16 : 16 / 9;
+    const mediaAspect = mediaAspectById[layer.id];
+    const base = layer.fitMode === 'cover' ? 100 : 78;
+    let w = base;
+    let h = base;
+    if (layer.fitMode === 'contain' && mediaAspect) {
+      if (mediaAspect >= boxAspect) h = base * (boxAspect / mediaAspect);
+      else w = base * (mediaAspect / boxAspect);
+    }
+    const s = Math.max(0.001, scale);
+    return { halfW: (w * s * ratioX) / 2, halfH: (h * s * ratioY) / 2 };
+  };
+
+  /**
+   * Garis snap: tengah & sepertiga viewport, ditambah pusat/tepi semua objek
+   * lain yang sedang tampil di adegan.
+   */
+  const collectSnapLines = (
+    excludeType: 'layer' | 'text' | 'shape' | 'subtitle' | 'title',
+    excludeId?: string
+  ) => {
+    const third = 100 / 3;
+    const linesX = [0, third, 50, 100 - third, 100];
+    const linesY = [0, third, 50, 100 - third, 100];
+    const pushBox = (cx: number, cy: number, halfW: number, halfH: number) => {
+      linesX.push(cx, cx - halfW, cx + halfW);
+      linesY.push(cy, cy - halfH, cy + halfH);
+    };
+    if (stageSize.width <= 0 || stageSize.height <= 0) return { linesX, linesY };
+
+    const dur = sceneDurationSec ?? scene.durationSec;
+    for (const layer of scene.layers) {
+      if (!layer.visible) continue;
+      if (excludeType === 'layer' && layer.id === excludeId) continue;
+      const from = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
+      const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
+      if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
+      const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
+      const overscan =
+        layer.fitMode === 'cover' ? coverLayerOverscan(tr.xPct, tr.yPct, tr.scale) : 1;
+      const { halfW, halfH } = layerHalfSizePct(layer, tr.scale * overscan);
+      pushBox(tr.xPct, tr.yPct, halfW, halfH);
+    }
+
+    for (const shape of scene.shapes || []) {
+      if (excludeType === 'shape' && shape.id === excludeId) continue;
+      const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
+      const to = typeof shape.visibleToSec === 'number' ? shape.visibleToSec : null;
+      if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
+      pushBox(shape.xPct, shape.yPct, shape.widthPct / 2, shape.heightPct / 2);
+    }
+
+    for (const t of scene.textOverlays || []) {
+      if (excludeType === 'text' && t.id === excludeId) continue;
+      const from = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
+      const to = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
+      if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
+      const kf =
+        t.keyframes && t.keyframes.length > 0
+          ? evaluateKeyframesAtTime(t.keyframes, localTimeSec)
+          : null;
+      const effective = kf ? ({ ...t, xPct: kf.xPct, yPct: kf.yPct } as typeof t) : t;
+      const layout = layoutTitleCard(effective, stageSize, measureTextBrowser);
+      if (!layout) continue;
+      pushBox(
+        ((layout.boxX + layout.boxWidth / 2) / stageSize.width) * 100,
+        ((layout.boxY + layout.boxHeight / 2) / stageSize.height) * 100,
+        (layout.boxWidth / 2 / stageSize.width) * 100,
+        (layout.boxHeight / 2 / stageSize.height) * 100
+      );
+    }
+
+    if (excludeType !== 'subtitle') {
+      const layout = layoutSubtitle(
+        scene.subtitle,
+        stageSize,
+        measureTextBrowser,
+        localTimeSec,
+        getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec),
+        scene.narrationText,
+        scene.audio?.wordTimings
+      );
+      if (layout) {
+        pushBox(
+          ((layout.boxX + layout.boxWidth / 2) / stageSize.width) * 100,
+          ((layout.boxY + layout.boxHeight / 2) / stageSize.height) * 100,
+          (layout.boxWidth / 2 / stageSize.width) * 100,
+          (layout.boxHeight / 2 / stageSize.height) * 100
+        );
+      }
+    }
+
+    return { linesX, linesY };
+  };
+
+  const beginSnap = (
+    type: 'layer' | 'text' | 'shape' | 'subtitle' | 'title',
+    excludeId: string | undefined,
+    halfW: number,
+    halfH: number
+  ) => {
+    if (stageSize.width <= 0 || stageSize.height <= 0) {
+      snapDataRef.current = null;
+      return;
+    }
+    const { linesX, linesY } = collectSnapLines(type, excludeId);
+    snapDataRef.current = { halfW, halfH, linesX, linesY };
+    setSnapGuides({ x: null, y: null });
+  };
+
+  /** Cari garis terdekat untuk pusat/tepi objek yang sedang digeser. */
+  const snapAxis = (
+    value: number,
+    half: number,
+    lines: number[],
+    thresholdPct: number
+  ): { value: number; guide: number | null } => {
+    let bestValue = value;
+    let bestGuide: number | null = null;
+    let bestDist = thresholdPct + 1e-9;
+    for (const line of lines) {
+      for (const candidate of [line, line + half, line - half]) {
+        const dist = Math.abs(candidate - value);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          bestValue = candidate;
+          bestGuide = line;
+        }
+      }
+    }
+    return { value: bestValue, guide: bestGuide };
+  };
+
+  /** Snapshot posisi/ukuran semua anggota grup untuk drag/resize bersama. */
+  const collectGroupMembers = (groupId: string): CanvasGroupMember[] => {
+    const members: CanvasGroupMember[] = [];
+    const dur = sceneDurationSec ?? scene.durationSec;
+    for (const layer of scene.layers) {
+      if (layer.groupId !== groupId || !layer.visible) continue;
+      const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
+      members.push({
+        type: 'layer',
+        id: layer.id,
+        xPct: tr.xPct,
+        yPct: tr.yPct,
+        scale: tr.scale,
+      });
+    }
+    for (const t of scene.textOverlays || []) {
+      if (t.groupId !== groupId) continue;
+      const kf =
+        t.keyframes && t.keyframes.length > 0
+          ? evaluateKeyframesAtTime(t.keyframes, localTimeSec)
+          : null;
+      members.push({
+        type: 'text',
+        id: t.id,
+        xPct: kf?.xPct ?? t.xPct,
+        yPct: kf?.yPct ?? t.yPct,
+        widthPct: t.widthPct ?? 86,
+        scale: kf?.scale ?? 1,
+      });
+    }
+    for (const s of scene.shapes || []) {
+      if (s.groupId !== groupId) continue;
+      members.push({
+        type: 'shape',
+        id: s.id,
+        xPct: s.xPct,
+        yPct: s.yPct,
+        widthPct: s.widthPct,
+        heightPct: s.heightPct,
+        scale: s.scale ?? 1,
+      });
+    }
+    return members;
+  };
+
+  const isMultiSelected = (type: 'layer' | 'text' | 'shape', id: string) =>
+    !!multiSelection?.some((m) => m.type === type && m.id === id);
+  const multiActive = !!multiSelection && multiSelection.length > 0;
+
+  /** Pegangan di sudut & tepi objek terpilih (edge = satu dimensi). */
+  const renderResizeHandles = (
+    onStart: (
+      e: React.PointerEvent<HTMLSpanElement>,
+      axis: 'x' | 'y' | 'both',
+      sx: number,
+      sy: number
+    ) => void,
+    opts: { title: string; color: 'indigo' | 'cyan'; widthOnly?: boolean }
+  ) =>
+    RESIZE_HANDLES.filter((h) => !(opts.widthOnly && h.axis === 'y')).map(
+      (handle) => (
+        <span
+          key={handle.pos}
+          role="presentation"
+          title={opts.title}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            try {
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          } catch {
+            /* pointer sintetis / sudah dilepas */
+          }
+            onStart(e, handle.axis, handle.sx, handle.sy);
+          }}
+          className={`absolute z-20 h-4 w-4 rounded-full border-2 border-slate-950 shadow-md ${handle.pos} ${handle.cursor} ${
+            opts.color === 'cyan' ? 'bg-cyan-300' : 'bg-indigo-300'
+          }`}
+        />
+      )
+    );
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return;
 
+    if (resizeTarget) {
+      if (resizeTarget.type === 'layer') {
+        const dist = Math.hypot(
+          e.clientX - resizeTarget.centerX,
+          e.clientY - resizeTarget.centerY
+        );
+        if (resizeTarget.baseDist > 4) {
+          const factor = Math.max(0.1, Math.min(4, dist / resizeTarget.baseDist));
+          const nextScale = resizeTarget.baseScale * factor;
+          if (
+            resizeTarget.groupBase &&
+            resizeTarget.groupBase.length > 0 &&
+            resizeTarget.baseScale > 0
+          ) {
+            onResizeGroupMembers?.(
+              resizeTarget.groupBase,
+              nextScale / resizeTarget.baseScale
+            );
+          } else {
+            const axis = resizeTarget.axis ?? 'both';
+            const sx = resizeTarget.sx ?? 1;
+            const sy = resizeTarget.sy ?? 1;
+            const clampRatio = (v: number) =>
+              Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
+            const nextRx = clampRatio(
+              resizeTarget.baseScaleX * (axis === 'y' ? 1 : factor)
+            );
+            const nextRy = clampRatio(
+              resizeTarget.baseScaleY * (axis === 'x' ? 1 : factor)
+            );
+            const alt = e.altKey;
+            const shiftX = alt
+              ? 0
+              : resizeTarget.baseHalfW *
+                (nextRx / (resizeTarget.baseScaleX || 1) - 1) *
+                sx;
+            const shiftY = alt
+              ? 0
+              : resizeTarget.baseHalfH *
+                (nextRy / (resizeTarget.baseScaleY || 1) - 1) *
+                sy;
+            onResizeLayerScaleRatios?.(
+              resizeTarget.id,
+              nextRx,
+              nextRy,
+              resizeTarget.baseX + shiftX,
+              resizeTarget.baseY + shiftY
+            );
+          }
+        }
+      } else {
+        const dxPct = ((e.clientX - resizeTarget.startX) / rect.width) * 100;
+        const dyPct = ((e.clientY - resizeTarget.startY) / rect.height) * 100;
+        const clamp = (v: number, min: number, max: number) =>
+          Math.max(min, Math.min(max, Math.round(v * 10) / 10));
+        const clampRatio = (v: number) =>
+          Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
+        const alt = e.altKey;
+        const sx = 'sx' in resizeTarget ? resizeTarget.sx ?? 1 : 1;
+        const sy = 'sy' in resizeTarget ? resizeTarget.sy ?? 1 : 1;
+        const resizeAxis =
+          'axis' in resizeTarget ? resizeTarget.axis ?? 'both' : 'both';
+        if (resizeTarget.type === 'shape') {
+          const nextW = clamp(
+            resizeTarget.baseW +
+              (resizeAxis === 'y' ? 0 : dxPct * sx * (alt ? 2 : 1)),
+            1,
+            150
+          );
+          let nextH = clamp(
+            resizeTarget.baseH +
+              (resizeAxis === 'x' ? 0 : dyPct * sy * (alt ? 2 : 1)),
+            1,
+            150
+          );
+          // Shift = kunci rasio saat menarik sudut.
+          if (!alt && e.shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0) {
+            nextH = clamp((resizeTarget.baseH * nextW) / resizeTarget.baseW, 1, 150);
+          }
+          // Tanpa Alt: sisi seberang tetap di tempat, hanya sisi yang ditarik bergerak.
+          const nextX = alt
+            ? resizeTarget.baseX
+            : resizeTarget.baseX + ((nextW - resizeTarget.baseW) * sx) / 2;
+          const nextY = alt
+            ? resizeTarget.baseY
+            : resizeTarget.baseY + ((nextH - resizeTarget.baseH) * sy) / 2;
+          if (
+            resizeTarget.groupBase &&
+            resizeTarget.groupBase.length > 0 &&
+            resizeTarget.baseW > 0
+          ) {
+            const factor =
+              resizeAxis === 'y' && resizeTarget.baseH > 0
+                ? nextH / resizeTarget.baseH
+                : nextW / resizeTarget.baseW;
+            onResizeGroupMembers?.(resizeTarget.groupBase, factor);
+          } else {
+            onResizeShape?.(resizeTarget.id, {
+              widthPct: nextW,
+              heightPct: nextH,
+              xPct: nextX,
+              yPct: nextY,
+            });
+          }
+        } else if (resizeTarget.type === 'text') {
+          const nextW = clamp(
+            resizeTarget.baseW + dxPct * sx * (alt ? 2 : 1),
+            2,
+            100
+          );
+          const nextX = alt
+            ? resizeTarget.baseX
+            : resizeTarget.baseX + ((nextW - resizeTarget.baseW) * sx) / 2;
+          if (
+            resizeTarget.groupBase &&
+            resizeTarget.groupBase.length > 0 &&
+            resizeTarget.baseW > 0
+          ) {
+            onResizeGroupMembers?.(resizeTarget.groupBase, nextW / resizeTarget.baseW);
+          } else {
+            onResizeText?.(resizeTarget.id, { widthPct: nextW, xPct: nextX });
+          }
+        } else if (resizeTarget.type === 'textScale') {
+          const deltaPct =
+            resizeAxis === 'x'
+              ? dxPct
+              : resizeAxis === 'y'
+                ? dyPct
+                : (dxPct + dyPct) / 2;
+          const factor = Math.max(0.2, Math.min(3, 1 + deltaPct / 100));
+          if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
+            onResizeGroupMembers?.(resizeTarget.groupBase, factor);
+          } else {
+            const nextRx = clampRatio(
+              resizeTarget.baseScaleX * (resizeAxis === 'y' ? 1 : factor)
+            );
+            const nextRy = clampRatio(
+              resizeTarget.baseScaleY * (resizeAxis === 'x' ? 1 : factor)
+            );
+            const shiftX = alt
+              ? 0
+              : resizeTarget.baseHalfW *
+                (nextRx / (resizeTarget.baseScaleX || 1) - 1) *
+                sx;
+            const shiftY = alt
+              ? 0
+              : resizeTarget.baseHalfH *
+                (nextRy / (resizeTarget.baseScaleY || 1) - 1) *
+                sy;
+            onResizeTextScaleRatios?.(
+              resizeTarget.id,
+              nextRx,
+              nextRy,
+              resizeTarget.baseX + shiftX,
+              resizeTarget.baseY + shiftY
+            );
+          }
+        } else {
+          const nextW = clamp(
+            resizeTarget.baseW +
+              (resizeAxis === 'y' ? 0 : dxPct * sx * (alt ? 2 : 1)),
+            5,
+            96
+          );
+          let nextH = clamp(
+            resizeTarget.baseH +
+              (resizeAxis === 'x' ? 0 : dyPct * sy * (alt ? 2 : 1)),
+            4,
+            90
+          );
+          if (!alt && e.shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0) {
+            nextH = clamp((resizeTarget.baseH * nextW) / resizeTarget.baseW, 4, 90);
+          }
+          const nextX = alt
+            ? resizeTarget.baseX
+            : resizeTarget.baseX + ((nextW - resizeTarget.baseW) * sx) / 2;
+          const nextY = alt
+            ? resizeTarget.baseY
+            : resizeTarget.baseY + ((nextH - resizeTarget.baseH) * sy) / 2;
+          onResizeSubtitle?.({
+            widthPct: nextW,
+            heightPct: nextH,
+            xPct: nextX,
+            yPct: nextY,
+          });
+        }
+      }
+      return;
+    }
+
     if (dragTarget) {
       const dxPct = ((e.clientX - dragTarget.startX) / rect.width) * 100;
       const dyPct = ((e.clientY - dragTarget.startY) / rect.height) * 100;
+      const round1 = (v: number) => Math.round(v * 10) / 10;
+      const clampPct = (v: number) => Math.max(5, Math.min(95, round1(v)));
+
+      let nextX = dragTarget.origX + dxPct;
+      let nextY = dragTarget.origY + dyPct;
+      let guideX: number | null = null;
+      let guideY: number | null = null;
+      const snap = snapDataRef.current;
+      if (snap && !e.altKey) {
+        const sx = snapAxis(
+          nextX,
+          snap.halfW,
+          snap.linesX,
+          (SNAP_THRESHOLD_PX / rect.width) * 100
+        );
+        const sy = snapAxis(
+          nextY,
+          snap.halfH,
+          snap.linesY,
+          (SNAP_THRESHOLD_PX / rect.height) * 100
+        );
+        nextX = sx.value;
+        nextY = sy.value;
+        guideX = sx.guide;
+        guideY = sy.guide;
+      }
+
+      let outX: number;
+      let outY: number;
       if (dragTarget.type === 'layer') {
-        onDragLayerPosition(
-          dragTarget.layerId,
-          Math.round((dragTarget.origX + dxPct) * 10) / 10,
-          Math.round((dragTarget.origY + dyPct) * 10) / 10
-        );
-      } else if (dragTarget.type === 'title') {
-        onDragTitlePosition(
-          Math.max(5, Math.min(95, Math.round((dragTarget.origX + dxPct) * 10) / 10)),
-          Math.max(5, Math.min(95, Math.round((dragTarget.origY + dyPct) * 10) / 10))
-        );
+        outX = round1(nextX);
+        outY = round1(nextY);
       } else {
-        onDragSubtitlePosition(
-          Math.max(5, Math.min(95, Math.round((dragTarget.origX + dxPct) * 10) / 10)),
-          Math.max(5, Math.min(95, Math.round((dragTarget.origY + dyPct) * 10) / 10))
+        outX = clampPct(nextX);
+        outY = clampPct(nextY);
+        // Garis bantu hanya ditampilkan bila posisi akhir benar-benar di garis snap.
+        if (Math.abs(outX - nextX) > 0.06) guideX = null;
+        if (Math.abs(outY - nextY) > 0.06) guideY = null;
+      }
+      setSnapGuides((prev) =>
+        prev.x === guideX && prev.y === guideY ? prev : { x: guideX, y: guideY }
+      );
+
+      if (dragTarget.groupBase && dragTarget.groupBase.length > 0) {
+        onDragGroupMembers?.(
+          dragTarget.groupBase,
+          outX - dragTarget.origX,
+          outY - dragTarget.origY
         );
+        return;
+      }
+
+      if (dragTarget.type === 'layer') {
+        onDragLayerPosition(dragTarget.layerId, outX, outY);
+      } else if (dragTarget.type === 'title') {
+        onDragTitlePosition(outX, outY);
+      } else if (dragTarget.type === 'text') {
+        onDragTextPosition(dragTarget.textId, outX, outY);
+      } else if (dragTarget.type === 'shape') {
+        onDragShapePosition?.(dragTarget.shapeId, outX, outY);
+      } else {
+        onDragSubtitlePosition(outX, outY);
       }
       return;
     }
@@ -304,11 +996,34 @@ export function StageViewport({
 
   const handlePointerUp = () => {
     setDragTarget(null);
+    setResizeTarget(null);
+    snapDataRef.current = null;
+    setSnapGuides({ x: null, y: null });
   };
 
   const handlePointerLeave = () => {
     setDragTarget(null);
+    setResizeTarget(null);
+    snapDataRef.current = null;
+    setSnapGuides({ x: null, y: null });
   };
+
+  // Pastikan drag/resize berakhir walau tombol mouse dilepas di luar bingkai.
+  useEffect(() => {
+    if (!resizeTarget && !dragTarget) return;
+    const end = () => {
+      setResizeTarget(null);
+      setDragTarget(null);
+      snapDataRef.current = null;
+      setSnapGuides({ x: null, y: null });
+    };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    return () => {
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+  }, [resizeTarget, dragTarget]);
 
   const renderSubtitle = (sc: ComicScene, interactive: boolean, layout: SubtitleLayout) => {
     const sub = sc.subtitle;
@@ -317,6 +1032,15 @@ export function StageViewport({
         onPointerDown={(e) => {
           if (!interactive) return;
           e.stopPropagation();
+          onSelectSubtitle?.();
+          if (stageSize.width > 0 && stageSize.height > 0) {
+            beginSnap(
+              'subtitle',
+              undefined,
+              (layout.boxWidth / 2 / stageSize.width) * 100,
+              (layout.boxHeight / 2 / stageSize.height) * 100
+            );
+          }
           setDragTarget({
             type: 'subtitle',
             startX: e.clientX,
@@ -364,6 +1088,16 @@ export function StageViewport({
             textAlign: layout.textAlign,
             color: sub.textColor,
             fontFamily: layout.fontFamilyCss,
+            fontWeight: sub.bold ? 800 : undefined,
+            fontStyle: sub.italic ? 'italic' : undefined,
+            textDecorationLine:
+              sub.underline && sub.strikethrough
+                ? 'underline line-through'
+                : sub.underline
+                  ? 'underline'
+                  : sub.strikethrough
+                    ? 'line-through'
+                    : undefined,
           }}
         >
           {layout.hasTag && (
@@ -406,14 +1140,41 @@ export function StageViewport({
             <Move className="h-3 w-3" />
           </span>
         )}
+        {interactive &&
+          activeTab === 'subtitle' &&
+          !multiActive &&
+          renderResizeHandles(
+            (e, axis, sx, sy) =>
+              setResizeTarget({
+                type: 'subtitle',
+                baseW: sub.widthPct ?? 86,
+                baseH: sub.heightPct && sub.heightPct > 0 ? sub.heightPct : 20,
+                baseX: sub.xPct,
+                baseY: sub.yPct,
+                startX: e.clientX,
+                startY: e.clientY,
+                axis,
+                sx,
+                sy,
+              }),
+            {
+              title: 'Tarik untuk mengatur lebar & tinggi kotak subtitle (Shift = kunci rasio)',
+              color: 'indigo',
+            }
+          )}
       </div>
     );
   };
 
   // Judul adegan: kotak sendiri, dapat digeser sendiri, tidak ikut rotasi layer.
-  const renderTitle = (sc: ComicScene, interactive: boolean, layout: TitleLayout) => {
+  const renderTitle = (sc: ComicScene, interactive: boolean, layout: TitleLayout, kf: any) => {
     const title = sc.titleCard;
     if (!title) return null;
+    const scale = Math.max(0.1, kf?.scale ?? 1);
+    const scaleXRatio = kf?.scaleX ?? 1;
+    const scaleYRatio = kf?.scaleY ?? 1;
+    const rotation = kf?.rotationDeg ?? 0;
+    const kfOpacity = kf?.opacity ?? 1;
     const alignClass =
       layout.textAlign === 'center'
         ? 'items-center text-center'
@@ -425,6 +1186,14 @@ export function StageViewport({
         onPointerDown={(e) => {
           if (!interactive) return;
           e.stopPropagation();
+          if (stageSize.width > 0 && stageSize.height > 0) {
+            beginSnap(
+              'title',
+              undefined,
+              (layout.boxWidth / 2 / stageSize.width) * 100,
+              (layout.boxHeight / 2 / stageSize.height) * 100
+            );
+          }
           setDragTarget({
             type: 'title',
             startX: e.clientX,
@@ -446,6 +1215,9 @@ export function StageViewport({
               ? `${layout.borderPx}px solid ${layout.borderColorCss}`
               : undefined,
           borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
+          transform: `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
+          transformOrigin: 'center center',
+          opacity: kfOpacity,
         }}
         className={`group absolute flex flex-col ${alignClass} ${
           interactive
@@ -500,7 +1272,16 @@ export function StageViewport({
               fontFamily: layout.fontFamilyCss,
               fontSize: `${layout.fontPx}px`,
               lineHeight: `${layout.lineHeightPx}px`,
-              fontWeight: 600,
+              fontWeight: title.bold ? 800 : 600,
+              fontStyle: title.italic ? 'italic' : undefined,
+              textDecorationLine:
+                title.underline && title.strikethrough
+                  ? 'underline line-through'
+                  : title.underline
+                    ? 'underline'
+                    : title.strikethrough
+                      ? 'line-through'
+                      : undefined,
               color: title.textColor,
               textShadow: '0 2px 14px rgba(8, 7, 6, 0.78)',
               whiteSpace: 'nowrap',
@@ -523,6 +1304,394 @@ export function StageViewport({
 
   // Teks ditempatkan di luar transformasi kamera/layer supaya rotasi objek
   // tidak pernah ikut memiringkan judul maupun subtitle.
+  const renderTextObject = (
+    sc: ComicScene,
+    text: any,
+    raw: any,
+    interactive: boolean,
+    layout: TitleLayout,
+    kf: any
+  ) => {
+    const alignClass =
+      layout.textAlign === 'center'
+        ? 'items-center text-center'
+        : layout.textAlign === 'right'
+          ? 'items-end text-right'
+          : 'items-start text-left';
+    const isSelected =
+      interactive &&
+      ((text.id === selectedTextId && activeTab === 'text') ||
+        (activeTab === 'group' && !!selectedGroupId && text.groupId === selectedGroupId) ||
+        isMultiSelected('text', text.id));
+    const scale = Math.max(0.1, kf?.scale ?? 1);
+    const scaleXRatio = kf?.scaleX ?? 1;
+    const scaleYRatio = kf?.scaleY ?? 1;
+    const rotation = kf?.rotationDeg ?? 0;
+    const kfOpacity = kf?.opacity ?? 1;
+    return (
+      <div
+        key={text.id}
+        onPointerDown={(e) => {
+          if (!interactive) return;
+          e.stopPropagation();
+          if ((e.ctrlKey || e.metaKey || e.shiftKey) && onToggleCanvasSelection) {
+            onToggleCanvasSelection('text', text.id);
+            return;
+          }
+          onSelectText(text.id);
+          if (stageSize.width > 0 && stageSize.height > 0) {
+            beginSnap(
+              'text',
+              text.id,
+              (layout.boxWidth / 2 / stageSize.width) * 100,
+              (layout.boxHeight / 2 / stageSize.height) * 100
+            );
+          }
+          setDragTarget({
+            type: 'text',
+            textId: text.id,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: kf?.xPct ?? raw?.xPct ?? text.xPct,
+            origY: kf?.yPct ?? raw?.yPct ?? text.yPct,
+            groupBase: text.groupId ? collectGroupMembers(text.groupId) : undefined,
+          });
+        }}
+        style={{
+          left: `${layout.boxX}px`,
+          top: `${layout.boxY}px`,
+          width: `${layout.boxWidth}px`,
+          padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
+          boxSizing: 'border-box',
+          backgroundColor:
+            (text.bgOpacity ?? 0) > 0.01 ? layout.bgColorCss : undefined,
+          border:
+            layout.borderPx > 0
+              ? `${layout.borderPx}px solid ${layout.borderColorCss}`
+              : undefined,
+          borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
+          transform: `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
+          transformOrigin: 'center center',
+          opacity: kfOpacity,
+        }}
+        className={`group absolute flex flex-col ${alignClass} ${
+          interactive
+            ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+            : 'pointer-events-none'
+        } ${interactive ? 'hover:ring-1 hover:ring-indigo-300/50' : ''} ${
+          isSelected ? 'ring-2 ring-indigo-400' : ''
+        }`}
+      >
+        {layout.hasKicker && (
+          <div
+            className="flex flex-col"
+            style={{
+              alignItems:
+                layout.textAlign === 'center'
+                  ? 'center'
+                  : layout.textAlign === 'right'
+                    ? 'flex-end'
+                    : 'flex-start',
+              marginBottom: `${layout.accentGapPx}px`,
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: `${layout.accentWidth}px`,
+                height: `${layout.accentHeight}px`,
+                backgroundColor: text.accentColor,
+              }}
+            />
+            <p
+              style={{
+                margin: 0,
+                marginTop: `${layout.accentGapPx * 0.5}px`,
+                fontFamily: layout.kickerFontFamilyCss,
+                fontSize: `${layout.kickerFontPx}px`,
+                lineHeight: `${layout.kickerLineHeightPx}px`,
+                letterSpacing: `${layout.kickerLetterSpacingPx}px`,
+                fontWeight: 600,
+                textTransform: 'uppercase',
+                color: text.accentColor,
+                textShadow: '0 1px 6px rgba(8, 7, 6, 0.75)',
+              }}
+            >
+              {layout.kickerText}
+            </p>
+          </div>
+        )}
+        {layout.lines.map((line, index) => (
+          <p
+            key={`${index}-${line}`}
+            style={{
+              margin: 0,
+              fontFamily: layout.fontFamilyCss,
+              fontSize: `${layout.fontPx}px`,
+              lineHeight: `${layout.lineHeightPx}px`,
+              fontWeight: text.bold ? 800 : 600,
+              fontStyle: text.italic ? 'italic' : undefined,
+              textDecorationLine:
+                text.underline && text.strikethrough
+                  ? 'underline line-through'
+                  : text.underline
+                    ? 'underline'
+                    : text.strikethrough
+                      ? 'line-through'
+                      : undefined,
+              color: text.textColor,
+              textShadow: '0 2px 14px rgba(8, 7, 6, 0.78)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {line}
+          </p>
+        ))}
+        {interactive && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-2.5 -right-2.5 hidden h-5 w-5 items-center justify-center rounded bg-indigo-500 text-slate-950 group-hover:flex"
+          >
+            <Move className="h-3 w-3" />
+          </span>
+        )}
+        {isSelected &&
+          !multiActive &&
+          renderResizeHandles(
+            (e, _axis, sx) =>
+              setResizeTarget({
+                type: 'text',
+                id: text.id,
+                baseW: text.widthPct ?? 86,
+                baseX: text.xPct,
+                startX: e.clientX,
+                startY: e.clientY,
+                sx,
+                groupBase: text.groupId ? collectGroupMembers(text.groupId) : undefined,
+              }),
+            { title: 'Tarik untuk mengatur lebar kotak teks', color: 'indigo', widthOnly: true }
+          )}
+        {isSelected && !multiActive && (
+          <span
+            role="presentation"
+            title="Tarik untuk mengatur skala teks (lebar & tinggi)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              try {
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          } catch {
+            /* pointer sintetis / sudah dilepas */
+          }
+              const box = (e.currentTarget.parentElement as HTMLElement | null)
+                ?.getBoundingClientRect();
+              const stage = containerRef.current?.getBoundingClientRect();
+              setResizeTarget({
+                type: 'textScale',
+                id: text.id,
+                baseScale: kf?.scale ?? 1,
+                baseScaleX: kf?.scaleX ?? 1,
+                baseScaleY: kf?.scaleY ?? 1,
+                baseHalfW: box && stage ? (box.width / stage.width) * 50 : 0,
+                baseHalfH: box && stage ? (box.height / stage.height) * 50 : 0,
+                baseX: text.xPct,
+                baseY: text.yPct,
+                axis: 'both',
+                sx: 0,
+                sy: -1,
+                startX: e.clientX,
+                startY: e.clientY,
+                groupBase: text.groupId ? collectGroupMembers(text.groupId) : undefined,
+              });
+            }}
+            className="absolute -top-2 left-1/2 z-20 h-4 w-4 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-slate-950 bg-sky-300 shadow-md"
+          />
+        )}
+      </div>
+    );
+  };
+
+  // Bentuk dekoratif: SVG agar bentuk segitiga/garis tetap tajam dan bisa
+  // diberi garis luar. Posisi & ukuran memakai persen frame.
+  const renderShape = (
+    shape: SceneShapeOverlay,
+    interactive: boolean,
+    tSec: number
+  ) => {
+    const isSelected =
+      interactive &&
+      ((shape.id === selectedShapeId && activeTab === 'shape') ||
+        (activeTab === 'group' && !!selectedGroupId && shape.groupId === selectedGroupId) ||
+        isMultiSelected('shape', shape.id));
+    const shapeKfs = shape.keyframes || [];
+    const shapeKf =
+      shapeKfs.length > 0
+        ? evaluateKeyframesAtTime(shapeKfs, tSec)
+        : null;
+    const shapeX = shapeKf?.xPct ?? shape.xPct;
+    const shapeY = shapeKf?.yPct ?? shape.yPct;
+    const shapeScale = (shape.scale ?? 1) * (shapeKf?.scale ?? 1);
+    const shapeRotation = (shape.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0);
+    const shapeOpacity = shapeKf?.opacity ?? 1;
+    const fillOpacity = Math.max(0, Math.min(1, shape.fillOpacity ?? 1));
+    const strokeOpacity = Math.max(0, Math.min(1, shape.strokeOpacity ?? 1));
+    const strokeWidth = Math.max(0, shape.strokeWidth || 0);
+    // Garis harus tetap terlihat meski ketebalannya 0.
+    const lineWidth = shape.shape === 'line' ? Math.max(2, strokeWidth) : strokeWidth;
+    const strokeProps =
+      lineWidth > 0
+        ? {
+            stroke: shape.strokeColor || '#0F172A',
+            strokeWidth: lineWidth,
+            strokeOpacity,
+            vectorEffect: 'non-scaling-stroke' as const,
+          }
+        : { stroke: 'none' as const };
+    return (
+      <div
+        key={shape.id}
+        onPointerDown={(e) => {
+          if (!interactive) return;
+          e.stopPropagation();
+          if ((e.ctrlKey || e.metaKey || e.shiftKey) && onToggleCanvasSelection) {
+            onToggleCanvasSelection('shape', shape.id);
+            return;
+          }
+          onSelectShape?.(shape.id);
+          if (stageSize.width > 0 && stageSize.height > 0) {
+            beginSnap('shape', shape.id, shape.widthPct / 2, shape.heightPct / 2);
+          }
+          setDragTarget({
+            type: 'shape',
+            shapeId: shape.id,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: shape.xPct,
+            origY: shape.yPct,
+            groupBase: shape.groupId ? collectGroupMembers(shape.groupId) : undefined,
+          });
+        }}
+        style={{
+          left: `${shapeX}%`,
+          top: `${shapeY}%`,
+          width: `${shape.widthPct}%`,
+          height: `${shape.heightPct}%`,
+          opacity: shapeOpacity,
+          transform: `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
+        }}
+        className={`group absolute ${
+          interactive
+            ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+            : 'pointer-events-none'
+        } ${interactive ? 'hover:ring-1 hover:ring-indigo-300/50' : ''} ${
+          isSelected ? 'ring-2 ring-indigo-400' : ''
+        }`}
+      >
+        {shape.shape === 'rectangle' ? (
+          // Kotak memakai div + CSS border-radius agar keempat sudut membulat
+          // seragam (nilai px sama seperti yang diatur di inspector).
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              boxSizing: 'border-box',
+              backgroundColor: withAlpha(shape.fillColor, fillOpacity),
+              border:
+                strokeWidth > 0
+                  ? `${strokeWidth}px solid ${withAlpha(shape.strokeColor, strokeOpacity)}`
+                  : undefined,
+              borderRadius: `${Math.max(0, shape.borderRadius || 0)}px`,
+            }}
+          />
+        ) : (
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="pointer-events-none block h-full w-full overflow-visible"
+          >
+            {shape.shape === 'ellipse' ? (
+              <ellipse
+                cx={50}
+                cy={50}
+                rx={50}
+                ry={50}
+                fill={shape.fillColor}
+                fillOpacity={fillOpacity}
+                {...strokeProps}
+              />
+            ) : shape.shape === 'triangle' ? (
+              <polygon
+                points="50,1 99,99 1,99"
+                fill={shape.fillColor}
+                fillOpacity={fillOpacity}
+                strokeLinejoin="round"
+                {...strokeProps}
+              />
+            ) : (
+              <line
+                x1={0}
+                y1={50}
+                x2={100}
+                y2={50}
+                strokeLinecap="round"
+                {...strokeProps}
+                strokeWidth={lineWidth || 4}
+              />
+            )}
+          </svg>
+        )}
+        {interactive && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-2.5 -right-2.5 hidden h-5 w-5 items-center justify-center rounded bg-indigo-500 text-slate-950 group-hover:flex"
+          >
+            <Move className="h-3 w-3" />
+          </span>
+        )}
+        {isSelected &&
+          !multiActive &&
+          renderResizeHandles(
+            (e, axis, sx, sy) =>
+              setResizeTarget({
+                type: 'shape',
+                id: shape.id,
+                baseW: shape.widthPct,
+                baseH: shape.heightPct,
+                baseX: shape.xPct,
+                baseY: shape.yPct,
+                startX: e.clientX,
+                startY: e.clientY,
+                axis,
+                sx,
+                sy,
+                groupBase: shape.groupId ? collectGroupMembers(shape.groupId) : undefined,
+              }),
+            { title: 'Tarik untuk mengatur lebar & tinggi (Shift = kunci rasio)', color: 'indigo' }
+          )}
+      </div>
+    );
+  };
+
+  const renderShapes = (
+    sc: ComicScene,
+    tSec: number,
+    interactive: boolean,
+    opacity: number
+  ) => {
+    const visibleShapes = (sc.shapes || []).filter((shape) => {
+      const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
+      const to = shape.visibleToSec ?? null;
+      return tSec >= from && (to === null || tSec <= to);
+    });
+    if (visibleShapes.length === 0) return null;
+    return (
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{ opacity: Math.max(0, Math.min(1, opacity)) }}
+      >
+        {visibleShapes.map((shape) => renderShape(shape, interactive, tSec))}
+      </div>
+    );
+  };
+
   const renderTextOverlays = (
     sc: ComicScene,
     tSec: number,
@@ -538,14 +1707,31 @@ export function StageViewport({
       sc.narrationText,
       sc.audio?.wordTimings
     );
-    const titleLayout = layoutTitleCard(sc.titleCard, stageSize, measureTextBrowser);
-    if (!subtitleLayout && !titleLayout) return null;
+    const textOverlays = (sc.textOverlays || []).map((t) => {
+      const from = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
+      const to = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
+      if (tSec < from || (to !== null && tSec > to)) {
+        return { t, raw: t, layout: null, kf: null };
+      }
+      const kf = t.keyframes && t.keyframes.length > 0
+        ? evaluateKeyframesAtTime(t.keyframes, tSec)
+        : null;
+      const effective = kf
+        ? ({ ...t, xPct: kf.xPct, yPct: kf.yPct } as any)
+        : (t as any);
+      const layout = layoutTitleCard(effective, stageSize, measureTextBrowser);
+      return { t: effective, raw: t, layout, kf };
+    });
+    if (!subtitleLayout && textOverlays.every((x) => !x.layout)) return null;
     return (
       <div
         className="pointer-events-none absolute inset-0"
         style={{ opacity: Math.max(0, Math.min(1, opacity)) }}
       >
-        {titleLayout && renderTitle(sc, interactive, titleLayout)}
+
+        {textOverlays.map(({ t, raw, layout, kf }) =>
+          layout ? renderTextObject(sc, t, raw, interactive, layout, kf) : null
+        )}
         {subtitleLayout && renderSubtitle(sc, interactive, subtitleLayout)}
       </div>
     );
@@ -570,6 +1756,9 @@ export function StageViewport({
         {/* Multi-layer keyframe stack */}
         {sc.layers.map((layer) => {
           if (!layer.visible) return null;
+          const from = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
+          const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
+          if (tSec < from || (to !== null && tSec > to)) return null;
           const tr = evaluateLayerAtTime(
             layer,
             sc,
@@ -586,7 +1775,10 @@ export function StageViewport({
           const layerTx = (tr.xPct * layerPosK - 50).toFixed(3);
           const layerTy = (tr.yPct * layerPosK - 50).toFixed(3);
           const isSelected =
-            interactive && layer.id === selectedLayerId && activeTab !== 'subtitle';
+            interactive &&
+            ((layer.id === selectedLayerId && activeTab !== 'subtitle') ||
+              (activeTab === 'group' && !!selectedGroupId && layer.groupId === selectedGroupId) ||
+              isMultiSelected('layer', layer.id));
           const boxAspect = aspectRatio === '9:16' ? 9 / 16 : 16 / 9;
           const mediaAspect = mediaAspectById[layer.id];
           let containW = 100;
@@ -611,7 +1803,13 @@ export function StageViewport({
               onPointerDown={(e) => {
                 if (!interactive || activeTab === 'subtitle') return;
                 e.stopPropagation();
+                if ((e.ctrlKey || e.metaKey || e.shiftKey) && onToggleCanvasSelection) {
+                  onToggleCanvasSelection('layer', layer.id);
+                  return;
+                }
                 onSelectLayer(layer.id);
+                const half = layerHalfSizePct(layer, tr.scale * layerOverscan);
+                beginSnap('layer', layer.id, half.halfW, half.halfH);
                 setDragTarget({
                   type: 'layer',
                   layerId: layer.id,
@@ -619,6 +1817,7 @@ export function StageViewport({
                   startY: e.clientY,
                   origX: tr.xPct,
                   origY: tr.yPct,
+                  groupBase: layer.groupId ? collectGroupMembers(layer.groupId) : undefined,
                 });
               }}
               style={
@@ -638,13 +1837,13 @@ export function StageViewport({
                       opacity: tr.opacity,
                       mixBlendMode: layer.blendMode,
                       transform: `translate3d(${layerTx}%, ${layerTy}%, 0) rotate(${tr.rotationDeg}deg) scale(${(
-                        tr.scale * layerOverscan
-                      ).toFixed(5)})`,
+                        tr.scale * layerOverscan * tr.scaleX
+                      ).toFixed(5)}, ${(tr.scale * layerOverscan * tr.scaleY).toFixed(5)})`,
                     }
               }
               className={`absolute cursor-move will-change-transform overflow-hidden ${
                 isSelected && (layer.fitMode === 'cover' || !mediaAspect)
-                  ? 'ring-1 ring-inset ring-indigo-400/75'
+                  ? 'ring-2 ring-inset ring-indigo-400'
                   : ''
               }`}
             >
@@ -704,16 +1903,10 @@ export function StageViewport({
                   }}
                 />
               )}
-              {layer.particleEffect && layer.particleEffect !== 'none' && (
-                <AtmosphereCanvas
-                  atmosphere={layer.particleEffect}
-                  isPaused={!isPlaying || !interactive}
-                />
-              )}
               {isSelected && layer.fitMode === 'contain' && mediaAspect && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute ring-1 ring-inset ring-indigo-400/75"
+                  className="pointer-events-none absolute ring-2 ring-inset ring-indigo-400"
                   style={{
                     left: `${(100 - containW) / 2}%`,
                     top: `${(100 - containH) / 2}%`,
@@ -787,12 +1980,139 @@ export function StageViewport({
           {renderSceneContent(scene, localTimeSec, true)}
         </div>
 
+        {/* Bentuk dekoratif — di atas layer, di bawah teks */}
+        {renderShapes(
+          scene,
+          localTimeSec,
+          true,
+          transitionActive ? transitionFrame.incoming.opacity : 1
+        )}
+
         {/* Judul & subtitle — di luar transformasi kamera, dapat digeser terpisah */}
         {renderTextOverlays(
           scene,
           localTimeSec,
           true,
           transitionActive ? transitionFrame.incoming.opacity : 1
+        )}
+
+        {/* Pegangan skala untuk layer terpilih / anggota grup terpilih */}
+        {(() => {
+          const handleLayers =
+            multiActive
+              ? []
+              : activeTab === 'layers' && selectedLayerId
+              ? scene.layers.filter((l) => l.id === selectedLayerId)
+              : activeTab === 'group' && selectedGroupId
+                ? scene.layers.filter((l) => l.groupId === selectedGroupId)
+                : [];
+          if (handleLayers.length === 0) return null;
+          const dur = sceneDurationSec ?? scene.durationSec;
+          return handleLayers.map((layer) => {
+            if (!layer.visible) return null;
+            const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
+            const overscan =
+              layer.fitMode === 'cover'
+                ? coverLayerOverscan(tr.xPct, tr.yPct, tr.scale)
+                : 1;
+            const half = layerHalfSizePct(
+              layer,
+              tr.scale * overscan,
+              tr.scaleX,
+              tr.scaleY
+            );
+            const left = Math.max(1.5, Math.min(98.5, tr.xPct - half.halfW));
+            const right = Math.max(1.5, Math.min(98.5, tr.xPct + half.halfW));
+            const top = Math.max(1.5, Math.min(98.5, tr.yPct - half.halfH));
+            const bottom = Math.max(1.5, Math.min(98.5, tr.yPct + half.halfH));
+            const cx = (left + right) / 2;
+            const cy = (top + bottom) / 2;
+            // Sudut + titik tengah tiap tepi, semua mengubah skala layer.
+            const corners: {
+              x: number;
+              y: number;
+              cursor: string;
+              axis: 'x' | 'y' | 'both';
+              sx: number;
+              sy: number;
+            }[] = [
+              { x: left, y: top, cursor: 'cursor-nwse-resize', axis: 'both', sx: -1, sy: -1 },
+              { x: right, y: top, cursor: 'cursor-nesw-resize', axis: 'both', sx: 1, sy: -1 },
+              { x: left, y: bottom, cursor: 'cursor-nesw-resize', axis: 'both', sx: -1, sy: 1 },
+              { x: right, y: bottom, cursor: 'cursor-nwse-resize', axis: 'both', sx: 1, sy: 1 },
+              { x: cx, y: top, cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: -1 },
+              { x: cx, y: bottom, cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: 1 },
+              { x: left, y: cy, cursor: 'cursor-ew-resize', axis: 'x', sx: -1, sy: 0 },
+              { x: right, y: cy, cursor: 'cursor-ew-resize', axis: 'x', sx: 1, sy: 0 },
+            ];
+            const startScale = (
+              e: React.PointerEvent<HTMLSpanElement>,
+              axis: 'x' | 'y' | 'both',
+              sx: number,
+              sy: number
+            ) => {
+              e.stopPropagation();
+              try {
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          } catch {
+            /* pointer sintetis / sudah dilepas */
+          }
+              const rect = containerRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              const cx = rect.left + (tr.xPct / 100) * rect.width;
+              const cy = rect.top + (tr.yPct / 100) * rect.height;
+              setResizeTarget({
+                type: 'layer',
+                id: layer.id,
+                startX: e.clientX,
+                startY: e.clientY,
+                baseScale: tr.scale,
+                baseScaleX: tr.scaleX,
+                baseScaleY: tr.scaleY,
+                baseHalfW: half.halfW,
+                baseHalfH: half.halfH,
+                baseX: tr.xPct,
+                baseY: tr.yPct,
+                axis,
+                sx,
+                sy,
+                centerX: cx,
+                centerY: cy,
+                baseDist: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)),
+                groupBase: layer.groupId
+                  ? collectGroupMembers(layer.groupId)
+                  : undefined,
+              });
+            };
+            return corners.map((corner, cornerIdx) => (
+              <span
+                key={`${layer.id}-${cornerIdx}`}
+                role="presentation"
+                title="Tarik untuk mengubah skala layer (lebar & tinggi)"
+                onPointerDown={(e) => startScale(e, corner.axis, corner.sx, corner.sy)}
+                className={`absolute z-30 h-4 w-4 -translate-x-1/2 -translate-y-1/2 cursor-nwse-resize rounded-full border-2 border-slate-950 bg-cyan-300 shadow-md ${corner.cursor}`}
+                style={{ left: `${corner.x}%`, top: `${corner.y}%` }}
+              />
+            ));
+          });
+        })()}
+
+        {/* Garis bantu snap saat objek digeser (Alt = nonaktifkan snap) */}
+        {dragTarget && (snapGuides.x !== null || snapGuides.y !== null) && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30">
+            {snapGuides.x !== null && (
+              <div
+                className="absolute bottom-0 top-0 w-px bg-cyan-300 shadow-[0_0_4px_rgba(103,232,249,0.9)]"
+                style={{ left: `${snapGuides.x}%` }}
+              />
+            )}
+            {snapGuides.y !== null && (
+              <div
+                className="absolute left-0 right-0 h-px bg-cyan-300 shadow-[0_0_4px_rgba(103,232,249,0.9)]"
+                style={{ top: `${snapGuides.y}%` }}
+              />
+            )}
+          </div>
         )}
 
         {/* Mid-transition veil (used by "Redup ke Hitam") */}

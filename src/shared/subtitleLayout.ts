@@ -188,8 +188,9 @@ export function layoutSubtitle(
       text = '';
     }
   }
-  const tagText = sub.showTitleTag ? (sub.titleTag ?? '').trim().toUpperCase() : '';
-  if (!text && !tagText) return null;
+  // Fitur tag judul dihapus: subtitle hanya menampilkan teks dialognya.
+  const tagText = '';
+  if (!text) return null;
 
   const unit = Math.min(stage.width, stage.height) / SUBTITLE_REFERENCE_SHORT_EDGE;
   const baseFontSize = Number.isFinite(sub.fontSize) && sub.fontSize > 0 ? sub.fontSize : 22;

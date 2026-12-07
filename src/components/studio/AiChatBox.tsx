@@ -166,6 +166,7 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
             narrationText: s.narrationText,
             subtitle: s.subtitle,
             titleCard: s.titleCard,
+            textOverlays: s.textOverlays,
             durationSec: s.durationSec,
             atmosphere: s.atmosphere,
             transition: s.transition,

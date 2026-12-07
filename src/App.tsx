@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  Maximize2,
+  Minimize2,
   Play,
   Pause,
   SkipBack,
@@ -34,8 +36,11 @@ import type {
   ComicScene,
   LayerKeyframe,
   ProviderStatus,
+  SceneGroup,
   SceneLayer,
+  SceneShapeOverlay,
   SubtitleConfig,
+  TitleConfig,
 } from './shared/comicTypes';
 import { isVideoSrc } from './shared/layerMedia';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
@@ -44,9 +49,14 @@ import {
   createBlankScene,
   createDefaultLayer,
   createDefaultTitleCard,
+  createDefaultTextOverlay,
   createLeningradSeedProject,
 } from './shared/defaultProject';
-import { evaluateKeyframesAtTime, getEffectiveSceneDuration } from './shared/motionEngine';
+import {
+  evaluateKeyframesAtTime,
+  evaluateLayerAtTime,
+  getEffectiveSceneDuration,
+} from './shared/motionEngine';
 import { resolveSceneTransition } from './shared/sceneTransitions';
 import { buildSrt, buildVtt, srtFileName, vttFileName } from './utils/subtitleExport';
 import { buildProjectTimeline, gaplessAudio } from './utils/gaplessAudioScheduler';
@@ -96,6 +106,20 @@ const CENTER_SPAN_CLASSES: Record<number, string> = {
 };
 
 const PANEL_STORAGE_KEY = 'kronik-studio:panels';
+const LAYOUT_STORAGE_KEY = 'kronik-studio:layout';
+
+type StudioLayoutMode = 'default' | 'canvas-left';
+
+/** Baca pilihan layout aplikasi terakhir dari localStorage. */
+function readLayoutMode(): StudioLayoutMode {
+  try {
+    return window.localStorage.getItem(LAYOUT_STORAGE_KEY) === 'canvas-left'
+      ? 'canvas-left'
+      : 'default';
+  } catch {
+    return 'default';
+  }
+}
 
 /** Baca status collapse panel terakhir dari localStorage. */
 function readPanelState(): { left: boolean; right: boolean } {
@@ -145,6 +169,32 @@ function CollapsedRail({
   );
 }
 
+const OBJECT_TEMPLATES_KEY = 'kronik:object-templates:v1';
+
+type ObjectClipPayload = {
+  objects: { kind: 'layer' | 'text' | 'shape'; data: any }[];
+  groups: SceneGroup[];
+  label: string;
+};
+
+type ObjectTemplate = {
+  id: string;
+  name: string;
+  createdAt: number;
+  payload: ObjectClipPayload;
+};
+
+function readObjectTemplates(): ObjectTemplate[] {
+  try {
+    const raw = localStorage.getItem(OBJECT_TEMPLATES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ObjectTemplate[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [projects, setProjects] = useState<ComicProject[]>(() => [
     createLeningradSeedProject(),
@@ -156,9 +206,18 @@ export default function App() {
 
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null);
+  const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [multiSelection, setMultiSelection] = useState<
+    { type: 'layer' | 'text' | 'shape'; id: string }[]
+  >([]);
+  const [clipboardPayload, setClipboardPayload] = useState<ObjectClipPayload | null>(null);
+  const [objectTemplates, setObjectTemplates] = useState<ObjectTemplate[]>(readObjectTemplates);
   const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
-    'layers' | 'scene' | 'narration' | 'subtitle' | 'audio'
+    'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group'
   >('scene');
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -210,6 +269,9 @@ export default function App() {
   const [saveFlash, setSaveFlash] = useState(false);
   const [dockHeight, setDockHeight] = useState(300);
   const [dockHidden, setDockHidden] = useState(false);
+  const [timelineFullscreen, setTimelineFullscreen] = useState(false);
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<StudioLayoutMode>(readLayoutMode);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const [projectModalSection, setProjectModalSection] = useState<'list' | 'create'>(
     'list'
@@ -227,6 +289,15 @@ export default function App() {
     }
   }, [leftCollapsed, rightCollapsed]);
 
+  // Simpan pilihan layout aplikasi agar tetap sama setelah refresh.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAYOUT_STORAGE_KEY, layoutMode);
+    } catch {
+      /* localStorage bisa diblokir (mode privat) — layout tetap berfungsi. */
+    }
+  }, [layoutMode]);
+
   // Kolom editor tengah melebar otomatis saat panel samping ditutup (grid 12 kolom).
   const leftSpan = leftCollapsed ? 0 : 3;
   const rightSpan = rightCollapsed ? 0 : 4;
@@ -242,8 +313,15 @@ export default function App() {
         ]);
         setProviders(catalog);
         if (loadedProjects.length > 0) {
-          setProjects(loadedProjects);
-          setActiveProjectId(loadedProjects[0].id);
+          // Proyek lama bisa belum punya ttsProvider/ttsVoice; isi default agar
+          // pilihan karakter suara tidak kosong di panel Narasi.
+          const normalizedProjects = loadedProjects.map((project) => ({
+            ...project,
+            ttsProvider: project.ttsProvider ?? 'edge-tts',
+            ttsVoice: project.ttsVoice ?? 'id-ID-GadisNeural',
+          }));
+          setProjects(normalizedProjects);
+          setActiveProjectId(normalizedProjects[0].id);
         }
       } catch (err) {
         setErrorMessage(
@@ -254,7 +332,7 @@ export default function App() {
   }, []);
 
   const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? projects[0],
+    () => (projects || []).find((p) => p.id === activeProjectId) ?? (projects || [])[0],
     [projects, activeProjectId]
   );
   const activeProjectRef = useRef(activeProject);
@@ -262,9 +340,7 @@ export default function App() {
 
   const activeScene = useMemo(
     () =>
-      activeProject.scenes[
-        Math.min(activeSceneIndex, Math.max(0, activeProject.scenes.length - 1))
-      ] ?? activeProject.scenes[0],
+      (activeProject?.scenes || [])[Math.min(activeSceneIndex, Math.max(0, (activeProject?.scenes || []).length - 1))] ?? (activeProject?.scenes || [])[0],
     [activeProject, activeSceneIndex]
   );
 
@@ -279,9 +355,47 @@ export default function App() {
     void audio.play().catch(() => {});
   }, [activeScene?.id, activeScene?.sfxSrc, activeScene?.sfxVolume]);
 
-  // Ensure a layer is selected when scene changes
+  // Sinkronkan objek audio adegan dengan playhead (start/duration di timeline).
+  const sceneAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   useEffect(() => {
-    if (!activeScene) return;
+    const els = sceneAudioElsRef.current;
+    const list = (activeScene?.audioObjects || []) as any[];
+    const ids = new Set(list.map((a) => a.id));
+    // bersihkan audio yang tidak ada lagi
+    for (const [id, el] of els.entries()) {
+      if (!ids.has(id)) {
+        try { el.pause(); } catch {}
+        els.delete(id);
+      }
+    }
+    for (const a of list) {
+      if (!a?.src) continue;
+      let el = els.get(a.id);
+      if (!el || el.src !== new URL(a.src, window.location.href).href) {
+        try { el?.pause(); } catch {}
+        el = new Audio(a.src);
+        el.preload = 'auto';
+        els.set(a.id, el);
+      }
+      const vol = a.muted ? 0 : Math.max(0, Math.min(1, Number(a.volume ?? 1)));
+      el.volume = vol;
+      el.loop = !!a.loop;
+    }
+  }, [activeScene?.id, activeScene?.audioObjects]);
+
+  useEffect(() => {
+    return () => {
+      for (const el of sceneAudioElsRef.current.values()) {
+        try { el.pause(); } catch {}
+      }
+      sceneAudioElsRef.current.clear();
+    };
+  }, []);
+
+  // Ensure a layer is selected when scene changes.
+  // null berarti user sedang melihat properti adegan; jangan pilih layer otomatis.
+  useEffect(() => {
+    if (!activeScene || !selectedLayerId) return;
     const exists = activeScene.layers.some((l) => l.id === selectedLayerId);
     if (!exists) {
       setSelectedLayerId(activeScene.layers[0]?.id ?? null);
@@ -298,6 +412,40 @@ export default function App() {
   const localTimeSec = activeSpan
     ? Math.max(0, Math.min(activeSpan.durationSec, globalTimeSec - activeSpan.startSec))
     : 0;
+
+  // Sinkronkan playback objek audio adegan dengan playhead.
+  useEffect(() => {
+    const els = sceneAudioElsRef.current;
+    const list = (activeScene?.audioObjects || []) as any[];
+    for (const a of list) {
+      if (!a?.src) continue;
+      const el = els.get(a.id);
+      if (!el) continue;
+      const start = Number(a.startSec ?? 0);
+      const dur = a.durationSec == null ? (Number.isFinite(el.duration) ? el.duration : 9999) : Number(a.durationSec);
+      const end = start + Math.max(0, dur);
+      const inRange = isPlaying && localTimeSec >= start && localTimeSec < end;
+      const vol = a.muted ? 0 : Math.max(0, Math.min(1, Number(a.volume ?? 1)));
+      el.volume = vol;
+      el.loop = !!a.loop;
+      if (inRange) {
+        const target = Math.max(0, localTimeSec - start);
+        if (Math.abs((el.currentTime || 0) - target) > 0.35) {
+          try { el.currentTime = target; } catch {}
+        }
+        if (el.paused) void el.play().catch(() => {});
+      } else {
+        if (!el.paused) {
+          try { el.pause(); } catch {}
+        }
+      }
+    }
+    if (!isPlaying) {
+      for (const el of els.values()) {
+        if (!el.paused) try { el.pause(); } catch {}
+      }
+    }
+  }, [activeScene?.id, activeScene?.audioObjects, isPlaying, localTimeSec]);
 
   // Debounced auto-save to server
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -398,8 +546,29 @@ export default function App() {
             const tc = sc?.titleCard && typeof sc.titleCard === 'object' ? sc.titleCard : {};
             const tcLegacyPos = String(tc.position || '').toLowerCase();
             const tcY = tcLegacyPos === 'top' ? 14 : tcLegacyPos === 'center' ? 50 : tcLegacyPos === 'bottom' ? 78 : 19;
+            const migratedAtmosphere =
+              sc?.atmosphere && sc.atmosphere !== 'none'
+                ? sc.atmosphere
+                : (Array.isArray(sc?.layers)
+                    ? sc.layers.map((l: any) => l?.particleEffect).find((e: any) => e && e !== 'none')
+                    : undefined) ?? 'none';
+            const migratedMotionPreset =
+              sc?.cameraMotionPreset && sc.cameraMotionPreset !== 'none'
+                ? sc.cameraMotionPreset
+                : (Array.isArray(sc?.layers)
+                    ? sc.layers.map((l: any) => l?.motionPreset).find((e: any) => e && e !== 'none')
+                    : undefined) ?? 'none';
+            const migratedMotionIntensity =
+              typeof sc?.cameraMotionIntensity === 'number'
+                ? sc.cameraMotionIntensity
+                : (Array.isArray(sc?.layers)
+                    ? sc.layers.map((l: any) => l?.motionIntensity).find((v: any) => typeof v === 'number')
+                    : undefined) ?? 1;
             return {
               ...sc,
+              atmosphere: migratedAtmosphere,
+              cameraMotionPreset: migratedMotionPreset,
+              cameraMotionIntensity: migratedMotionIntensity,
               subtitle: {
                 enabled: typeof sub.enabled === 'boolean' ? sub.enabled : false,
                 text: typeof sub.text === 'string' ? sub.text : '',
@@ -432,7 +601,7 @@ export default function App() {
                 borderRadius: asNum(sub.borderRadius, 6),
               },
               titleCard: {
-                enabled: typeof tc.enabled === 'boolean' ? tc.enabled : false,
+                enabled: false,
                 kicker: typeof tc.kicker === 'string' ? tc.kicker : typeof tc.subtitle === 'string' ? tc.subtitle : '',
                 text: typeof tc.text === 'string' ? tc.text : '',
                 xPct: asNum(tc.xPct, tcLegacyPos ? 50 : asNum(tc.xPct, 50)),
@@ -443,7 +612,108 @@ export default function App() {
                 borderWidth: asNum(tc.borderWidth, 0),
                 borderOpacity: asNum(tc.borderOpacity, 0.35),
                 borderRadius: asNum(tc.borderRadius, 12),
+                keyframes: Array.isArray(tc.keyframes) && tc.keyframes.length > 0
+                  ? tc.keyframes
+                  : [{
+                      id: 'kf-0',
+                      time: 0,
+                      x: asNum(tc.xPct, 50),
+                      y: asNum(tc.yPct, 19),
+                      scale: 1,
+                      rotation: 0,
+                      opacity: 1,
+                      easing: 'easeInOut',
+                    }],
               },
+              textOverlays: (() => {
+                const overlays = Array.isArray(sc?.textOverlays)
+                  ? sc.textOverlays
+                      .filter((t: any) => t && typeof t === 'object')
+                      .map((t: any, i: number) => ({
+                      id:
+                        typeof t.id === 'string' && t.id.trim()
+                          ? t.id
+                          : `text-import-${i + 1}`,
+                      enabled: typeof t.enabled === 'boolean' ? t.enabled : true,
+                      kicker: typeof t.kicker === 'string' ? t.kicker : '',
+                      text: typeof t.text === 'string' ? t.text : '',
+                      xPct: asNum(t.xPct, 50),
+                      yPct: asNum(t.yPct, 19),
+                      widthPct: asNum(t.widthPct, 86),
+                      fontSize: asNum(t.fontSize, 44),
+                      fontFamily:
+                        t.fontFamily === 'serif' || t.fontFamily === 'mono' || t.fontFamily === 'sans'
+                          ? t.fontFamily
+                          : 'serif',
+                      textAlign:
+                        t.textAlign === 'center' || t.textAlign === 'right' || t.textAlign === 'left'
+                          ? t.textAlign
+                          : 'left',
+                      textColor: typeof t.textColor === 'string' ? t.textColor : '#F1F5F9',
+                      accentColor: typeof t.accentColor === 'string' ? t.accentColor : '#818CF8',
+                      bgColor: typeof t.bgColor === 'string' ? t.bgColor : '#0F172A',
+                      bgOpacity: asNum(t.bgOpacity, 0),
+                      borderColor: typeof t.borderColor === 'string' ? t.borderColor : '#818CF8',
+                      borderWidth: asNum(t.borderWidth, 0),
+                      borderOpacity: asNum(t.borderOpacity, 0.35),
+                      borderRadius: asNum(t.borderRadius, 12),
+                      keyframes: Array.isArray(t.keyframes) && t.keyframes.length > 0
+                        ? t.keyframes
+                        : [{
+                            id: `text-kf-${i + 1}`,
+                            time: 0,
+                            x: asNum(t.xPct, 50),
+                            y: asNum(t.yPct, 19),
+                            scale: 1,
+                            rotation: 0,
+                            opacity: 1,
+                            easing: 'easeInOut',
+                          }],
+                    }))
+                : [];
+                const hasTitleObj = overlays.some((t: any) => t.id === '__title_card__');
+                if (!hasTitleObj) {
+                  overlays.unshift({
+                    id: '__title_card__',
+                    enabled: typeof tc.enabled === 'boolean' ? tc.enabled : false,
+                    kicker: typeof tc.kicker === 'string' ? tc.kicker : '',
+                    text: typeof tc.text === 'string' ? tc.text : '',
+                    xPct: asNum(tc.xPct, 50),
+                    yPct: asNum(tc.yPct, 19),
+                    widthPct: asNum(tc.widthPct, 86),
+                    fontSize: asNum(tc.fontSize, 44),
+                    fontFamily: 'serif',
+                    textAlign: 'left',
+                    textColor: '#F7F4EE',
+                    accentColor: '#E9A23B',
+                    bgColor: '#141210',
+                    bgOpacity: asNum(tc.bgOpacity, 0),
+                    borderColor: '#E9A23B',
+                    borderWidth: asNum(tc.borderWidth, 0),
+                    borderOpacity: asNum(tc.borderOpacity, 0.35),
+                    borderRadius: asNum(tc.borderRadius, 12),
+                    keyframes: Array.isArray(tc.keyframes) && tc.keyframes.length > 0 ? tc.keyframes : [{ id: 'kf-0', time: 0, x: asNum(tc.xPct, 50), y: asNum(tc.yPct, 19), scale: 1, rotation: 0, opacity: 1, easing: 'easeInOut' }],
+                  });
+                }
+                return overlays;
+              })(),
+              audioObjects: Array.isArray(sc?.audioObjects)
+                ? sc.audioObjects
+                    .filter((a: any) => a && typeof a === 'object')
+                    .map((a: any, i: number) => ({
+                      id: typeof a.id === 'string' && a.id.trim() ? a.id : `audio-import-${i + 1}`,
+                      name: typeof a.name === 'string' && a.name.trim() ? a.name : `Audio ${i + 1}`,
+                      src: typeof a.src === 'string' ? a.src : '',
+                      kind: ['narration', 'sfx', 'music', 'ambience'].includes(a.kind) ? a.kind : 'sfx',
+                      volume: typeof a.volume === 'number' ? a.volume : 1,
+                      startSec: typeof a.startSec === 'number' ? a.startSec : 0,
+                      durationSec: typeof a.durationSec === 'number' ? a.durationSec : null,
+                      fadeInSec: typeof a.fadeInSec === 'number' ? a.fadeInSec : 0,
+                      fadeOutSec: typeof a.fadeOutSec === 'number' ? a.fadeOutSec : 0,
+                      loop: Boolean(a.loop),
+                      muted: Boolean(a.muted),
+                    }))
+                : [],
             };
           });
           setProjects((prev) => {
@@ -746,6 +1016,9 @@ export default function App() {
 
   const handleScrubGlobal = (t: number) => {
     const clamped = Math.max(0, Math.min(totalDurationSec, t));
+    // Sinkronkan ref langsung agar play-loop tidak "menyentak balik" ke posisi lama.
+    globalTimeRef.current = clamped;
+    lastTickRef.current = performance.now();
     setGlobalTimeSec(clamped);
     const found = spans.find((sp) => clamped >= sp.startSec && clamped < sp.endSec);
     if (found) setActiveSceneIndex(found.sceneIndex);
@@ -765,8 +1038,17 @@ export default function App() {
 
   const handleSelectScene = (idx: number) => {
     setActiveSceneIndex(idx);
+    // Pindah adegan = tidak ada objek yang sedang dipilih di inspector.
+    setSelectedLayerId(null);
+    setSelectedTextId(null);
+    setSelectedAudioId(null);
+    setSelectedShapeId(null);
+    setSelectedGroupId(null);
+    setMultiSelection([]);
     const sp = spans[idx];
     if (sp) {
+      globalTimeRef.current = sp.startSec;
+      lastTickRef.current = performance.now();
       setGlobalTimeSec(sp.startSec);
       if (isPlaying) {
         void gaplessAudio.startFromTimelinePosition(
@@ -788,6 +1070,9 @@ export default function App() {
     (sceneIdx: number, layerId: string) => {
       handleSelectScene(sceneIdx);
       setSelectedLayerId(layerId);
+      setSelectedTextId(null);
+      setSelectedShapeId(null);
+      setMultiSelection([]);
       setActiveTab('layers');
     },
     [handleSelectScene]
@@ -796,7 +1081,22 @@ export default function App() {
   const handleSelectSubtitleInScene = useCallback(
     (sceneIdx: number) => {
       handleSelectScene(sceneIdx);
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedShapeId(null);
       setActiveTab('subtitle');
+    },
+    [handleSelectScene]
+  );
+
+  const handleSelectAudioInScene = useCallback(
+    (sceneIdx: number, audioId: string) => {
+      handleSelectScene(sceneIdx);
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedShapeId(null);
+      setSelectedAudioId(audioId);
+      setActiveTab('audio');
     },
     [handleSelectScene]
   );
@@ -1188,66 +1488,59 @@ export default function App() {
     [activeScene, selectedLayerId, updateActiveScene]
   );
 
-  // Hapus layer/objek yang dipilih di canvas dengan tombol Delete/Backspace.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      const isInput =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT' ||
-        target?.isContentEditable;
-      if (isInput) return;
-      if (
-        projectModalOpen ||
-        renderModalOpen ||
-        importModalOpen ||
-        assetLibraryOpen ||
-        promptModalOpen ||
-        shortcutHelpOpen
-      ) {
-        return;
-      }
-      if (!selectedLayerId || !activeScene) return;
-      event.preventDefault();
-      handleDeleteLayer(selectedLayerId);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    selectedLayerId,
-    activeScene,
-    handleDeleteLayer,
-    projectModalOpen,
-    renderModalOpen,
-    importModalOpen,
-    assetLibraryOpen,
-    promptModalOpen,
-    shortcutHelpOpen,
-  ]);
+  // Penanganan tombol Delete/Backspace ada di bawah, setelah semua handler
+  // hapus objek (layer, teks, suara) didefinisikan.
 
   const handleUpsertKeyframeAtTime = (
-    layerId: string,
+    objectId: string,
     patch: Partial<LayerKeyframe>,
     timeOverride?: number
   ) => {
     if (!activeScene) return;
-    const layer = activeScene.layers.find((l) => l.id === layerId);
-    if (!layer) return;
+    const layer = activeScene.layers.find((l) => l.id === objectId);
+    const text = !layer ? (activeScene.textOverlays || []).find((t) => t.id === objectId) : null;
+    const shape = !layer && !text
+      ? (activeScene.shapes || []).find((sh) => sh.id === objectId) ?? null
+      : null;
+    const keyframes = layer?.keyframes ?? text?.keyframes ?? shape?.keyframes ?? [];
+    if (!layer && !text && !shape) return;
 
     const roundedT = Math.round((timeOverride ?? localTimeSec) * 10) / 10;
-    const existing = layer.keyframes.find((k) => Math.abs(k.time - roundedT) < 0.15);
+    const existing = keyframes.find((k) => Math.abs(k.time - roundedT) < 0.15);
+
+    const applyKfs = (nextKfs: LayerKeyframe[]) => {
+      if (layer) {
+        handleUpdateLayer(objectId, { keyframes: nextKfs });
+      } else if (text) {
+        const next = (activeScene.textOverlays || []).map((t) =>
+          t.id === objectId ? { ...t, keyframes: nextKfs } : t
+        );
+        updateActiveScene({ textOverlays: next });
+      } else if (shape) {
+        updateActiveScene({
+          shapes: (activeScene.shapes || []).map((sh) =>
+            sh.id === objectId ? { ...sh, keyframes: nextKfs } : sh
+          ),
+        });
+      }
+    };
 
     if (existing) {
-      const nextKfs = layer.keyframes.map((k) =>
+      const nextKfs = keyframes.map((k) =>
         k.id === existing.id ? { ...k, ...patch } : k
       );
-      handleUpdateLayer(layerId, { keyframes: nextKfs });
+      applyKfs(nextKfs);
       setSelectedKeyframeId(existing.id);
     } else {
-      const base = evaluateKeyframesAtTime(layer.keyframes, roundedT);
+      const base = keyframes.length
+        ? evaluateKeyframesAtTime(keyframes, roundedT)
+        : {
+            xPct: shape?.xPct ?? 50,
+            yPct: shape?.yPct ?? 50,
+            scale: shape?.scale ?? 1,
+            rotationDeg: shape?.rotationDeg ?? 0,
+            opacity: 1,
+          };
       const newKf: LayerKeyframe = {
         id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         time: roundedT,
@@ -1258,57 +1551,113 @@ export default function App() {
         opacity: patch.opacity ?? Math.round(base.opacity * 100) / 100,
         easing: patch.easing ?? 'easeInOut',
       };
-      const nextKfs = [...layer.keyframes, newKf].sort((a, b) => a.time - b.time);
-      handleUpdateLayer(layerId, { keyframes: nextKfs });
+      const nextKfs = [...keyframes, newKf].sort((a, b) => a.time - b.time);
+      applyKfs(nextKfs);
       setSelectedKeyframeId(newKf.id);
     }
   };
 
   const handleUpdateKeyframeTime = (
-    layerId: string,
+    objectId: string,
     keyframeId: string,
     timeSec: number
   ) => {
     if (!activeScene) return;
-    const layer = activeScene.layers.find((l) => l.id === layerId);
-    if (!layer) return;
+    const layer = activeScene.layers.find((l) => l.id === objectId);
+    const text = !layer ? (activeScene.textOverlays || []).find((t) => t.id === objectId) : null;
+    const shape = !layer && !text
+      ? (activeScene.shapes || []).find((sh) => sh.id === objectId) ?? null
+      : null;
+    const keyframes = layer?.keyframes ?? text?.keyframes ?? shape?.keyframes ?? [];
+    if (!layer && !text && !shape) return;
     const sceneDuration = getEffectiveSceneDuration(
       activeScene,
       activeProject.audioSettings.autoFitSceneDuration
     );
     const clamped = Math.max(0, Math.min(sceneDuration, timeSec));
-    const nextKfs = layer.keyframes
+    const nextKfs = keyframes
       .map((k) =>
         k.id === keyframeId
           ? { ...k, time: Math.round(clamped * 100) / 100 }
           : k
       )
       .sort((a, b) => a.time - b.time);
-    handleUpdateLayer(layerId, { keyframes: nextKfs });
+    if (layer) {
+      handleUpdateLayer(objectId, { keyframes: nextKfs });
+    } else if (text) {
+      const next = (activeScene.textOverlays || []).map((t) =>
+        t.id === objectId ? { ...t, keyframes: nextKfs } : t
+      );
+      updateActiveScene({ textOverlays: next });
+    } else if (shape) {
+      updateActiveScene({
+        shapes: (activeScene.shapes || []).map((sh) =>
+          sh.id === objectId ? { ...sh, keyframes: nextKfs } : sh
+        ),
+      });
+    }
   };
 
   const handleDeleteKeyframe = (kfId: string) => {
-    if (!activeScene || !selectedLayerId) return;
-    const layer = activeScene.layers.find((l) => l.id === selectedLayerId);
-    if (!layer || layer.keyframes.length <= 1) return;
-    const nextKfs = layer.keyframes.filter((k) => k.id !== kfId);
-    handleUpdateLayer(selectedLayerId, { keyframes: nextKfs });
-    setSelectedKeyframeId(nextKfs[0]?.id ?? null);
+    if (!activeScene) return;
+    const targetId =
+      activeTab === 'shape' && selectedShapeId
+        ? selectedShapeId
+        : activeTab === 'text' && selectedTextId
+          ? selectedTextId
+          : selectedLayerId;
+    if (!targetId) return;
+    const layer = activeScene.layers.find((l) => l.id === targetId);
+    const text = !layer ? (activeScene.textOverlays || []).find((t) => t.id === targetId) : null;
+    const shape = !layer && !text
+      ? (activeScene.shapes || []).find((sh) => sh.id === targetId) ?? null
+      : null;
+    if (layer) {
+      if (layer.keyframes.length <= 1) return;
+      const nextKfs = layer.keyframes.filter((k) => k.id !== kfId);
+      handleUpdateLayer(targetId, { keyframes: nextKfs });
+      setSelectedKeyframeId(nextKfs[0]?.id ?? null);
+    } else if (text) {
+      if ((text.keyframes || []).length <= 1) return;
+      const nextKfs = (text.keyframes || []).filter((k) => k.id !== kfId);
+      const next = (activeScene.textOverlays || []).map((t) =>
+        t.id === targetId ? { ...t, keyframes: nextKfs } : t
+      );
+      updateActiveScene({ textOverlays: next });
+      setSelectedKeyframeId(nextKfs[0]?.id ?? null);
+    } else if (shape) {
+      if ((shape.keyframes || []).length <= 1) return;
+      const nextKfs = (shape.keyframes || []).filter((k) => k.id !== kfId);
+      updateActiveScene({
+        shapes: (activeScene.shapes || []).map((sh) =>
+          sh.id === targetId ? { ...sh, keyframes: nextKfs } : sh
+        ),
+      });
+      setSelectedKeyframeId(nextKfs[0]?.id ?? null);
+    }
   };
 
-  const handleResetKeyframes = (layerId: string) => {
+  const handleResetKeyframes = (objectId: string) => {
     if (!activeScene) return;
+    const text = (activeScene.textOverlays || []).find((t) => t.id === objectId);
     const resetKf: LayerKeyframe = {
-      id: `${layerId}-kf-reset-${Date.now()}`,
+      id: `${objectId}-kf-reset-${Date.now()}`,
       time: 0,
       x: 50,
-      y: 50,
+      y: text ? text.yPct : 50,
       scale: 1,
       rotation: 0,
       opacity: 1,
       easing: 'easeInOut',
     };
-    handleUpdateLayer(layerId, { keyframes: [resetKf] });
+    if (text) {
+      const next = (activeScene.textOverlays || []).map((t) =>
+        t.id === objectId ? { ...t, keyframes: [resetKf] } : t
+      );
+      updateActiveScene({ textOverlays: next });
+    } else {
+      handleUpdateLayer(objectId, { keyframes: [resetKf] });
+    }
     setSelectedKeyframeId(resetKf.id);
     handleScrubLocal(0);
   };
@@ -1330,6 +1679,1069 @@ export default function App() {
     }
   };
 
+  const handleAddTextOverlay = (sceneIdx?: number) => {
+    const targetIdx = sceneIdx ?? activeSceneIndex;
+    const targetScene = activeProject.scenes[targetIdx];
+    if (!targetScene) return;
+    const overlay = createDefaultTextOverlay(targetScene.title || 'Teks', '');
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc, idx) =>
+        idx === targetIdx
+          ? { ...sc, textOverlays: [...(sc.textOverlays || []), overlay] }
+          : sc
+      ),
+    }));
+    setActiveSceneIndex(targetIdx);
+    setSelectedTextId(overlay.id);
+    setSelectedLayerId(null);
+    setSelectedShapeId(null);
+    setActiveTab('text');
+  };
+
+  const handleSelectTextInScene = useCallback(
+    (sceneIdx: number, textId: string) => {
+      handleSelectScene(sceneIdx);
+      setSelectedTextId(textId);
+      setSelectedLayerId(null);
+      setSelectedShapeId(null);
+      setMultiSelection([]);
+      setActiveTab('text');
+    },
+    [handleSelectScene]
+  );
+
+  const handleUpdateTextOverlay = (textId: string, patch: Partial<TitleConfig>) => {
+    if (!activeScene) return;
+    const next = (activeScene.textOverlays || []).map((t) =>
+      t.id === textId ? { ...t, ...patch } : t
+    );
+    updateActiveScene({ textOverlays: next });
+  };
+
+  const handleDeleteTextOverlay = (textId: string) => {
+    if (!activeScene) return;
+    const next = (activeScene.textOverlays || []).filter((t) => t.id !== textId);
+    updateActiveScene({ textOverlays: next });
+    if (selectedTextId === textId) setSelectedTextId(next[0]?.id ?? null);
+  };
+
+  const handleAddShapeOverlay = (sceneIdx?: number) => {
+    const targetIdx = sceneIdx ?? activeSceneIndex;
+    const targetScene = activeProject.scenes[targetIdx];
+    if (!targetScene) return;
+    const shape: SceneShapeOverlay = {
+      id: `shape-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: 'Bentuk',
+      shape: 'rectangle',
+      xPct: 50,
+      yPct: 50,
+      widthPct: 32,
+      heightPct: 22,
+      rotationDeg: 0,
+      scale: 1,
+      fillColor: '#4F46E5',
+      fillOpacity: 0.9,
+      strokeColor: '#0F172A',
+      strokeWidth: 0,
+      strokeOpacity: 1,
+      borderRadius: 16,
+    };
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc, idx) =>
+        idx === targetIdx ? { ...sc, shapes: [...(sc.shapes || []), shape] } : sc
+      ),
+    }));
+    setActiveSceneIndex(targetIdx);
+    setSelectedShapeId(shape.id);
+    setSelectedLayerId(null);
+    setSelectedTextId(null);
+    setSelectedAudioId(null);
+    setActiveTab('shape');
+  };
+
+  const handleSelectShapeInScene = useCallback(
+    (sceneIdx: number, shapeId: string) => {
+      handleSelectScene(sceneIdx);
+      setSelectedShapeId(shapeId);
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedAudioId(null);
+      setMultiSelection([]);
+      setActiveTab('shape');
+    },
+    [handleSelectScene]
+  );
+
+  const handleUpdateShape = (shapeId: string, patch: Partial<SceneShapeOverlay>) => {
+    if (!activeScene) return;
+    updateActiveScene({
+      shapes: (activeScene.shapes || []).map((s) =>
+        s.id === shapeId ? { ...s, ...patch } : s
+      ),
+    });
+  };
+
+  const handleDeleteShape = (shapeId: string) => {
+    if (!activeScene) return;
+    const next = (activeScene.shapes || []).filter((s) => s.id !== shapeId);
+    updateActiveScene({ shapes: next });
+    if (selectedShapeId === shapeId) setSelectedShapeId(next[0]?.id ?? null);
+  };
+
+  const handleAddGroup = (sceneIdx?: number) => {
+    const targetIdx = sceneIdx ?? activeSceneIndex;
+    const targetScene = activeProject.scenes[targetIdx];
+    if (!targetScene) return;
+    const group: SceneGroup = {
+      id: `group-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `Grup ${(targetScene.groups || []).length + 1}`,
+      collapsed: false,
+    };
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc, idx) =>
+        idx === targetIdx ? { ...sc, groups: [...(sc.groups || []), group] } : sc
+      ),
+    }));
+    setActiveSceneIndex(targetIdx);
+    setSelectedGroupId(group.id);
+    setSelectedLayerId(null);
+    setSelectedTextId(null);
+    setSelectedAudioId(null);
+    setSelectedShapeId(null);
+    setActiveTab('group');
+  };
+
+  const handleSelectGroupInScene = useCallback(
+    (sceneIdx: number, groupId: string) => {
+      handleSelectScene(sceneIdx);
+      setSelectedGroupId(groupId);
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedAudioId(null);
+      setSelectedShapeId(null);
+      setActiveTab('group');
+    },
+    [handleSelectScene]
+  );
+
+  const handleUpdateGroup = (groupId: string, patch: Partial<SceneGroup>) => {
+    if (!activeScene) return;
+    updateActiveScene({
+      groups: (activeScene.groups || []).map((g) =>
+        g.id === groupId ? { ...g, ...patch } : g
+      ),
+    });
+  };
+
+  /** Hapus grup beserta seluruh objek anggotanya. */
+  const handleDeleteGroup = (groupId: string) => {
+    if (!activeScene) return;
+    const deletedLayerIds = new Set(activeScene.layers.filter((l) => l.groupId === groupId).map((l) => l.id));
+    const deletedTextIds = new Set((activeScene.textOverlays || []).filter((t) => t.groupId === groupId).map((t) => t.id));
+    const deletedShapeIds = new Set((activeScene.shapes || []).filter((s) => s.groupId === groupId).map((s) => s.id));
+    updateActiveScene({
+      groups: (activeScene.groups || []).filter((g) => g.id !== groupId),
+      layers: activeScene.layers.filter((l) => l.groupId !== groupId),
+      textOverlays: (activeScene.textOverlays || []).filter((t) => t.groupId !== groupId),
+      shapes: (activeScene.shapes || []).filter((s) => s.groupId !== groupId),
+    });
+    if (selectedGroupId === groupId) setSelectedGroupId(null);
+    if (selectedLayerId && deletedLayerIds.has(selectedLayerId)) setSelectedLayerId(null);
+    if (selectedTextId && deletedTextIds.has(selectedTextId)) setSelectedTextId(null);
+    if (selectedShapeId && deletedShapeIds.has(selectedShapeId)) setSelectedShapeId(null);
+    setMultiSelection((prev) => prev.filter((m) => {
+      if (m.type === 'layer') return !deletedLayerIds.has(m.id);
+      if (m.type === 'text') return !deletedTextIds.has(m.id);
+      return !deletedShapeIds.has(m.id);
+    }));
+  };
+
+  type CanvasGroupMember = {
+    type: 'layer' | 'text' | 'shape';
+    id: string;
+    xPct: number;
+    yPct: number;
+    widthPct?: number;
+    heightPct?: number;
+    scale?: number;
+  };
+
+  /** Tambah/perbarui keyframe posisi/skala pada waktu pemutar saat ini. */
+  const upsertGroupKeyframe = (
+    kfs: LayerKeyframe[],
+    time: number,
+    patch: Partial<Pick<LayerKeyframe, 'x' | 'y' | 'scale'>>
+  ): LayerKeyframe[] => {
+    const existing = kfs.find((k) => Math.abs(k.time - time) < 0.15);
+    if (existing) {
+      return kfs.map((k) => (k.id === existing.id ? { ...k, ...patch } : k));
+    }
+    const base = kfs.length > 0 ? evaluateKeyframesAtTime(kfs, time) : null;
+    const next: LayerKeyframe = {
+      id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      time,
+      x: patch.x ?? Math.round((base?.xPct ?? 50) * 10) / 10,
+      y: patch.y ?? Math.round((base?.yPct ?? 50) * 10) / 10,
+      scale: patch.scale ?? Math.round((base?.scale ?? 1) * 100) / 100,
+      rotation: base?.rotationDeg ?? 0,
+      opacity: base?.opacity ?? 1,
+      easing: 'easeInOut',
+    };
+    return [...kfs, next].sort((a, b) => a.time - b.time);
+  };
+
+  /** Geser semua anggota grup bersama-sama di kanvas. */
+  const handleDragGroupMembers = (
+    members: CanvasGroupMember[],
+    dxPct: number,
+    dyPct: number
+  ) => {
+    if (!activeScene) return;
+    const byId = new Map(members.map((m) => [`${m.type}:${m.id}`, m]));
+    const clampPct = (v: number) => Math.max(0, Math.min(100, Math.round(v * 10) / 10));
+    const time = Math.round(localTimeSec * 10) / 10;
+    const layers = activeScene.layers.map((l) => {
+      const m = byId.get(`layer:${l.id}`);
+      if (!m) return l;
+      return {
+        ...l,
+        keyframes: upsertGroupKeyframe(l.keyframes, time, {
+          x: clampPct(m.xPct + dxPct),
+          y: clampPct(m.yPct + dyPct),
+        }),
+      };
+    });
+    const textOverlays = (activeScene.textOverlays || []).map((t) => {
+      const m = byId.get(`text:${t.id}`);
+      if (!m) return t;
+      return {
+        ...t,
+        keyframes: upsertGroupKeyframe(t.keyframes || [], time, {
+          x: clampPct(m.xPct + dxPct),
+          y: clampPct(m.yPct + dyPct),
+        }),
+      };
+    });
+    const shapes = (activeScene.shapes || []).map((s) => {
+      const m = byId.get(`shape:${s.id}`);
+      if (!m) return s;
+      return { ...s, xPct: clampPct(m.xPct + dxPct), yPct: clampPct(m.yPct + dyPct) };
+    });
+    updateActiveScene({ layers, textOverlays, shapes });
+  };
+
+  /** Ubah ukuran semua anggota grup secara relatif (faktor skala yang sama). */
+  const handleResizeGroupMembers = (members: CanvasGroupMember[], factor: number) => {
+    if (!activeScene || !Number.isFinite(factor) || factor <= 0) return;
+    const byId = new Map(members.map((m) => [`${m.type}:${m.id}`, m]));
+    const clampSize = (v: number) =>
+      Math.max(1, Math.min(150, Math.round(v * 10) / 10));
+    const time = Math.round(localTimeSec * 10) / 10;
+    const layers = activeScene.layers.map((l) => {
+      const m = byId.get(`layer:${l.id}`);
+      if (!m) return l;
+      const baseScale = m.scale ?? 1;
+      return {
+        ...l,
+        keyframes: upsertGroupKeyframe(l.keyframes, time, {
+          scale: Math.max(0.1, Math.min(4, Math.round(baseScale * factor * 100) / 100)),
+        }),
+      };
+    });
+    const textOverlays = (activeScene.textOverlays || []).map((t) => {
+      const m = byId.get(`text:${t.id}`);
+      if (!m) return t;
+      const baseW = m.widthPct && m.widthPct > 0 ? m.widthPct : 86;
+      return {
+        ...t,
+        widthPct: Math.max(2, Math.min(100, Math.round(baseW * factor * 10) / 10)),
+      };
+    });
+    const shapes = (activeScene.shapes || []).map((s) => {
+      const m = byId.get(`shape:${s.id}`);
+      if (!m) return s;
+      return {
+        ...s,
+        widthPct: clampSize((m.widthPct ?? s.widthPct) * factor),
+        heightPct: clampSize((m.heightPct ?? s.heightPct) * factor),
+      };
+    });
+    updateActiveScene({ layers, textOverlays, shapes });
+  };
+
+  const handleAssignObjectToGroup = (
+    type: 'layer' | 'text' | 'shape',
+    objectId: string,
+    groupId: string | null
+  ) => {
+    if (!activeScene) return;
+    if (type === 'layer') {
+      updateActiveScene({
+        layers: activeScene.layers.map((l) =>
+          l.id === objectId ? { ...l, groupId } : l
+        ),
+      });
+    } else if (type === 'text') {
+      updateActiveScene({
+        textOverlays: (activeScene.textOverlays || []).map((t) =>
+          t.id === objectId ? { ...t, groupId } : t
+        ),
+      });
+    } else {
+      updateActiveScene({
+        shapes: (activeScene.shapes || []).map((s) =>
+          s.id === objectId ? { ...s, groupId } : s
+        ),
+      });
+    }
+  };
+
+  const handleToggleCanvasSelection = (
+    type: 'layer' | 'text' | 'shape',
+    id: string
+  ) => {
+    setMultiSelection((prev) => {
+      const exists = prev.some((m) => m.type === type && m.id === id);
+      if (exists) return prev.filter((m) => !(m.type === type && m.id === id));
+      return [...prev, { type, id }];
+    });
+  };
+
+  /** Ctrl/Cmd+G: jadikan semua objek yang dipilih sebagai satu grup. */
+  const handleGroupMultiSelection = useCallback(() => {
+    if (!activeScene || multiSelection.length < 2) return;
+    const group: SceneGroup = {
+      id: `group-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `Grup ${(activeScene.groups || []).length + 1}`,
+      collapsed: false,
+    };
+    const selected = (type: 'layer' | 'text' | 'shape', id: string) =>
+      multiSelection.some((m) => m.type === type && m.id === id);
+    updateActiveScene({
+      groups: [...(activeScene.groups || []), group],
+      layers: activeScene.layers.map((l) =>
+        selected('layer', l.id) ? { ...l, groupId: group.id } : l
+      ),
+      textOverlays: (activeScene.textOverlays || []).map((t) =>
+        selected('text', t.id) ? { ...t, groupId: group.id } : t
+      ),
+      shapes: (activeScene.shapes || []).map((s) =>
+        selected('shape', s.id) ? { ...s, groupId: group.id } : s
+      ),
+    });
+    setMultiSelection([]);
+    setSelectedGroupId(group.id);
+    setSelectedLayerId(null);
+    setSelectedTextId(null);
+    setSelectedShapeId(null);
+    setSelectedAudioId(null);
+    setActiveTab('group');
+  }, [activeScene, multiSelection, updateActiveScene]);
+
+  /** Ctrl/Cmd+U: lepaskan objek terpilih (atau anggota grup terpilih) dari grup. */
+  const handleUngroupSelection = useCallback(() => {
+    if (!activeScene) return;
+    const groupIds = new Set<string>();
+    if (selectedGroupId) groupIds.add(selectedGroupId);
+    for (const m of multiSelection) {
+      if (m.type === 'layer') {
+        const found = activeScene.layers.find((l) => l.id === m.id)?.groupId;
+        if (found) groupIds.add(found);
+      } else if (m.type === 'text') {
+        const found = (activeScene.textOverlays || []).find((t) => t.id === m.id)?.groupId;
+        if (found) groupIds.add(found);
+      } else {
+        const found = (activeScene.shapes || []).find((s) => s.id === m.id)?.groupId;
+        if (found) groupIds.add(found);
+      }
+    }
+    if (groupIds.size === 0) return;
+    const inGroup = (groupId?: string | null) => !!groupId && groupIds.has(groupId);
+    updateActiveScene({
+      groups: (activeScene.groups || []).filter((g) => !groupIds.has(g.id)),
+      layers: activeScene.layers.map((l) =>
+        inGroup(l.groupId) ? { ...l, groupId: null } : l
+      ),
+      textOverlays: (activeScene.textOverlays || []).map((t) =>
+        inGroup(t.groupId) ? { ...t, groupId: null } : t
+      ),
+      shapes: (activeScene.shapes || []).map((s) =>
+        inGroup(s.groupId) ? { ...s, groupId: null } : s
+      ),
+    });
+    setMultiSelection([]);
+    setSelectedGroupId(null);
+    if (activeTab === 'group') setActiveTab('layers');
+  }, [activeScene, selectedGroupId, multiSelection, activeTab, updateActiveScene]);
+
+  /** Kumpulkan objek/grup yang sedang dipilih untuk disalin. */
+  const buildClipPayload = useCallback((): ObjectClipPayload | null => {
+    // Pastikan scene yang dipakai memang berisi grup yang dipilih; kalau activeScene
+    // bukan scene pemilik grup (mis. setelah pindah adegan), cari scene yang tepat.
+    let scene = activeScene;
+    if (selectedGroupId && scene && !(scene.groups || []).some((g) => g.id === selectedGroupId)) {
+      const foundIdx = activeProject.scenes.findIndex((sc) =>
+        (sc.groups || []).some((g) => g.id === selectedGroupId)
+      );
+      if (foundIdx >= 0) scene = activeProject.scenes[foundIdx];
+    }
+    if (!scene) return null;
+    const objects: ObjectClipPayload['objects'] = [];
+    const groupIds = new Set<string>();
+
+    if (selectedGroupId) {
+      groupIds.add(selectedGroupId);
+      for (const l of scene.layers) {
+        if (l.groupId === selectedGroupId) objects.push({ kind: 'layer', data: structuredClone(l) });
+      }
+      for (const t of scene.textOverlays || []) {
+        if (t.groupId === selectedGroupId) objects.push({ kind: 'text', data: structuredClone(t) });
+      }
+      for (const sh of scene.shapes || []) {
+        if (sh.groupId === selectedGroupId) objects.push({ kind: 'shape', data: structuredClone(sh) });
+      }
+    } else if (multiSelection.length > 0) {
+      for (const m of multiSelection) {
+        if (m.type === 'layer') {
+          const l = scene.layers.find((x) => x.id === m.id);
+          if (l) {
+            objects.push({ kind: 'layer', data: structuredClone(l) });
+            if (l.groupId) groupIds.add(l.groupId);
+          }
+        } else if (m.type === 'text') {
+          const t = (scene.textOverlays || []).find((x) => x.id === m.id);
+          if (t) {
+            objects.push({ kind: 'text', data: structuredClone(t) });
+            if (t.groupId) groupIds.add(t.groupId);
+          }
+        } else {
+          const sh = (scene.shapes || []).find((x) => x.id === m.id);
+          if (sh) {
+            objects.push({ kind: 'shape', data: structuredClone(sh) });
+            if (sh.groupId) groupIds.add(sh.groupId);
+          }
+        }
+      }
+    } else if (activeTab === 'shape' && selectedShapeId) {
+      const sh = (scene.shapes || []).find((x) => x.id === selectedShapeId);
+      if (sh) {
+        objects.push({ kind: 'shape', data: structuredClone(sh) });
+        if (sh.groupId) groupIds.add(sh.groupId);
+      }
+    } else if (activeTab === 'text' && selectedTextId) {
+      const t = (scene.textOverlays || []).find((x) => x.id === selectedTextId);
+      if (t) {
+        objects.push({ kind: 'text', data: structuredClone(t) });
+        if (t.groupId) groupIds.add(t.groupId);
+      }
+    } else if (selectedLayerId) {
+      const l = scene.layers.find((x) => x.id === selectedLayerId);
+      if (l) {
+        objects.push({ kind: 'layer', data: structuredClone(l) });
+        if (l.groupId) groupIds.add(l.groupId);
+      }
+    }
+
+    // Perluas: jika objek yang disalin tergabung dalam grup, ikutkan seluruh
+    // anggota grup tersebut agar hasil tempel tetap berupa grup utuh.
+    if (groupIds.size > 0) {
+      const existingIds = new Set(objects.map((o) => `${o.kind}:${o.data.id}`));
+      for (const gid of groupIds) {
+        for (const l of scene.layers) {
+          if (l.groupId === gid && !existingIds.has(`layer:${l.id}`)) {
+            objects.push({ kind: 'layer', data: structuredClone(l) });
+            existingIds.add(`layer:${l.id}`);
+          }
+        }
+        for (const t of scene.textOverlays || []) {
+          if (t.groupId === gid && !existingIds.has(`text:${t.id}`)) {
+            objects.push({ kind: 'text', data: structuredClone(t) });
+            existingIds.add(`text:${t.id}`);
+          }
+        }
+        for (const sh of scene.shapes || []) {
+          if (sh.groupId === gid && !existingIds.has(`shape:${sh.id}`)) {
+            objects.push({ kind: 'shape', data: structuredClone(sh) });
+            existingIds.add(`shape:${sh.id}`);
+          }
+        }
+      }
+    }
+
+    if (objects.length === 0) return null;
+    const groups = (scene.groups || []).filter((g) => groupIds.has(g.id));
+    const label =
+      groups[0]?.name ||
+      (objects[0].kind === 'text'
+        ? String(objects[0].data.text || 'Teks')
+        : objects[0].kind === 'shape'
+          ? String(objects[0].data.name || 'Bentuk')
+          : String(objects[0].data.name || 'Objek'));
+    return { objects, groups, label };
+  }, [
+    activeScene,
+    activeProject,
+    activeTab,
+    selectedGroupId,
+    selectedShapeId,
+    selectedTextId,
+    selectedLayerId,
+    multiSelection,
+  ]);
+
+  const handleCopySelection = useCallback(() => {
+    const payload = buildClipPayload();
+    if (payload) setClipboardPayload(payload);
+  }, [buildClipPayload, selectedGroupId]);
+
+  /** Simpan satu grup sebagai template/aset berdasarkan id. */
+  const handleSaveGroupTemplate = useCallback(
+    (groupId: string) => {
+      const sceneIdx = activeProject.scenes.findIndex((sc) =>
+        (sc.groups || []).some((g) => g.id === groupId)
+      );
+      const scene = sceneIdx >= 0 ? activeProject.scenes[sceneIdx] : activeScene;
+      if (!scene) return;
+      const objects: ObjectClipPayload['objects'] = [];
+      for (const l of scene.layers) {
+        if (l.groupId === groupId) objects.push({ kind: 'layer', data: structuredClone(l) });
+      }
+      for (const t of scene.textOverlays || []) {
+        if (t.groupId === groupId) objects.push({ kind: 'text', data: structuredClone(t) });
+      }
+      for (const sh of scene.shapes || []) {
+        if (sh.groupId === groupId) objects.push({ kind: 'shape', data: structuredClone(sh) });
+      }
+      const groups = (scene.groups || []).filter((g) => g.id === groupId);
+      if (objects.length === 0 && groups.length === 0) return;
+      const name = groups[0]?.name || 'Grup';
+      const template: ObjectTemplate = {
+        id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        createdAt: Date.now(),
+        payload: { objects, groups, label: name },
+      };
+      const next = [template, ...objectTemplates].slice(0, 60);
+      setObjectTemplates(next);
+      try {
+        localStorage.setItem(OBJECT_TEMPLATES_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+    },
+    [activeProject, activeScene, objectTemplates]
+  );
+
+  /** Salin satu grup (beserta isinya) berdasarkan id, tanpa bergantung seleksi. */
+  const handleCopyGroup = useCallback(
+    (groupId: string) => {
+      const sceneIdx = activeProject.scenes.findIndex((sc) =>
+        (sc.groups || []).some((g) => g.id === groupId)
+      );
+      const scene = sceneIdx >= 0 ? activeProject.scenes[sceneIdx] : activeScene;
+      if (!scene) return;
+      const objects: ObjectClipPayload['objects'] = [];
+      for (const l of scene.layers) {
+        if (l.groupId === groupId) objects.push({ kind: 'layer', data: structuredClone(l) });
+      }
+      for (const t of scene.textOverlays || []) {
+        if (t.groupId === groupId) objects.push({ kind: 'text', data: structuredClone(t) });
+      }
+      for (const sh of scene.shapes || []) {
+        if (sh.groupId === groupId) objects.push({ kind: 'shape', data: structuredClone(sh) });
+      }
+      const groups = (scene.groups || []).filter((g) => g.id === groupId);
+      if (objects.length === 0 && groups.length === 0) return;
+      setClipboardPayload({
+        objects,
+        groups,
+        label: groups[0]?.name || 'Grup',
+      });
+    },
+    [activeProject, activeScene]
+  );
+
+  /** Tempel isi clipboard ke sebuah adegan (boleh beda adegan). */
+  const insertClipPayload = useCallback(
+    (payload: ObjectClipPayload, targetIdx: number = activeSceneIndex) => {
+      const target = activeProject.scenes[targetIdx];
+      if (!target) return;
+      const stamp = Date.now();
+      const rand = Math.random().toString(36).slice(2, 6);
+      // Hanya buat grup yang benar-benar punya anggota (hindari grup kosong).
+      const usedGroupIds = new Set(
+        payload.objects.map((o) => o.data.groupId).filter((x): x is string => !!x)
+      );
+      const groupMap = new Map<string, string>();
+      const newGroups = payload.groups
+        .filter((g) => usedGroupIds.has(g.id))
+        .map((g, i) => {
+          const id = `group-${stamp}-${i}-${rand}`;
+          groupMap.set(g.id, id);
+          return { ...g, id };
+        });
+      const nextLayers = [...target.layers];
+      const nextTexts = [...(target.textOverlays || [])];
+      const nextShapes = [...(target.shapes || [])];
+      let firstKind: 'layer' | 'text' | 'shape' | null = null;
+      let firstId: string | null = null;
+      payload.objects.forEach((obj, i) => {
+        const id = `${obj.kind}-${stamp}-${i}-${rand}`;
+        const groupId = obj.data.groupId ? groupMap.get(obj.data.groupId) ?? null : null;
+        const clone = { ...structuredClone(obj.data), id, groupId };
+        if (!firstKind) {
+          firstKind = obj.kind;
+          firstId = id;
+        }
+        if (obj.kind === 'layer') nextLayers.push(clone);
+        else if (obj.kind === 'text') nextTexts.push(clone);
+        else nextShapes.push(clone);
+      });
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc, i) =>
+          i === targetIdx
+            ? {
+                ...sc,
+                groups: [...(sc.groups || []), ...newGroups],
+                layers: nextLayers,
+                textOverlays: nextTexts,
+                shapes: nextShapes,
+              }
+            : sc
+        ),
+      }));
+      setActiveSceneIndex(targetIdx);
+      setMultiSelection([]);
+      setSelectedGroupId(newGroups[0]?.id ?? null);
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedShapeId(null);
+      setSelectedAudioId(null);
+      if (newGroups.length > 0) {
+        setActiveTab('group');
+      } else if (firstKind === 'layer') {
+        setSelectedLayerId(firstId);
+        setActiveTab('layers');
+      } else if (firstKind === 'text') {
+        setSelectedTextId(firstId);
+        setActiveTab('text');
+      } else if (firstKind === 'shape') {
+        setSelectedShapeId(firstId);
+        setActiveTab('shape');
+      }
+    },
+    [activeProject, activeSceneIndex, updateActiveProject]
+  );
+
+  const handlePasteClipboard = useCallback(() => {
+    if (clipboardPayload) insertClipPayload(clipboardPayload);
+  }, [clipboardPayload, insertClipPayload]);
+
+  const handlePasteClipboardInScene = useCallback(
+    (idx: number) => {
+      if (clipboardPayload) insertClipPayload(clipboardPayload, idx);
+    },
+    [clipboardPayload, insertClipPayload]
+  );
+
+  const handleInsertObjectTemplateInScene = useCallback(
+    (idx: number, templateId: string) => {
+      const template = objectTemplates.find((t) => t.id === templateId);
+      if (template) insertClipPayload(template.payload, idx);
+    },
+    [objectTemplates, insertClipPayload]
+  );
+
+  const handleSaveObjectTemplate = useCallback(() => {
+    const payload = buildClipPayload();
+    if (!payload) return;
+    const name = window.prompt('Nama template/aset objek:', payload.label);
+    if (!name?.trim()) return;
+    const template: ObjectTemplate = {
+      id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: name.trim(),
+      createdAt: Date.now(),
+      payload,
+    };
+    const next = [template, ...objectTemplates].slice(0, 60);
+    setObjectTemplates(next);
+    try {
+      localStorage.setItem(OBJECT_TEMPLATES_KEY, JSON.stringify(next));
+    } catch {
+      /* penyimpanan penuh: abaikan */
+    }
+  }, [buildClipPayload, objectTemplates]);
+
+  const handleInsertObjectTemplate = useCallback(
+    (templateId: string) => {
+      const template = objectTemplates.find((t) => t.id === templateId);
+      if (template) insertClipPayload(template.payload);
+    },
+    [objectTemplates, insertClipPayload]
+  );
+
+  const handleDeleteObjectTemplate = useCallback(
+    (templateId: string) => {
+      const next = objectTemplates.filter((t) => t.id !== templateId);
+      setObjectTemplates(next);
+      try {
+        localStorage.setItem(OBJECT_TEMPLATES_KEY, JSON.stringify(next));
+      } catch {
+        /* abaikan */
+      }
+    },
+    [objectTemplates]
+  );
+
+  // Ctrl/Cmd+G = grup, Ctrl/Cmd+U = lepas grup, Ctrl/Cmd+C/V = salin/tempel.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'g' && key !== 'u' && key !== 'c' && key !== 'v') return;
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isInput) return;
+      if (
+        projectModalOpen ||
+        renderModalOpen ||
+        importModalOpen ||
+        assetLibraryOpen ||
+        promptModalOpen ||
+        shortcutHelpOpen
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (key === 'g') handleGroupMultiSelection();
+      else if (key === 'u') handleUngroupSelection();
+      else if (key === 'c') handleCopySelection();
+      else if (key === 'v') handlePasteClipboard();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleGroupMultiSelection,
+    handleUngroupSelection,
+    handleCopySelection,
+    handlePasteClipboard,
+    projectModalOpen,
+    renderModalOpen,
+    importModalOpen,
+    assetLibraryOpen,
+    promptModalOpen,
+    shortcutHelpOpen,
+  ]);
+
+  // Pindahkan objek terpilih dengan tombol panah. Gerakan bertahap ini tidak
+  // memakai snap: Shift = langkah besar, Alt = langkah sangat halus.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'ArrowUp' &&
+        event.key !== 'ArrowDown' &&
+        event.key !== 'ArrowLeft' &&
+        event.key !== 'ArrowRight'
+      ) {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey) return;
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isInput) return;
+      if (
+        projectModalOpen ||
+        renderModalOpen ||
+        importModalOpen ||
+        assetLibraryOpen ||
+        promptModalOpen ||
+        shortcutHelpOpen
+      ) {
+        return;
+      }
+      if (!activeScene) return;
+
+      const stepPct = event.altKey ? 0.1 : event.shiftKey ? 2 : 0.5;
+      const dx =
+        event.key === 'ArrowLeft' ? -stepPct : event.key === 'ArrowRight' ? stepPct : 0;
+      const dy =
+        event.key === 'ArrowUp' ? -stepPct : event.key === 'ArrowDown' ? stepPct : 0;
+      if (dx === 0 && dy === 0) return;
+      event.preventDefault();
+      const clampMove = (v: number) =>
+        Math.max(0, Math.min(100, Math.round(v * 10) / 10));
+
+      if (selectedGroupId && activeTab === 'group') {
+        const members: CanvasGroupMember[] = [
+          ...activeScene.layers
+            .filter((l) => l.groupId === selectedGroupId && l.visible)
+            .map((l) => {
+              const tr = evaluateLayerAtTime(l, activeScene, localTimeSec);
+              return {
+                type: 'layer' as const,
+                id: l.id,
+                xPct: tr.xPct,
+                yPct: tr.yPct,
+                scale: tr.scale,
+              };
+            }),
+          ...(activeScene.textOverlays || [])
+            .filter((t) => t.groupId === selectedGroupId)
+            .map((t) => {
+              const kf =
+                t.keyframes && t.keyframes.length > 0
+                  ? evaluateKeyframesAtTime(t.keyframes, localTimeSec)
+                  : null;
+              return {
+                type: 'text' as const,
+                id: t.id,
+                xPct: kf?.xPct ?? t.xPct,
+                yPct: kf?.yPct ?? t.yPct,
+                widthPct: t.widthPct ?? 86,
+              };
+            }),
+          ...(activeScene.shapes || [])
+            .filter((s) => s.groupId === selectedGroupId)
+            .map((s) => ({
+              type: 'shape' as const,
+              id: s.id,
+              xPct: s.xPct,
+              yPct: s.yPct,
+              widthPct: s.widthPct,
+              heightPct: s.heightPct,
+              scale: s.scale ?? 1,
+            })),
+        ];
+        if (members.length > 0) handleDragGroupMembers(members, dx, dy);
+        return;
+      }
+
+      // Multi-select: geser semua objek yang dipilih bersama-sama.
+      if (multiSelection.length > 0) {
+        const members: CanvasGroupMember[] = [];
+        for (const m of multiSelection) {
+          if (m.type === 'layer') {
+            const l = activeScene.layers.find((x) => x.id === m.id && x.visible);
+            if (!l) continue;
+            const tr = evaluateLayerAtTime(l, activeScene, localTimeSec);
+            members.push({ type: 'layer', id: l.id, xPct: tr.xPct, yPct: tr.yPct, scale: tr.scale });
+          } else if (m.type === 'text') {
+            const t = (activeScene.textOverlays || []).find((x) => x.id === m.id);
+            if (!t) continue;
+            const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localTimeSec) : null;
+            members.push({ type: 'text', id: t.id, xPct: kf?.xPct ?? t.xPct, yPct: kf?.yPct ?? t.yPct, widthPct: t.widthPct ?? 86 });
+          } else {
+            const s = (activeScene.shapes || []).find((x) => x.id === m.id);
+            if (!s) continue;
+            members.push({ type: 'shape', id: s.id, xPct: s.xPct, yPct: s.yPct, widthPct: s.widthPct, heightPct: s.heightPct, scale: s.scale ?? 1 });
+          }
+        }
+        if (members.length > 0) handleDragGroupMembers(members, dx, dy);
+        return;
+      }
+
+      if (activeTab === 'subtitle') {
+        handleUpdateSubtitle({
+          xPct: Math.max(0, Math.min(100, activeScene.subtitle.xPct + dx)),
+          yPct: Math.max(0, Math.min(100, activeScene.subtitle.yPct + dy)),
+        });
+        return;
+      }
+
+      if (selectedShapeId) {
+        const shape = (activeScene.shapes || []).find((s) => s.id === selectedShapeId);
+        if (!shape) return;
+        handleUpdateShape(shape.id, {
+          xPct: clampMove(shape.xPct + dx),
+          yPct: clampMove(shape.yPct + dy),
+        });
+        return;
+      }
+
+      if (selectedTextId) {
+        const text = (activeScene.textOverlays || []).find((t) => t.id === selectedTextId);
+        if (!text) return;
+        const kf =
+          text.keyframes && text.keyframes.length > 0
+            ? evaluateKeyframesAtTime(text.keyframes, localTimeSec)
+            : null;
+        handleUpsertKeyframeAtTime(text.id, {
+          x: clampMove((kf?.xPct ?? text.xPct) + dx),
+          y: clampMove((kf?.yPct ?? text.yPct) + dy),
+        });
+        return;
+      }
+
+      if (selectedLayerId) {
+        const layer = activeScene.layers.find((l) => l.id === selectedLayerId);
+        if (!layer) return;
+        const tr = evaluateLayerAtTime(layer, activeScene, localTimeSec);
+        handleUpsertKeyframeAtTime(layer.id, {
+          x: Math.max(0, Math.min(100, Math.round((tr.xPct + dx) * 10) / 10)),
+          y: Math.max(0, Math.min(100, Math.round((tr.yPct + dy) * 10) / 10)),
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeScene,
+    activeTab,
+    selectedLayerId,
+    selectedTextId,
+    selectedShapeId,
+    selectedGroupId,
+    localTimeSec,
+    handleUpsertKeyframeAtTime,
+    handleUpdateShape,
+    handleUpdateSubtitle,
+    handleDragGroupMembers,
+    projectModalOpen,
+    renderModalOpen,
+    importModalOpen,
+    assetLibraryOpen,
+    promptModalOpen,
+    shortcutHelpOpen,
+  ]);
+
+  const handleAddAudioObject = async (file: File, kind: 'narration' | 'sfx' | 'music' | 'ambience' = 'sfx') => {
+    if (!activeScene) return;
+    setErrorMessage(null);
+    setBusyMessage('Mengunggah audio...');
+    try {
+      const res = await uploadProjectMedia(activeProject.id, file);
+      const obj = {
+        id: `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: file.name.replace(/\.[^.]+$/, '') || 'Audio',
+        src: res.url,
+        kind,
+        volume: 1,
+        startSec: 0,
+        durationSec: res.durationSec || null,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        loop: false,
+        muted: false,
+      };
+      updateActiveScene({ audioObjects: [...(activeScene.audioObjects || []), obj] });
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedShapeId(null);
+      setSelectedAudioId(obj.id);
+      setActiveTab('audio');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah audio.');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  const handleUpdateAudioObject = (audioId: string, patch: Partial<any>) => {
+    if (!activeScene) return;
+    updateActiveScene({
+      audioObjects: (activeScene.audioObjects || []).map((a: any) => a.id === audioId ? { ...a, ...patch } : a),
+    });
+  };
+
+  const handleDeleteAudioObject = (audioId: string) => {
+    if (!activeScene) return;
+    updateActiveScene({ audioObjects: (activeScene.audioObjects || []).filter((a: any) => a.id !== audioId) });
+    if (selectedAudioId === audioId) setSelectedAudioId(null);
+  };
+
+  // Hapus objek yang dipilih di canvas dengan tombol Delete/Backspace
+  // (layer, objek teks, atau objek suara).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isInput) return;
+      if (
+        projectModalOpen ||
+        renderModalOpen ||
+        importModalOpen ||
+        assetLibraryOpen ||
+        promptModalOpen ||
+        shortcutHelpOpen
+      ) {
+        return;
+      }
+      // Jika grup terpilih (atau objek yang dipilih termasuk grup), hapus seluruh grup beserta isinya.
+      let groupToDelete: string | null = selectedGroupId;
+      if (!groupToDelete && selectedShapeId && activeScene) {
+        groupToDelete = (activeScene.shapes || []).find((sh) => sh.id === selectedShapeId)?.groupId ?? null;
+      }
+      if (!groupToDelete && selectedTextId && activeScene) {
+        groupToDelete = (activeScene.textOverlays || []).find((t) => t.id === selectedTextId)?.groupId ?? null;
+      }
+      if (!groupToDelete && selectedLayerId && activeScene) {
+        groupToDelete = activeScene.layers.find((l) => l.id === selectedLayerId)?.groupId ?? null;
+      }
+      if (groupToDelete) {
+        event.preventDefault();
+        handleDeleteGroup(groupToDelete);
+        return;
+      }
+      if (selectedAudioId) {
+        event.preventDefault();
+        handleDeleteAudioObject(selectedAudioId);
+        return;
+      }
+      if (selectedShapeId) {
+        event.preventDefault();
+        handleDeleteShape(selectedShapeId);
+        return;
+      }
+      if (selectedTextId) {
+        event.preventDefault();
+        handleDeleteTextOverlay(selectedTextId);
+        return;
+      }
+      if (selectedLayerId && activeScene) {
+        event.preventDefault();
+        handleDeleteLayer(selectedLayerId);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedLayerId,
+    selectedTextId,
+    selectedAudioId,
+    selectedShapeId,
+    selectedGroupId,
+    activeScene,
+    handleDeleteLayer,
+    handleDeleteTextOverlay,
+    handleDeleteAudioObject,
+    handleDeleteShape,
+    handleDeleteGroup,
+    projectModalOpen,
+    renderModalOpen,
+    importModalOpen,
+    assetLibraryOpen,
+    promptModalOpen,
+    shortcutHelpOpen,
+  ]);
+
   const handleUpdateSubtitleCues = (
     cues: Array<{ id: string; start: number; end: number; text: string }>
   ) => {
@@ -1341,6 +2753,29 @@ export default function App() {
         cues,
       },
     });
+  };
+
+  const handleUpdateSubtitleCuesInScene = (
+    idx: number,
+    cues: Array<{ id: string; start: number; end: number; text: string }>
+  ) => {
+    const sc = activeProject.scenes[idx];
+    if (!sc) return;
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((s, i) =>
+        i === idx
+          ? {
+              ...s,
+              subtitle: {
+                ...s.subtitle,
+                timelineMode: 'manual',
+                cues,
+              },
+            }
+          : s
+      ),
+    }));
   };
 
   const handleApplySubtitleGlobal = () => {
@@ -1391,6 +2826,8 @@ export default function App() {
         camera: src.camera ? { ...src.camera } : sc.camera,
         cameraSweepX: src.cameraSweepX,
         cameraSweepY: src.cameraSweepY,
+        cameraMotionPreset: src.cameraMotionPreset ?? 'none',
+        cameraMotionIntensity: src.cameraMotionIntensity ?? 1,
         transition: src.transition ? { ...src.transition } : sc.transition,
       })),
     }));
@@ -1412,6 +2849,8 @@ export default function App() {
           camera: src.camera ? { ...src.camera } : sc.camera,
           cameraSweepX: src.cameraSweepX,
           cameraSweepY: src.cameraSweepY,
+          cameraMotionPreset: src.cameraMotionPreset ?? 'none',
+          cameraMotionIntensity: src.cameraMotionIntensity ?? 1,
           transition: src.transition ? { ...src.transition } : sc.transition,
         };
       }),
@@ -1420,13 +2859,15 @@ export default function App() {
 
   const handleApplyTitleToAll = () => {
     if (!activeScene) return;
-    const src = activeScene.titleCard;
+    const src = (activeScene.textOverlays || []).find((t: any) => t.id === '__title_card__');
     if (!src) return;
     updateActiveProject((proj) => ({
       ...proj,
       scenes: proj.scenes.map((sc) => ({
         ...sc,
-        titleCard: sc.titleCard ? { ...sc.titleCard, ...src } : sc.titleCard,
+        textOverlays: (sc.textOverlays || []).map((t: any) =>
+          t.id === '__title_card__' ? { ...t, ...src } : t
+        ),
       })),
     }));
   };
@@ -1481,11 +2922,8 @@ export default function App() {
           if (!sameRole && !sameIndexFallback) return l;
           return {
             ...l,
-            motionPreset: src.motionPreset,
-            motionIntensity: src.motionIntensity,
             keyframes: structuredClone(src.keyframes),
             blendMode: src.blendMode,
-            particleEffect: src.particleEffect,
           };
         }),
       })),
@@ -1618,8 +3056,10 @@ export default function App() {
           bgmName: res.filename,
         },
       }));
+      return res.url;
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah BGM.');
+      return '';
     } finally {
       setBusyMessage(null);
     }
@@ -1701,6 +3141,118 @@ export default function App() {
 
 
 
+
+  const handleReorderLayers = (sceneIdx: number, fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc, i) => {
+        if (i !== sceneIdx) return sc;
+        const layers = [...sc.layers];
+        const from = layers.findIndex((l) => l.id === fromId);
+        const to = layers.findIndex((l) => l.id === toId);
+        if (from < 0 || to < 0) return sc;
+        const [moved] = layers.splice(from, 1);
+        layers.splice(to, 0, moved);
+        return { ...sc, layers };
+      }),
+    }));
+  };
+
+  const handleReorderTextOverlays = (sceneIdx: number, fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc, i) => {
+        if (i !== sceneIdx) return sc;
+        const list = [...(sc.textOverlays || [])];
+        const from = list.findIndex((t) => t.id === fromId);
+        const to = list.findIndex((t) => t.id === toId);
+        if (from < 0 || to < 0) return sc;
+        const [moved] = list.splice(from, 1);
+        list.splice(to, 0, moved);
+        return { ...sc, textOverlays: list };
+      }),
+    }));
+  };
+
+  const handleAddObjectInScene = async (sceneIdx: number, files: FileList) => {
+    const target = activeProject.scenes[sceneIdx];
+    if (!target) return;
+    setErrorMessage(null);
+    setBusyMessage(`Mengunggah ${files.length} objek gambar...`);
+    try {
+      const uploadedLayers: SceneLayer[] = [];
+      for (const file of Array.from(files)) {
+        const res = await uploadProjectMedia(activeProject.id, file);
+        const layerId = `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const isVid = isVideoSrc(res.url) || file.type.startsWith('video/');
+        const layer = createDefaultLayer(
+          layerId,
+          file.name.replace(/\\.[^.]+$/, ''),
+          res.url,
+          'contain',
+          isVid ? 'none' : 'float',
+          'object'
+        );
+        layer.mediaType = isVid ? 'video' : 'image';
+        uploadedLayers.push(layer);
+      }
+      if (uploadedLayers.length === 0) return;
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc, i) =>
+          i === sceneIdx ? { ...sc, layers: [...sc.layers, ...uploadedLayers] } : sc
+        ),
+      }));
+      setSelectedLayerId(uploadedLayers[uploadedLayers.length - 1].id);
+      setActiveSceneIndex(sceneIdx);
+      setActiveTab('layers');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah gambar.');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  const handleAddAudioObjectInScene = async (sceneIdx: number, file: File) => {
+    const target = activeProject.scenes[sceneIdx];
+    if (!target) return;
+    setErrorMessage(null);
+    setBusyMessage('Mengunggah audio...');
+    try {
+      const res = await uploadProjectMedia(activeProject.id, file);
+      const obj = {
+        id: `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: file.name.replace(/\.[^.]+$/, '') || 'Audio',
+        src: res.url,
+        kind: 'sfx' as any,
+        volume: 1,
+        startSec: 0,
+        durationSec: res.durationSec || null,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        loop: false,
+        muted: false,
+      };
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc, i) =>
+          i === sceneIdx ? { ...sc, audioObjects: [...(sc.audioObjects || []), obj] } : sc
+        ),
+      }));
+      setActiveSceneIndex(sceneIdx);
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedShapeId(null);
+      setSelectedAudioId(obj.id);
+      setActiveTab('audio');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah audio.');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
 
   const handleMoveScene = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
@@ -2100,19 +3652,23 @@ export default function App() {
                 sc.subtitle = { ...sc.subtitle, enabled: true, text: action.text ?? sc.subtitle.text };
               } else if (action.type === 'set_title') {
                 sc.title = action.text ?? sc.title;
-                sc.titleCard = {
-                  ...(sc.titleCard ?? createDefaultTitleCard(sc.title)),
-                  enabled: true,
-                  text: sc.title,
-                };
+                const tc = (sc.textOverlays || []).find((t: any) => t.id === '__title_card__');
+                if (tc) {
+                  tc.enabled = true;
+                  tc.text = sc.title;
+                } else {
+                  sc.textOverlays = [...(sc.textOverlays || []), { id: '__title_card__', ...createDefaultTitleCard(sc.title), enabled: true, text: sc.title }];
+                }
               } else if (action.type === 'update_scene') {
                 if (typeof action.title === 'string') {
                   sc.title = action.title;
-                  sc.titleCard = {
-                    ...(sc.titleCard ?? createDefaultTitleCard(action.title)),
-                    enabled: true,
-                    text: action.title,
-                  };
+                  const tc = (sc.textOverlays || []).find((t: any) => t.id === '__title_card__');
+                  if (tc) {
+                    tc.enabled = true;
+                    tc.text = action.title;
+                  } else {
+                    sc.textOverlays = [...(sc.textOverlays || []), { id: '__title_card__', ...createDefaultTitleCard(action.title), enabled: true, text: action.title }];
+                  }
                 }
                 if (typeof (action as any).yearLocation === 'string') sc.yearLocation = (action as any).yearLocation;
                 if (typeof action.text === 'string') {
@@ -2122,11 +3678,13 @@ export default function App() {
                 if (action.patch) {
                   if (typeof action.patch.title === 'string') {
                     sc.title = action.patch.title;
-                    sc.titleCard = {
-                      ...(sc.titleCard ?? createDefaultTitleCard(action.patch.title)),
-                      enabled: true,
-                      text: action.patch.title,
-                    };
+                    const tc = (sc.textOverlays || []).find((t: any) => t.id === '__title_card__');
+                    if (tc) {
+                      tc.enabled = true;
+                      tc.text = action.patch.title;
+                    } else {
+                      sc.textOverlays = [...(sc.textOverlays || []), { id: '__title_card__', ...createDefaultTitleCard(action.patch.title), enabled: true, text: action.patch.title }];
+                    }
                   }
                   if (typeof action.patch.yearLocation === 'string') sc.yearLocation = action.patch.yearLocation;
                   if (typeof action.patch.narrationText === 'string') {
@@ -2373,13 +3931,14 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
-              const cur = sc.titleCard ?? createDefaultTitleCard(sc.title);
-              sc.titleCard = {
-                ...cur,
-                enabled: true,
-                ...(typeof action.xPct === 'number' ? { xPct: action.xPct } : {}),
-                ...(typeof action.yPct === 'number' ? { yPct: action.yPct } : {}),
-              };
+              let tc: any = (sc.textOverlays || []).find((t: any) => t.id === '__title_card__');
+              if (!tc) {
+                tc = { id: '__title_card__', ...createDefaultTitleCard(sc.title) } as any;
+                sc.textOverlays = [...(sc.textOverlays || []), tc];
+              }
+              tc.enabled = true;
+              if (typeof action.xPct === 'number') tc.xPct = action.xPct;
+              if (typeof action.yPct === 'number') tc.yPct = action.yPct;
               scenes[idx] = sc;
               return { ...proj, scenes };
             });
@@ -2531,8 +4090,12 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
-              const cur = sc.titleCard ?? createDefaultTitleCard(sc.title);
-              sc.titleCard = { ...cur, ...(action.patch || {}), enabled: true } as any;
+              let tc: any = (sc.textOverlays || []).find((t: any) => t.id === '__title_card__');
+              if (!tc) {
+                tc = { id: '__title_card__', ...createDefaultTitleCard(sc.title) } as any;
+                sc.textOverlays = [...(sc.textOverlays || []), tc];
+              }
+              Object.assign(tc, action.patch || {}, { enabled: true });
               scenes[idx] = sc;
               return { ...proj, scenes };
             });
@@ -2565,10 +4128,556 @@ export default function App() {
     };
   };
 
+  const selectedText =
+    activeTab === 'text' && selectedTextId
+      ? (activeScene?.textOverlays || []).find((t) => t.id === selectedTextId) ?? null
+      : null;
   const selectedLayer =
-    activeScene?.layers.find((l) => l.id === selectedLayerId) ??
-    activeScene?.layers[0] ??
-    null;
+    selectedText
+      ? null
+      : activeScene?.layers.find((l) => l.id === selectedLayerId) ??
+        activeScene?.layers[0] ??
+        null;
+  const timelineSelectedLayer =
+    selectedText
+      ? ({
+          id: selectedText.id,
+          name: selectedText.text || 'Teks',
+          keyframes: selectedText.keyframes || [],
+        } as any)
+      : selectedLayer;
+
+  const sceneRailNode = (
+            <SceneRail
+              scenes={activeProject.scenes}
+              project={activeProject}
+              providers={providers}
+              activeSceneIndex={activeSceneIndex}
+              selectedLayerId={selectedLayerId}
+              selectedTextId={selectedTextId}
+              selectedAudioId={selectedAudioId}
+              selectedShapeId={selectedShapeId}
+              selectedGroupId={selectedGroupId}
+              activeTab={activeTab}
+              aspectRatio={activeProject.aspectRatio}
+              autoFitDuration={activeProject.audioSettings.autoFitSceneDuration}
+              busyMessage={busyMessage}
+              onSelectScene={handleSelectScene}
+              onSelectSceneDetail={handleSelectSceneDetail}
+              onSelectLayerInScene={handleSelectLayerInScene}
+              onSelectSubtitleInScene={handleSelectSubtitleInScene}
+              onSelectAudioInScene={handleSelectAudioInScene}
+              onSelectTextInScene={handleSelectTextInScene}
+              onAddTextInScene={handleAddTextOverlay}
+              onSelectShapeInScene={handleSelectShapeInScene}
+              onAddShapeInScene={handleAddShapeOverlay}
+              onSelectGroupInScene={handleSelectGroupInScene}
+              onCopySelection={handleCopySelection}
+              onCopyGroup={handleCopyGroup}
+              onSaveGroupTemplate={handleSaveGroupTemplate}
+              onPasteClipboardInScene={handlePasteClipboardInScene}
+              clipboardHasContent={!!clipboardPayload}
+              objectTemplates={objectTemplates}
+              onSaveObjectTemplate={handleSaveObjectTemplate}
+              onInsertObjectTemplateInScene={handleInsertObjectTemplateInScene}
+              onDeleteObjectTemplate={handleDeleteObjectTemplate}
+              onUpdateSubtitleCues={handleUpdateSubtitleCuesInScene}
+              onAddGroupInScene={handleAddGroup}
+              onToggleGroupCollapsed={(groupId) => {
+                const group = (activeProject.scenes[activeSceneIndex]?.groups || []).find(
+                  (g) => g.id === groupId
+                );
+                if (group) handleUpdateGroup(groupId, { collapsed: !group.collapsed });
+              }}
+              onDeleteGroupInScene={handleDeleteGroup}
+              onAddScene={handleAddScene}
+              onDuplicateScene={handleDuplicateScene}
+              onDuplicateVariant={handleDuplicateVariant}
+              onMoveScene={handleMoveScene}
+              onReorderScenes={handleReorderScenes}
+              onReorderLayers={handleReorderLayers}
+              onReorderTextOverlays={handleReorderTextOverlays}
+              onAddObjectInScene={handleAddObjectInScene}
+              onAddAudioObjectInScene={handleAddAudioObjectInScene}
+              onDeleteScene={handleDeleteScene}
+              
+              onCollapseSidebar={() => setLeftCollapsed(true)}
+              onGenerateTtsForScene={handleGenerateTtsForScene}
+              onUpdateProject={(patch) =>
+                updateActiveProject((proj) => ({ ...proj, ...patch }))
+              }
+              onUseAsset={handleUseAsset}
+            />
+  );
+
+  const inspectorNode = (
+            <InspectorPanel
+              project={activeProject}
+              scene={activeScene}
+              providers={providers}
+              activeTab={activeTab}
+              selectedLayerId={selectedLayerId}
+              selectedAudioId={selectedAudioId}
+              selectedKeyframeId={selectedKeyframeId}
+              localTimeSec={localTimeSec}
+              busyMessage={busyMessage}
+                             errorMessage={errorMessage}
+               onClearError={() => setErrorMessage(null)}
+              onChangeTab={setActiveTab}
+              onSelectLayer={setSelectedLayerId}
+              onUpdateScene={updateActiveScene}
+              onUpdateProject={(patch) =>
+                updateActiveProject((proj) => {
+                  if (patch.globalSubtitleEnabled === true && activeScene) {
+                    const src = activeScene.subtitle;
+                    const sharedLayout: Partial<SubtitleConfig> = {
+                      enabled: src.enabled,
+                      showTitleTag: src.showTitleTag,
+                      xPct: src.xPct,
+                      yPct: src.yPct,
+                      widthPct: src.widthPct,
+                      heightPct: src.heightPct ?? 0,
+                      fontSize: src.fontSize,
+                      fontFamily: src.fontFamily,
+                      titleFontFamily: src.titleFontFamily,
+                      textAlign: src.textAlign,
+                      textColor: src.textColor,
+                      bgColor: src.bgColor,
+                      bgOpacity: src.bgOpacity,
+                      borderColor: src.borderColor,
+                      borderWidth: src.borderWidth,
+                      borderOpacity: src.borderOpacity,
+                      borderRadius: src.borderRadius,
+                    };
+                    return {
+                      ...proj,
+                      ...patch,
+                      scenes: proj.scenes.map((sc) => ({
+                        ...sc,
+                        subtitle: { ...sc.subtitle, ...sharedLayout },
+                      })),
+                    };
+                  }
+                  return { ...proj, ...patch };
+                })
+              }
+              onUploadBackgroundImage={handleUploadBackgroundImage}
+              onUploadLayerImages={handleUploadLayerImages}
+              onReplaceLayerImage={handleReplaceLayerImage}
+              onGenerateAiImage={handleGenerateAiImage}
+              onUpdateLayer={handleUpdateLayer}
+              onMoveLayer={handleMoveLayer}
+              onReorderLayer={handleReorderLayer}
+              onDeleteLayer={handleDeleteLayer}
+              onUpsertKeyframeAtTime={handleUpsertKeyframeAtTime}
+              onUpdateKeyframeTime={handleUpdateKeyframeTime}
+              onResetKeyframes={handleResetKeyframes}
+              onUpdateSubtitle={handleUpdateSubtitle}
+              onApplySubtitleGlobal={handleApplySubtitleGlobal}
+              selectedTextId={selectedTextId}
+              selectedShapeId={selectedShapeId}
+              selectedGroupId={selectedGroupId}
+              onSelectText={setSelectedTextId}
+              onUpdateTextOverlay={handleUpdateTextOverlay}
+              onAddTextOverlay={handleAddTextOverlay}
+              onDeleteTextOverlay={handleDeleteTextOverlay}
+              onAddShapeOverlay={handleAddShapeOverlay}
+              onUpdateShape={handleUpdateShape}
+              onDeleteShape={handleDeleteShape}
+              onAddGroup={handleAddGroup}
+              onUpdateGroup={handleUpdateGroup}
+              onDeleteGroup={handleDeleteGroup}
+              onAssignObjectToGroup={handleAssignObjectToGroup}
+              onApplySceneVisualToAll={handleApplySceneVisualToAll}
+              onApplySceneVisualToFollowing={handleApplySceneVisualToFollowing}
+              onApplyAudioVolumeToAll={handleApplyAudioToAll}
+              onApplyTitleToAll={handleApplyTitleToAll}
+              onPreviewTransition={handlePreviewTransition}
+              onDuplicateLayer={handleDuplicateLayer}
+              onApplyLayerMotionToAll={handleApplyLayerMotionToAll}
+              onGenerateSceneTts={handleGenerateSceneTts}
+              onGenerateTtsForScene={handleGenerateTtsForScene}
+              onUploadSceneVo={handleUploadSceneVo}
+              onUploadSceneSfx={async (file) => {
+                const res = await uploadProjectMedia(activeProject.id, file);
+                return res.url;
+              }}
+              onRemoveSceneAudio={() =>
+                updateActiveScene({
+                  audio: { src: null, durationSec: 0, volume: 1, sourceType: 'none' },
+                })
+              }
+              onUploadBgm={handleUploadBgm}
+              onAddAudioObject={handleAddAudioObject}
+              onUpdateAudioObject={handleUpdateAudioObject}
+              onDeleteAudioObject={handleDeleteAudioObject}
+              onUploadMasterVo={handleUploadMasterVo}
+              onCollapseSidebar={() => setRightCollapsed(true)}
+            />
+  );
+
+  const canvasNode = (
+          <div
+            className={
+              canvasFullscreen
+                ? 'fixed inset-0 z-40 flex flex-col items-center justify-start bg-[#020617] p-4'
+                : layoutMode === 'canvas-left'
+                  ? 'relative flex min-h-0 min-w-0 flex-1 flex-col'
+                  : `relative min-w-0 lg:h-full lg:min-h-0 ${CENTER_SPAN_CLASSES[centerSpan]} flex flex-col`
+            }
+          >
+            <div className="relative min-h-0 flex-1 w-full flex flex-col items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setCanvasFullscreen((v) => !v)}
+                className="absolute right-3 top-3 z-20 inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:text-indigo-300"
+                title={canvasFullscreen ? 'Keluar layar penuh canvas' : 'Layar penuh canvas'}
+              >
+                {canvasFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+              <StageViewport
+              scene={activeScene}
+              previousScene={
+                activeSceneIndex > 0
+                  ? activeProject.scenes[activeSceneIndex - 1] ?? null
+                  : null
+              }
+              previousSceneLocalTimeSec={
+                activeSceneIndex > 0
+                  ? spans[activeSceneIndex - 1]?.durationSec ?? 0
+                  : 0
+              }
+              aspectRatio={activeProject.aspectRatio}
+              localTimeSec={localTimeSec}
+              isPlaying={isPlaying}
+              playbackRate={playbackRate}
+              globalTimeRef={globalTimeRef}
+              sceneStartSec={activeSpan?.startSec ?? 0}
+              sceneDurationSec={activeSpan?.durationSec ?? activeScene.durationSec}
+              selectedLayerId={selectedLayerId}
+              selectedTextId={selectedTextId}
+              selectedShapeId={selectedShapeId}
+              selectedGroupId={selectedGroupId}
+              activeTab={activeTab}
+              onSelectLayer={(id) => {
+                setMultiSelection([]);
+                setSelectedLayerId(id);
+                setSelectedTextId(null);
+                setSelectedAudioId(null);
+                setSelectedShapeId(null);
+                            setActiveTab('layers');
+              }}
+              onSelectText={(id) => {
+                setMultiSelection([]);
+                setSelectedTextId(id);
+                setSelectedLayerId(null);
+                setSelectedAudioId(null);
+                setSelectedShapeId(null);
+                            setActiveTab('text');
+              }}
+              onSelectShape={(id) => {
+                setMultiSelection([]);
+                setSelectedShapeId(id);
+                setSelectedLayerId(null);
+                setSelectedTextId(null);
+                setSelectedAudioId(null);
+                            setActiveTab('shape');
+              }}
+              onSelectSubtitle={() => {
+                setSelectedLayerId(null);
+                setSelectedTextId(null);
+                setSelectedAudioId(null);
+                setSelectedShapeId(null);
+                            setActiveTab('subtitle');
+              }}
+              onDragShapePosition={(shapeId, xPct, yPct) => {
+                const shape = (activeScene?.shapes || []).find((s) => s.id === shapeId);
+                if (shape?.keyframes && shape.keyframes.length > 0) {
+                  handleUpsertKeyframeAtTime(shapeId, { x: xPct, y: yPct });
+                } else {
+                  handleUpdateShape(shapeId, { xPct, yPct });
+                }
+              }}
+              onResizeShape={(shapeId, patch) => handleUpdateShape(shapeId, patch)}
+              onResizeText={(textId, patch) => handleUpdateTextOverlay(textId, patch)}
+              onResizeTextScale={(textId, scale) =>
+                handleUpsertKeyframeAtTime(textId, { scale })
+              }
+              onResizeTextScaleRatios={(textId, scaleX, scaleY, xPct, yPct) =>
+                handleUpsertKeyframeAtTime(textId, { scaleX, scaleY, x: xPct, y: yPct })
+              }
+              onResizeSubtitle={(patch) => handleUpdateSubtitle(patch)}
+              onResizeLayerScale={(layerId, scale) =>
+                handleUpsertKeyframeAtTime(layerId, { scale })
+              }
+              onResizeLayerScaleRatios={(layerId, scaleX, scaleY, xPct, yPct) =>
+                handleUpsertKeyframeAtTime(layerId, { scaleX, scaleY, x: xPct, y: yPct })
+              }
+              onDragGroupMembers={handleDragGroupMembers}
+              onResizeGroupMembers={handleResizeGroupMembers}
+              multiSelection={multiSelection}
+              onToggleCanvasSelection={handleToggleCanvasSelection}
+              onDragLayerPosition={(layerId, xPct, yPct) =>
+                handleUpsertKeyframeAtTime(layerId, { x: xPct, y: yPct })
+              }
+              onDragSubtitlePosition={(xPct, yPct) =>
+                handleUpdateSubtitle({ xPct, yPct })
+              }
+              onDragTitlePosition={(xPct, yPct) => {
+                if (!activeScene) return;
+                const current =
+                  (activeScene.textOverlays || []).find((t: any) => t.id === '__title_card__') ?? createDefaultTitleCard(activeScene.title);
+                const kfs = current.keyframes || [];
+                const roundedT = Math.round(localTimeSec * 10) / 10;
+                const existing = kfs.find((k) => Math.abs(k.time - roundedT) < 0.15);
+                let nextKfs: LayerKeyframe[];
+                if (existing) {
+                  nextKfs = kfs.map((k) =>
+                    k.id === existing.id ? { ...k, x: xPct, y: yPct } : k
+                  );
+                } else {
+                  const base =
+                    kfs.length > 0 ? evaluateKeyframesAtTime(kfs, roundedT) : null;
+                  const newKf: LayerKeyframe = {
+                    id: `title-kf-${Date.now()}`,
+                    time: roundedT,
+                    x: xPct,
+                    y: yPct,
+                    scale: base?.scale ?? 1,
+                    rotation: base?.rotationDeg ?? 0,
+                    opacity: base?.opacity ?? 1,
+                    easing: 'easeInOut',
+                  };
+                  nextKfs = [...kfs, newKf].sort((a, b) => a.time - b.time);
+                }
+                const nextOverlay = { ...current, id: '__title_card__', enabled: true, xPct, yPct, keyframes: nextKfs };
+                const nextList = (activeScene.textOverlays || []).some((t: any) => t.id === '__title_card__')
+                  ? (activeScene.textOverlays || []).map((t: any) => (t.id === '__title_card__' ? { ...t, ...nextOverlay } : t))
+                  : [...(activeScene.textOverlays || []), nextOverlay];
+                updateActiveScene({ textOverlays: nextList });
+              }}
+              onDragTextPosition={(textId, xPct, yPct) => {
+                if (!activeScene) return;
+                handleUpsertKeyframeAtTime(textId, { x: xPct, y: yPct });
+              }}
+            />
+            </div>
+            {canvasFullscreen && (
+              <div className="mt-3 flex w-full shrink-0 flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-2 shadow-2xl">
+                <button type="button" onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"><SkipBack className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setIsPlaying((p) => !p)} className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]">
+                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
+                </button>
+                <select value={activeSceneIndex} onChange={(e) => handleSelectScene(Number(e.target.value))} className="max-w-[180px] rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200">
+                  {(activeProject?.scenes ?? []).map((sc, idx) => (
+                    <option key={sc.id} value={idx}>{idx + 1}. {sc.title}</option>
+                  ))}
+                </select>
+                <button type="button" onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"><SkipForward className="h-4 w-4" /></button>
+                <span className="font-mono text-[10px] tabular-nums text-slate-300">{localTimeSec.toFixed(2)}s / {(activeSpan?.durationSec ?? getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration)).toFixed(2)}s</span>
+              </div>
+            )}
+            {!canvasFullscreen && (
+              <div className="mt-2 flex w-full shrink-0 flex-wrap items-center gap-2 rounded border border-slate-800 bg-[#1E293B] px-3 py-2">
+                <button type="button" onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"><SkipBack className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setIsPlaying((p) => !p)} className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]">
+                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
+                </button>
+                <select value={activeSceneIndex} onChange={(e) => handleSelectScene(Number(e.target.value))} className="max-w-[180px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200">
+                  {(activeProject?.scenes ?? []).map((sc, idx) => (
+                    <option key={sc.id} value={idx}>{idx + 1}. {sc.title}</option>
+                  ))}
+                </select>
+                <select value={loopMode} onChange={(e) => setLoopMode(e.target.value as 'off' | 'scene' | 'all')} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200">
+                  <option value="off">Tanpa Loop</option>
+                  <option value="scene">Loop Adegan</option>
+                  <option value="all">Loop Semua</option>
+                </select>
+                <button type="button" onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"><SkipForward className="h-4 w-4" /></button>
+                <span className="font-mono text-[10px] tabular-nums text-slate-300">{localTimeSec.toFixed(2)}s / {(activeSpan?.durationSec ?? getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration)).toFixed(2)}s</span>
+              </div>
+            )}
+          </div>
+
+  );
+
+  const timelineDockNode = (
+      <div
+        ref={dockRef}
+        className={
+          timelineFullscreen
+            ? 'fixed inset-0 z-50 flex w-full flex-col bg-[#0F172A]'
+            : layoutMode === 'canvas-left'
+              ? 'flex w-full shrink-0 flex-col border-t border-slate-800 bg-[#0F172A]'
+              : 'sticky bottom-0 z-30 flex w-full shrink-0 flex-col border-t border-slate-800 bg-[#0F172A]/95 backdrop-blur-sm lg:static'
+        }
+        style={timelineFullscreen || dockHidden ? undefined : { height: dockHeight }}
+      >
+        {dockHidden ? (
+          <div className="flex w-full items-center justify-between gap-3 bg-slate-900/60 px-3 py-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))}
+                aria-label="Adegan Sebelumnya"
+                className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+              >
+                <SkipBack className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsPlaying((p) => !p)}
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#3730A3]"
+              >
+                {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))}
+                aria-label="Adegan Berikutnya"
+                className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+              <span className="text-[10px] tabular-nums text-slate-400">
+                {`${String(Math.floor(globalTimeSec / 60)).padStart(2, '0')}:${String(Math.floor(globalTimeSec % 60)).padStart(2, '0')}`}
+                {' / '}
+                {`${String(Math.floor(totalDurationSec / 60)).padStart(2, '0')}:${String(Math.floor(totalDurationSec % 60)).padStart(2, '0')}`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDockHidden(false)}
+              title="Tampilkan kembali pemutar & timeline"
+              className="inline-flex items-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition-colors hover:bg-slate-800 hover:text-indigo-300"
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+              <span>Tampilkan Pemutar &amp; Timeline</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Ubah tinggi dock pemutar dan timeline"
+              title={timelineFullscreen ? 'Mode layar penuh timeline' : 'Tarik untuk mengubah tinggi dock · klik dua kali untuk ukuran awal'}
+              onPointerDown={timelineFullscreen ? undefined : beginDockResize}
+              onDoubleClick={timelineFullscreen ? undefined : () => setDockHeight(300)}
+              className={`group relative flex h-6 w-full shrink-0 touch-none select-none items-center justify-center border-b border-slate-800/80 bg-slate-900/40 ${timelineFullscreen ? '' : 'cursor-row-resize'}`}
+            >
+              <span className="h-1 w-16 rounded-full bg-slate-600 transition-colors group-hover:bg-indigo-500/80" />
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setTimelineFullscreen((v) => {
+                  const next = !v;
+                  if (next) setDockHidden(false);
+                  return next;
+                })}
+                aria-label={timelineFullscreen ? 'Keluar layar penuh timeline' : 'Layar penuh timeline'}
+                title={timelineFullscreen ? 'Keluar layar penuh' : 'Layar penuh timeline'}
+                className="absolute right-9 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-800 hover:text-indigo-300"
+              >
+                {timelineFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setDockHidden(true)}
+                aria-label="Sembunyikan timeline"
+                title="Sembunyikan timeline"
+                className="absolute right-2 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-800 hover:text-indigo-300"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-2 sm:px-5">
+              <TimelinePanel
+            scenes={activeProject.scenes}
+            spans={spans}
+            totalDurationSec={totalDurationSec}
+            globalTimeSec={globalTimeSec}
+            activeSceneIndex={activeSceneIndex}
+            localTimeSec={localTimeSec}
+            activeSceneDuration={
+              activeSpan?.durationSec ??
+              getEffectiveSceneDuration(
+                activeScene,
+                activeProject.audioSettings.autoFitSceneDuration
+              )
+            }
+            isPlaying={isPlaying}
+                          loopMode={loopMode}
+              playbackRate={playbackRate}
+              onChangePlaybackRate={handleChangePlaybackRate}
+            selectedLayer={timelineSelectedLayer as any}
+            selectedTextId={selectedTextId}
+            selectedShapeId={selectedShapeId}
+            selectedKeyframeId={selectedKeyframeId}
+            onSelectLayerId={(id: string) => { setSelectedLayerId(id); setSelectedTextId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('layers'); }}
+            onSelectTextId={(id: string) => { setSelectedTextId(id); setSelectedLayerId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('text'); }}
+            onSelectShapeId={(id: string) => { setSelectedShapeId(id); setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(null); setActiveTab('shape'); }}
+            onSelectAudioId={(id: string) => { setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(id); setActiveTab('audio'); }}
+            onUpdateAudioObject={handleUpdateAudioObject}
+            onUpdateObjectVisibility={(objectId, type, patch) => {
+              if (type === 'layer') {
+                handleUpdateLayer(objectId, patch as any);
+              } else if (type === 'shape') {
+                handleUpdateShape(objectId, patch as any);
+              } else {
+                handleUpdateTextOverlay(objectId, patch as any);
+              }
+            }}
+            onToggleObjectVisible={(type, id) => {
+              if (type === 'layer') {
+                const layer = activeScene?.layers.find((l) => l.id === id);
+                handleUpdateLayer(id, { visible: !(layer?.visible ?? true) } as any);
+              } else {
+                const t = activeScene?.textOverlays?.find((o: any) => o.id === id);
+                if (t) handleUpdateTextOverlay(id, { enabled: !t.enabled } as any);
+              }
+            }}
+            onToggleAudioMute={(id) => {
+              const a = (activeScene?.audioObjects || []).find((o: any) => o.id === id);
+              if (a) handleUpdateAudioObject(id, { muted: !a.muted });
+            }}
+            onDeleteObject={(type, id) => {
+              if (type === 'layer') handleDeleteLayer(id);
+              if (type === 'text') handleDeleteTextOverlay(id);
+              if (type === 'shape') handleDeleteShape(id);
+              if (type === 'audio') handleDeleteAudioObject(id);
+            }}
+            onTogglePlay={() => setIsPlaying((p) => !p)}
+                          onChangeLoopMode={setLoopMode}
+            onScrubGlobal={handleScrubGlobal}
+            onScrubLocal={handleScrubLocal}
+            onSelectScene={handleSelectScene}
+            onAddKeyframeAtCurrent={() => {
+              if (selectedShapeId) handleUpsertKeyframeAtTime(selectedShapeId, {});
+              else if (selectedTextId) handleUpsertKeyframeAtTime(selectedTextId, {});
+              else if (selectedLayer) handleUpsertKeyframeAtTime(selectedLayer.id, {});
+            }}
+            onAddKeyframeAtTime={(objectId, timeSec) => {
+              handleUpsertKeyframeAtTime(objectId, {}, timeSec);
+            }}
+            onUpdateKeyframeTime={handleUpdateKeyframeTime}
+            onResetKeyframes={() => {
+              if (selectedLayer) handleResetKeyframes(selectedLayer.id);
+            }}
+            onSelectKeyframe={(kf) => setSelectedKeyframeId(kf.id)}
+            onDeleteKeyframe={handleDeleteKeyframe}
+            onUpdateSubtitleCues={handleUpdateSubtitleCues}
+            onUpdateTransitionDuration={handleChangeTransitionDuration}
+          />
+            </div>
+          </>
+        )}
+      </div>
+  );
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0F172A] text-slate-100 lg:h-screen lg:overflow-hidden">
@@ -2661,6 +4770,7 @@ export default function App() {
                 <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-52 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
                   <button type="button" role="menuitem" onClick={() => { updateActiveProject((p) => ({ ...p, aspectRatio: p.aspectRatio === '9:16' ? '16:9' : '9:16' })); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">Rasio: {activeProject.aspectRatio}</button>
                   <button type="button" role="menuitem" onClick={() => { setLeftCollapsed((v) => !v); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">Panel Adegan</button>
+                  <button type="button" role="menuitem" onClick={() => { setLayoutMode((mode) => (mode === 'canvas-left' ? 'default' : 'canvas-left')); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">{layoutMode === 'canvas-left' ? 'Layout Default' : 'Layout 2 Kolom'}</button>
                 </div>
               )}
             </div>
@@ -2668,7 +4778,7 @@ export default function App() {
             {/* Menu Audio */}
             <button
               type="button"
-              onClick={() => setActiveTab('audio')}
+              onClick={() => { setSelectedAudioId(null); setActiveTab('audio'); }}
               className="inline-flex h-8 items-center rounded px-2.5 transition-colors hover:bg-slate-800/60 hover:text-indigo-300"
             >
               Audio
@@ -2723,6 +4833,28 @@ export default function App() {
 
             {/* Toolbar actions */}
             <div className="ml-2 flex shrink-0 items-center gap-1.5 border-l border-slate-800 pl-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setLayoutMode((mode) =>
+                    mode === 'canvas-left' ? 'default' : 'canvas-left'
+                  )
+                }
+                aria-pressed={layoutMode === 'canvas-left'}
+                title={
+                  layoutMode === 'canvas-left'
+                    ? 'Kembali ke layout default (3 kolom + timeline bawah)'
+                    : 'Layout 2 kolom: canvas kiri penuh, panel lain di kanan'
+                }
+                className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[11px] font-semibold transition-colors ${
+                  layoutMode === 'canvas-left'
+                    ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20'
+                    : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-indigo-300'
+                }`}
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+                <span>{layoutMode === 'canvas-left' ? '2 Kolom' : 'Layout'}</span>
+              </button>
               <button
                 type="button"
                 onClick={handleUndo}
@@ -2841,8 +4973,14 @@ export default function App() {
       </div>
 
       {/* Main 3-Column Motion-Comic Maker Workspace */}
-      <main className="relative flex w-full min-h-0 flex-1 flex-col px-4 py-4 sm:px-6">
-        {leftCollapsed && (
+      <main
+        className={
+          layoutMode === 'canvas-left'
+            ? 'relative flex w-full min-h-0 flex-1 flex-col gap-3 px-3 py-2 lg:flex-row'
+            : 'relative flex w-full min-h-0 flex-1 flex-col px-4 py-4 sm:px-6'
+        }
+      >
+        {layoutMode === 'default' && leftCollapsed && (
           <button
             type="button"
             onClick={() => setLeftCollapsed(false)}
@@ -2853,182 +4991,73 @@ export default function App() {
             <PanelLeftOpen className="h-4 w-4" />
           </button>
         )}
-        <div className="grid grid-cols-1 items-start gap-5 transition-all lg:h-full lg:min-h-0 lg:grid-cols-12 lg:items-stretch">
-          {/* Left Rail: Scene Storyboard */}
-          <div
-            className={`min-w-0 lg:h-full lg:min-h-0 ${LEFT_SPAN_CLASSES[leftSpan]} ${
-              leftCollapsed ? 'hidden' : ''
-            }`}
-          >
-            <SceneRail
-              scenes={activeProject.scenes}
-              project={activeProject}
-              providers={providers}
-              activeSceneIndex={activeSceneIndex}
-              selectedLayerId={selectedLayerId}
-              activeTab={activeTab}
-              aspectRatio={activeProject.aspectRatio}
-              autoFitDuration={activeProject.audioSettings.autoFitSceneDuration}
-              busyMessage={busyMessage}
-              onSelectScene={handleSelectScene}
-              onSelectSceneDetail={handleSelectSceneDetail}
-              onSelectLayerInScene={handleSelectLayerInScene}
-              onSelectSubtitleInScene={handleSelectSubtitleInScene}
-              onAddScene={handleAddScene}
-              onDuplicateScene={handleDuplicateScene}
-              onDuplicateVariant={handleDuplicateVariant}
-              onMoveScene={handleMoveScene}
-              onReorderScenes={handleReorderScenes}
-              onDeleteScene={handleDeleteScene}
-              onBatchDeleteEmpty={handleBatchDeleteEmpty}
-              onCollapseSidebar={() => setLeftCollapsed(true)}
-              onGenerateTtsForScene={handleGenerateTtsForScene}
-              onUpdateProject={(patch) =>
-                updateActiveProject((proj) => ({ ...proj, ...patch }))
-              }
-              onUseAsset={handleUseAsset}
-            />
-          </div>
-
-          {/* Center: Interactive 9:16 / 16:9 Parallax Stage & Continuous Timeline */}
-          <div className={`min-w-0 lg:h-full lg:min-h-0 ${CENTER_SPAN_CLASSES[centerSpan]}`}>
-            <StageViewport
-              scene={activeScene}
-              previousScene={
-                activeSceneIndex > 0
-                  ? activeProject.scenes[activeSceneIndex - 1] ?? null
-                  : null
-              }
-              previousSceneLocalTimeSec={
-                activeSceneIndex > 0
-                  ? spans[activeSceneIndex - 1]?.durationSec ?? 0
-                  : 0
-              }
-              aspectRatio={activeProject.aspectRatio}
-              localTimeSec={localTimeSec}
-              isPlaying={isPlaying}
-              playbackRate={playbackRate}
-              globalTimeRef={globalTimeRef}
-              sceneStartSec={activeSpan?.startSec ?? 0}
-              sceneDurationSec={activeSpan?.durationSec ?? activeScene.durationSec}
-              selectedLayerId={selectedLayerId}
-              activeTab={activeTab}
-              onSelectLayer={(id) => {
-                setSelectedLayerId(id);
-                setActiveTab('layers');
-              }}
-              onDragLayerPosition={(layerId, xPct, yPct) =>
-                handleUpsertKeyframeAtTime(layerId, { x: xPct, y: yPct })
-              }
-              onDragSubtitlePosition={(xPct, yPct) =>
-                handleUpdateSubtitle({ xPct, yPct })
-              }
-              onDragTitlePosition={(xPct, yPct) => {
-                if (!activeScene) return;
-                const current =
-                  activeScene.titleCard ?? createDefaultTitleCard(activeScene.title);
-                updateActiveScene({
-                  titleCard: { ...current, enabled: true, xPct, yPct },
-                });
-              }}
-            />
-
-          </div>
-
-          {/* Right: Tabbed Inspector */}
-          <div
-            className={`min-w-0 lg:h-full lg:min-h-0 ${RIGHT_SPAN_CLASSES[rightSpan]} ${
-              rightCollapsed ? 'hidden' : ''
-            }`}
-          >
-            <InspectorPanel
-              project={activeProject}
-              scene={activeScene}
-              providers={providers}
-              activeTab={activeTab}
-              selectedLayerId={selectedLayerId}
-              selectedKeyframeId={selectedKeyframeId}
-              localTimeSec={localTimeSec}
-              busyMessage={busyMessage}
-                             errorMessage={errorMessage}
-               onClearError={() => setErrorMessage(null)}
-              onChangeTab={setActiveTab}
-              onSelectLayer={setSelectedLayerId}
-              onUpdateScene={updateActiveScene}
-              onUpdateProject={(patch) =>
-                updateActiveProject((proj) => {
-                  if (patch.globalSubtitleEnabled === true && activeScene) {
-                    const src = activeScene.subtitle;
-                    const sharedLayout: Partial<SubtitleConfig> = {
-                      enabled: src.enabled,
-                      showTitleTag: src.showTitleTag,
-                      xPct: src.xPct,
-                      yPct: src.yPct,
-                      widthPct: src.widthPct,
-                      heightPct: src.heightPct ?? 0,
-                      fontSize: src.fontSize,
-                      fontFamily: src.fontFamily,
-                      titleFontFamily: src.titleFontFamily,
-                      textAlign: src.textAlign,
-                      textColor: src.textColor,
-                      bgColor: src.bgColor,
-                      bgOpacity: src.bgOpacity,
-                      borderColor: src.borderColor,
-                      borderWidth: src.borderWidth,
-                      borderOpacity: src.borderOpacity,
-                      borderRadius: src.borderRadius,
-                    };
-                    return {
-                      ...proj,
-                      ...patch,
-                      scenes: proj.scenes.map((sc) => ({
-                        ...sc,
-                        subtitle: { ...sc.subtitle, ...sharedLayout },
-                      })),
-                    };
-                  }
-                  return { ...proj, ...patch };
-                })
-              }
-              onUploadBackgroundImage={handleUploadBackgroundImage}
-              onUploadLayerImages={handleUploadLayerImages}
-              onReplaceLayerImage={handleReplaceLayerImage}
-              onGenerateAiImage={handleGenerateAiImage}
-              onUpdateLayer={handleUpdateLayer}
-              onMoveLayer={handleMoveLayer}
-              onReorderLayer={handleReorderLayer}
-              onDeleteLayer={handleDeleteLayer}
-              onUpsertKeyframeAtTime={handleUpsertKeyframeAtTime}
-              onUpdateKeyframeTime={handleUpdateKeyframeTime}
-              onResetKeyframes={handleResetKeyframes}
-              onUpdateSubtitle={handleUpdateSubtitle}
-              onApplySubtitleGlobal={handleApplySubtitleGlobal}
-              onApplySceneVisualToAll={handleApplySceneVisualToAll}
-              onApplySceneVisualToFollowing={handleApplySceneVisualToFollowing}
-              onApplyAudioVolumeToAll={handleApplyAudioToAll}
-              onApplyTitleToAll={handleApplyTitleToAll}
-              onPreviewTransition={handlePreviewTransition}
-              onDuplicateLayer={handleDuplicateLayer}
-              onApplyLayerMotionToAll={handleApplyLayerMotionToAll}
-              onGenerateSceneTts={handleGenerateSceneTts}
-              onGenerateTtsForScene={handleGenerateTtsForScene}
-              onUploadSceneVo={handleUploadSceneVo}
-              onUploadSceneSfx={async (file) => {
-                const res = await uploadProjectMedia(activeProject.id, file);
-                return res.url;
-              }}
-              onRemoveSceneAudio={() =>
-                updateActiveScene({
-                  audio: { src: null, durationSec: 0, volume: 1, sourceType: 'none' },
-                })
-              }
-              onUploadBgm={handleUploadBgm}
-              onUploadMasterVo={handleUploadMasterVo}
-              onCollapseSidebar={() => setRightCollapsed(true)}
-            />
-          </div>
-        </div>
-        {rightCollapsed && (
+        {layoutMode === 'canvas-left' ? (
+            <>
+              <div
+                className={`flex min-h-0 min-w-0 flex-1 flex-col p-2 lg:h-full lg:flex-none lg:max-w-[calc(100%-360px)] ${
+                  activeProject.aspectRatio === '9:16'
+                    ? 'lg:aspect-[9/16]'
+                    : 'lg:aspect-[16/9]'
+                }`}
+              >
+                {canvasNode}
+              </div>
+              <div className="flex min-h-0 w-full shrink-0 flex-col gap-3 lg:min-w-[320px] lg:flex-1 lg:shrink">
+                {(leftCollapsed || rightCollapsed) && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {leftCollapsed && (
+                      <button
+                        type="button"
+                        onClick={() => setLeftCollapsed(false)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-800 bg-slate-900/60 px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-indigo-500/50 hover:text-indigo-300"
+                      >
+                        <PanelLeftOpen className="h-3.5 w-3.5" />
+                        <span>Panel Adegan</span>
+                      </button>
+                    )}
+                    {rightCollapsed && (
+                      <button
+                        type="button"
+                        onClick={() => setRightCollapsed(false)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-800 bg-slate-900/60 px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-indigo-500/50 hover:text-indigo-300"
+                      >
+                        <PanelRightOpen className="h-3.5 w-3.5" />
+                        <span>Panel Inspector</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="flex min-h-0 flex-1 gap-3">
+                  {!leftCollapsed && (
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">{sceneRailNode}</div>
+                  )}
+                  {!rightCollapsed && (
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">{inspectorNode}</div>
+                  )}
+                </div>
+                {timelineDockNode}
+              </div>
+            </>
+          ) : (
+            <div className="grid grid-cols-1 items-start gap-5 transition-all lg:h-full lg:min-h-0 lg:grid-cols-12 lg:items-stretch">
+              <div
+                className={`min-w-0 lg:h-full lg:min-h-0 ${LEFT_SPAN_CLASSES[leftSpan]} ${
+                  leftCollapsed ? 'hidden' : ''
+                }`}
+              >
+                {sceneRailNode}
+              </div>
+              {canvasNode}
+              <div
+                className={`min-w-0 lg:h-full lg:min-h-0 ${RIGHT_SPAN_CLASSES[rightSpan]} ${
+                  rightCollapsed ? 'hidden' : ''
+                }`}
+              >
+                {inspectorNode}
+              </div>
+            </div>
+          )}
+        {layoutMode === 'default' && rightCollapsed && (
           <button
             type="button"
             onClick={() => setRightCollapsed(false)}
@@ -3048,125 +5077,7 @@ export default function App() {
         onOpenChange={setChatOpen}
       />
 
-      {/* Dock bawah: pemutar & timeline lebar penuh (menempel di dasar layar) */}
-      <div
-        ref={dockRef}
-        className="sticky bottom-0 z-30 flex w-full shrink-0 flex-col border-t border-slate-800 bg-[#0F172A]/95 backdrop-blur-sm lg:static"
-        style={dockHidden ? undefined : { height: dockHeight }}
-      >
-        {dockHidden ? (
-          <div className="flex w-full items-center justify-between gap-3 bg-slate-900/60 px-3 py-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))}
-                aria-label="Adegan Sebelumnya"
-                className="inline-flex h-9 w-9 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
-              >
-                <SkipBack className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsPlaying((p) => !p)}
-                className="inline-flex min-h-[38px] items-center gap-2 rounded bg-[#4F46E5] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3]"
-              >
-                {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))}
-                aria-label="Adegan Berikutnya"
-                className="inline-flex h-9 w-9 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
-              >
-                <SkipForward className="h-4 w-4" />
-              </button>
-              <span className="text-[11px] tabular-nums text-slate-400">
-                {`${String(Math.floor(globalTimeSec / 60)).padStart(2, '0')}:${String(Math.floor(globalTimeSec % 60)).padStart(2, '0')}`}
-                {' / '}
-                {`${String(Math.floor(totalDurationSec / 60)).padStart(2, '0')}:${String(Math.floor(totalDurationSec % 60)).padStart(2, '0')}`}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDockHidden(false)}
-              title="Tampilkan kembali pemutar & timeline"
-              className="inline-flex items-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition-colors hover:bg-slate-800 hover:text-indigo-300"
-            >
-              <ChevronUp className="h-3.5 w-3.5" />
-              <span>Tampilkan Pemutar &amp; Timeline</span>
-            </button>
-          </div>
-        ) : (
-          <>
-            <div
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Ubah tinggi dock pemutar dan timeline"
-              title="Tarik untuk mengubah tinggi dock · klik dua kali untuk ukuran awal"
-              onPointerDown={beginDockResize}
-              onDoubleClick={() => setDockHeight(300)}
-              className="group relative flex h-6 w-full shrink-0 cursor-row-resize touch-none select-none items-center justify-center border-b border-slate-800/80 bg-slate-900/40"
-            >
-              <span className="h-1 w-16 rounded-full bg-slate-600 transition-colors group-hover:bg-indigo-500/80" />
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setDockHidden(true)}
-                aria-label="Sembunyikan timeline"
-                title="Sembunyikan timeline"
-                className="absolute right-2 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-800 hover:text-indigo-300"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div className="studio-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-2 sm:px-5">
-              <TimelinePanel
-            scenes={activeProject.scenes}
-            spans={spans}
-            totalDurationSec={totalDurationSec}
-            globalTimeSec={globalTimeSec}
-            activeSceneIndex={activeSceneIndex}
-            localTimeSec={localTimeSec}
-            activeSceneDuration={
-              activeSpan?.durationSec ??
-              getEffectiveSceneDuration(
-                activeScene,
-                activeProject.audioSettings.autoFitSceneDuration
-              )
-            }
-            isPlaying={isPlaying}
-                          loopMode={loopMode}
-              playbackRate={playbackRate}
-              onChangePlaybackRate={handleChangePlaybackRate}
-            selectedLayer={selectedLayer}
-            selectedKeyframeId={selectedKeyframeId}
-            onTogglePlay={() => setIsPlaying((p) => !p)}
-                          onChangeLoopMode={setLoopMode}
-            onScrubGlobal={handleScrubGlobal}
-            onScrubLocal={handleScrubLocal}
-            onSelectScene={handleSelectScene}
-            onAddKeyframeAtCurrent={() => {
-              if (selectedLayer) handleUpsertKeyframeAtTime(selectedLayer.id, {});
-            }}
-            onAddKeyframeAtTime={(timeSec) => {
-              if (selectedLayer) {
-                handleUpsertKeyframeAtTime(selectedLayer.id, {}, timeSec);
-              }
-            }}
-            onUpdateKeyframeTime={handleUpdateKeyframeTime}
-            onResetKeyframes={() => {
-              if (selectedLayer) handleResetKeyframes(selectedLayer.id);
-            }}
-            onSelectKeyframe={(kf) => setSelectedKeyframeId(kf.id)}
-            onDeleteKeyframe={handleDeleteKeyframe}
-            onUpdateSubtitleCues={handleUpdateSubtitleCues}
-            onUpdateTransitionDuration={handleChangeTransitionDuration}
-          />
-            </div>
-          </>
-        )}
-      </div>
+      {layoutMode === 'default' && timelineDockNode}
 
       <ProjectModal
         isOpen={projectModalOpen}

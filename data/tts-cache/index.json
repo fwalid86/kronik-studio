@@ -2,6 +2,361 @@
   "version": 1,
   "entries": [
     {
+      "key": "612705450c7ca7adb1827790d87e1235f8b4bd6f",
+      "file": "612705450c7ca7adb1827790d87e1235f8b4bd6f.wav",
+      "provider": "gemini-tts",
+      "voice": "Fenrir",
+      "text": "Bayangkan sebuah wilayah dengan pegunungan tertinggi di kawasan tropis, hutan yang luas, dan ribuan tahun sejarah manusia. Inilah Papua. Banyak orang mengenal Papua karena kekayaan alam dan keindahannya. Namun, ada bagian sejarahnya yang jauh lebih menarik dan jarang dibicarakan. Papua ternyata menyimpan jejak peradaban manusia purba, jaringan perdagangan kuno, kerajaan pesisir, hingga kisah masyarakat yang telah terhubung dengan dunia luar jauh sebelum kedatangan bangsa Eropa.",
+      "stylePrompt": "",
+      "durationSec": 37.41,
+      "bytes": 1803440,
+      "createdAt": "2026-12-07T04:04:24.093Z",
+      "lastUsedAt": "2026-12-07T04:04:24.093Z",
+      "projectId": "kronik-papua-sejarah-tersembunyi",
+      "sceneId": "papua-01"
+    },
+    {
+      "key": "c853272b93eba768c696b3bdb8d075d077400c64",
+      "file": "c853272b93eba768c696b3bdb8d075d077400c64.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Bayangkan sebuah wilayah dengan pegunungan tertinggi di kawasan tropis, hutan yang luas, dan ribuan tahun sejarah manusia. Inilah Papua. Banyak orang mengenal Papua karena kekayaan alam dan keindahannya. Namun, ada bagian sejarahnya yang jauh lebih menarik dan jarang dibicarakan. Papua ternyata menyimpan jejak peradaban manusia purba, jaringan perdagangan kuno, kerajaan pesisir, hingga kisah masyarakat yang telah terhubung dengan dunia luar jauh sebelum kedatangan bangsa Eropa.",
+      "stylePrompt": "",
+      "durationSec": 37.15,
+      "bytes": 222912,
+      "createdAt": "2026-12-07T04:03:31.340Z",
+      "lastUsedAt": "2026-12-07T04:03:31.340Z",
+      "projectId": "kronik-papua-sejarah-tersembunyi",
+      "sceneId": "papua-01",
+      "wordTimings": [
+        {
+          "word": "Bayangkan",
+          "start": 0.1,
+          "end": 0.75
+        },
+        {
+          "word": "sebuah",
+          "start": 0.75,
+          "end": 1.1
+        },
+        {
+          "word": "wilayah",
+          "start": 1.1,
+          "end": 1.625
+        },
+        {
+          "word": "dengan",
+          "start": 1.625,
+          "end": 1.95
+        },
+        {
+          "word": "pegunungan",
+          "start": 1.95,
+          "end": 2.4375
+        },
+        {
+          "word": "tertinggi",
+          "start": 2.4375,
+          "end": 3.075
+        },
+        {
+          "word": "di",
+          "start": 3.075,
+          "end": 3.2
+        },
+        {
+          "word": "kawasan",
+          "start": 3.2,
+          "end": 3.6750000000000003
+        },
+        {
+          "word": "tropis",
+          "start": 3.675,
+          "end": 4.3
+        },
+        {
+          "word": "hutan",
+          "start": 4.6,
+          "end": 4.975
+        },
+        {
+          "word": "yang",
+          "start": 4.975,
+          "end": 5.137499999999999
+        },
+        {
+          "word": "luas",
+          "start": 5.1375,
+          "end": 5.6625000000000005
+        },
+        {
+          "word": "dan",
+          "start": 5.9875,
+          "end": 6.2124999999999995
+        },
+        {
+          "word": "ribuan",
+          "start": 6.2125,
+          "end": 6.6000000000000005
+        },
+        {
+          "word": "tahun",
+          "start": 6.6,
+          "end": 7.0375
+        },
+        {
+          "word": "sejarah",
+          "start": 7.0375,
+          "end": 7.6125
+        },
+        {
+          "word": "manusia",
+          "start": 7.6125,
+          "end": 8.4
+        },
+        {
+          "word": "Inilah",
+          "start": 9.2375,
+          "end": 9.8625
+        },
+        {
+          "word": "Papua",
+          "start": 9.8625,
+          "end": 10.700000000000001
+        },
+        {
+          "word": "Banyak",
+          "start": 11.5375,
+          "end": 11.9625
+        },
+        {
+          "word": "orang",
+          "start": 11.9625,
+          "end": 12.3125
+        },
+        {
+          "word": "mengenal",
+          "start": 12.3125,
+          "end": 12.6375
+        },
+        {
+          "word": "Papua",
+          "start": 12.6375,
+          "end": 13.1625
+        },
+        {
+          "word": "karena",
+          "start": 13.1625,
+          "end": 13.5625
+        },
+        {
+          "word": "kekayaan",
+          "start": 13.5625,
+          "end": 14.1125
+        },
+        {
+          "word": "alam",
+          "start": 14.1125,
+          "end": 14.5625
+        },
+        {
+          "word": "dan",
+          "start": 14.5625,
+          "end": 14.8375
+        },
+        {
+          "word": "keindahannya",
+          "start": 14.8375,
+          "end": 15.825000000000001
+        },
+        {
+          "word": "Namun",
+          "start": 16.6625,
+          "end": 17.2875
+        },
+        {
+          "word": "ada",
+          "start": 17.7125,
+          "end": 17.987499999999997
+        },
+        {
+          "word": "bagian",
+          "start": 17.9875,
+          "end": 18.400000000000002
+        },
+        {
+          "word": "sejarahnya",
+          "start": 18.4,
+          "end": 18.9625
+        },
+        {
+          "word": "yang",
+          "start": 18.9625,
+          "end": 19.174999999999997
+        },
+        {
+          "word": "jauh",
+          "start": 19.175,
+          "end": 19.6375
+        },
+        {
+          "word": "lebih",
+          "start": 19.6375,
+          "end": 19.925
+        },
+        {
+          "word": "menarik",
+          "start": 19.925,
+          "end": 20.5625
+        },
+        {
+          "word": "dan",
+          "start": 20.5625,
+          "end": 20.8125
+        },
+        {
+          "word": "jarang",
+          "start": 20.8125,
+          "end": 21.2375
+        },
+        {
+          "word": "dibicarakan",
+          "start": 21.2375,
+          "end": 22.2375
+        },
+        {
+          "word": "Papua",
+          "start": 23.075,
+          "end": 23.5875
+        },
+        {
+          "word": "ternyata",
+          "start": 23.5875,
+          "end": 24.0875
+        },
+        {
+          "word": "menyimpan",
+          "start": 24.0875,
+          "end": 24.5875
+        },
+        {
+          "word": "jejak",
+          "start": 24.5875,
+          "end": 24.9375
+        },
+        {
+          "word": "peradaban",
+          "start": 24.9375,
+          "end": 25.45
+        },
+        {
+          "word": "manusia",
+          "start": 25.45,
+          "end": 25.9625
+        },
+        {
+          "word": "purba",
+          "start": 25.9625,
+          "end": 26.625
+        },
+        {
+          "word": "jaringan",
+          "start": 26.975,
+          "end": 27.55
+        },
+        {
+          "word": "perdagangan",
+          "start": 27.55,
+          "end": 28.1125
+        },
+        {
+          "word": "kuno",
+          "start": 28.1125,
+          "end": 28.650000000000002
+        },
+        {
+          "word": "kerajaan",
+          "start": 28.9625,
+          "end": 29.525
+        },
+        {
+          "word": "pesisir",
+          "start": 29.525,
+          "end": 30.2125
+        },
+        {
+          "word": "hingga",
+          "start": 30.525,
+          "end": 30.825
+        },
+        {
+          "word": "kisah",
+          "start": 30.825,
+          "end": 31.162499999999998
+        },
+        {
+          "word": "masyarakat",
+          "start": 31.1625,
+          "end": 31.775000000000002
+        },
+        {
+          "word": "yang",
+          "start": 31.775,
+          "end": 31.912499999999998
+        },
+        {
+          "word": "telah",
+          "start": 31.9125,
+          "end": 32.1
+        },
+        {
+          "word": "terhubung",
+          "start": 32.1,
+          "end": 32.625
+        },
+        {
+          "word": "dengan",
+          "start": 32.625,
+          "end": 33.0125
+        },
+        {
+          "word": "dunia",
+          "start": 33.0125,
+          "end": 33.362500000000004
+        },
+        {
+          "word": "luar",
+          "start": 33.3625,
+          "end": 33.675
+        },
+        {
+          "word": "jauh",
+          "start": 33.675,
+          "end": 34.137499999999996
+        },
+        {
+          "word": "sebelum",
+          "start": 34.1375,
+          "end": 34.612500000000004
+        },
+        {
+          "word": "kedatangan",
+          "start": 34.6125,
+          "end": 35.175
+        },
+        {
+          "word": "bangsa",
+          "start": 35.175,
+          "end": 35.625
+        },
+        {
+          "word": "Eropa",
+          "start": 35.625,
+          "end": 36.3125
+        }
+      ]
+    },
+    {
       "key": "ab286ca3ace8af2ec5edb56ae7cc2285c8337a38",
       "file": "ab286ca3ace8af2ec5edb56ae7cc2285c8337a38.mp3",
       "provider": "edge-tts",

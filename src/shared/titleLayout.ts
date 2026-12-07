@@ -175,7 +175,8 @@ export function drawTitleCanvas(
   rawCtx: unknown,
   title: TitleConfig | undefined,
   stage: StageSize,
-  opacity = 1
+  opacity = 1,
+  transform?: { scale?: number; rotation?: number; opacity?: number }
 ): void {
   const ctx = rawCtx as TitleCanvasContext;
   const layout = layoutTitleCard(title, stage, (text, fontCss) => {
@@ -185,7 +186,18 @@ export function drawTitleCanvas(
   if (!layout || !title) return;
 
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
+  const tScale = Math.max(0.1, transform?.scale ?? 1);
+  const tRotation = transform?.rotation ?? 0;
+  const tOpacity = Math.max(0, Math.min(1, transform?.opacity ?? 1));
+  ctx.globalAlpha = Math.max(0, Math.min(1, opacity * tOpacity));
+  if (tScale !== 1 || tRotation !== 0) {
+    const cx = layout.boxX + layout.boxWidth / 2;
+    const cy = layout.boxY + layout.boxHeight / 2;
+    (ctx as any).translate(cx, cy);
+    (ctx as any).rotate((tRotation * Math.PI) / 180);
+    (ctx as any).scale(tScale, tScale);
+    (ctx as any).translate(-cx, -cy);
+  }
 
   if (layout.hasFrame) {
     if ((title.bgOpacity ?? 0) > 0.01) {

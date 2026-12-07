@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ComicProject } from '../src/shared/comicTypes.ts';
 import { createLeningradSeedProject } from '../src/shared/defaultProject.ts';
-import type { SubtitleConfig, TitleConfig } from '../src/shared/comicTypes.ts';
+import type { SubtitleConfig, TitleConfig, SceneTextOverlay } from '../src/shared/comicTypes.ts';
 
 export const ROOT_DIR = process.cwd();
 export const DATA_DIR = path.resolve(ROOT_DIR, 'data');
@@ -158,8 +158,29 @@ function normalizeSubtitle(raw: any, sceneIndex: number): SubtitleConfig {
   };
 }
 
-function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number): TitleConfig | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
+function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number): TitleConfig {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      enabled: false,
+      kicker: `ADEGAN ${String(sceneIndex + 1).padStart(2, '0')}`,
+      text: fallbackTitle,
+      xPct: 50,
+      yPct: 19,
+      widthPct: 86,
+      fontSize: 38,
+      fontFamily: 'serif',
+      textAlign: 'left',
+      textColor: '#F7F4EE',
+      accentColor: '#E9A23B',
+      bgColor: '#141210',
+      bgOpacity: 0,
+      borderColor: '#E9A23B',
+      borderWidth: 0,
+      borderOpacity: 0.35,
+      borderRadius: 12,
+      keyframes: [],
+    };
+  }
   const base: TitleConfig = {
     enabled: Boolean(raw.enabled),
     kicker:
@@ -169,6 +190,8 @@ function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number)
           ? raw.subtitle
           : `ADEGAN ${String(sceneIndex + 1).padStart(2, '0')}`,
     text: typeof raw.text === 'string' ? raw.text : fallbackTitle,
+    visibleFromSec: typeof raw.visibleFromSec === 'number' ? raw.visibleFromSec : 0,
+    visibleToSec: typeof raw.visibleToSec === 'number' ? raw.visibleToSec : null,
     xPct: 50,
     yPct: 19,
     widthPct: 86,
@@ -199,6 +222,8 @@ function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number)
           ? raw.subtitle
           : base.kicker,
     text: typeof raw.text === 'string' ? raw.text : base.text,
+    visibleFromSec: typeof raw.visibleFromSec === 'number' ? raw.visibleFromSec : base.visibleFromSec,
+    visibleToSec: typeof raw.visibleToSec === 'number' ? raw.visibleToSec : base.visibleToSec,
     xPct: asNum(raw.xPct, posX),
     yPct: asNum(raw.yPct, posY),
     widthPct: asNum(raw.widthPct, base.widthPct),
@@ -225,6 +250,35 @@ function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number)
     borderEnabled: typeof raw.borderEnabled === 'boolean' ? raw.borderEnabled : undefined,
     borderOpacity: asNum(raw.borderOpacity, 0.35),
     borderRadius: asNum(raw.borderRadius, 12),
+    keyframes: Array.isArray(raw.keyframes) && raw.keyframes.length > 0
+      ? raw.keyframes.map((k: any, i: number) => ({
+          id: typeof k?.id === 'string' && k.id.trim() ? k.id : `kf-${i}`,
+          time: asNum(k?.time, 0),
+          x: asNum(k?.x, asNum(raw.xPct, 50)),
+          y: asNum(k?.y, asNum(raw.yPct, 19)),
+          scale: asNum(k?.scale, 1),
+          rotation: asNum(k?.rotation, 0),
+          opacity: asNum(k?.opacity, 1),
+          easing:
+            k?.easing === 'linear' || k?.easing === 'easeIn' || k?.easing === 'easeOut' ||
+            k?.easing === 'easeInOut' || k?.easing === 'bezier'
+              ? k.easing
+              : 'easeInOut',
+          bezierCp: Array.isArray(k?.bezierCp) ? k.bezierCp : [0.42, 0, 0.58, 1],
+        }))
+      : [
+          {
+            id: 'kf-0',
+            time: 0,
+            x: asNum(raw.xPct, 50),
+            y: asNum(raw.yPct, 19),
+            scale: 1,
+            rotation: 0,
+            opacity: 1,
+            easing: 'easeInOut',
+            bezierCp: [0.42, 0, 0.58, 1],
+          },
+        ],
   };
 }
 
@@ -234,9 +288,86 @@ function normalizeProject(p: ComicProject): ComicProject {
     globalSubtitleEnabled: p.globalSubtitleEnabled ?? false,
     scenes: (p.scenes || []).map((sc: any, sceneIndex: number) => {
       const titleCard = normalizeTitleCard(sc.titleCard, sc.title || `Adegan ${sceneIndex + 1}`, sceneIndex);
+      let textOverlays = (Array.isArray(sc.textOverlays) ? sc.textOverlays : []).map((t: any, i: number) => ({
+        id:
+          typeof t?.id === 'string' && t.id.trim()
+            ? t.id
+            : `text-${sceneIndex + 1}-${i + 1}`,
+        ...normalizeTitleCard(t, sc.title || `Adegan ${sceneIndex + 1}`, sceneIndex),
+      }));
+      // Migrasi: jadikan titleCard sebagai object text agar bisa dikelola seperti objek lain.
+      titleCard.enabled = false;
+      if (sc.subtitle && typeof sc.subtitle === 'object') sc.subtitle.showTitleTag = false;
+      const hasTitleObj = textOverlays.some((t: any) => t.id === '__title_card__' || t.__kind === 'title');
+      if (!hasTitleObj) {
+        textOverlays = [
+          { id: '__title_card__', ...titleCard, __kind: 'title' } as any,
+          ...textOverlays,
+        ];
+      }
+      // Migrasi: jadikan tag judul subtitle sebagai object text.
+      const subtitleRaw = sc.subtitle && typeof sc.subtitle === 'object' ? sc.subtitle : {};
+      const hasTagObj = textOverlays.some((t: any) => t.id === '__title_tag__' || t.__kind === 'tag');
+      if (!hasTagObj) {
+        const tagText = typeof subtitleRaw.titleTag === 'string' ? subtitleRaw.titleTag : '';
+        const tagEnabled = Boolean(subtitleRaw.showTitleTag && tagText.trim());
+        const tagOverlay = {
+          id: '__title_tag__',
+          ...normalizeTitleCard({
+            enabled: tagEnabled,
+            text: tagText || 'TAG',
+            kicker: '',
+            xPct: typeof subtitleRaw.xPct === 'number' ? subtitleRaw.xPct : 50,
+            yPct: Math.max(5, (typeof subtitleRaw.yPct === 'number' ? subtitleRaw.yPct : 82) - 10),
+            widthPct: 40,
+            fontSize: 28,
+            fontFamily: subtitleRaw.fontFamily ?? 'sans',
+            textAlign: 'center',
+            textColor: '#F8FAFC',
+            accentColor: '#F8FAFC',
+            bgColor: '#000000',
+            bgOpacity: 0.35,
+            borderEnabled: false,
+            borderWidth: 0,
+            borderOpacity: 0,
+            borderRadius: 8,
+          } as any, sc.title || `Adegan ${sceneIndex + 1}`, sceneIndex),
+          __kind: 'tag',
+        } as any;
+        textOverlays = [textOverlays[0], tagOverlay, ...textOverlays.slice(1)];
+      }
+      const migratedAtmosphere =
+        sc.atmosphere && sc.atmosphere !== 'none'
+          ? sc.atmosphere
+          : ((sc.layers || []).map((l: any) => l?.particleEffect).find((e: any) => e && e !== 'none') ?? 'none');
+      const migratedMotionPreset =
+        sc.cameraMotionPreset && sc.cameraMotionPreset !== 'none'
+          ? sc.cameraMotionPreset
+          : ((sc.layers || []).map((l: any) => l?.motionPreset).find((e: any) => e && e !== 'none') ?? 'none');
+      const migratedMotionIntensity =
+        typeof sc.cameraMotionIntensity === 'number'
+          ? sc.cameraMotionIntensity
+          : ((sc.layers || []).map((l: any) => l?.motionIntensity).find((v: any) => typeof v === 'number') ?? 1);
       return {
       ...sc,
+      atmosphere: migratedAtmosphere,
+      cameraMotionPreset: migratedMotionPreset,
+      cameraMotionIntensity: migratedMotionIntensity,
       titleCard,
+      textOverlays,
+      audioObjects: (Array.isArray(sc.audioObjects) ? sc.audioObjects : []).map((a: any, i: number) => ({
+        id: typeof a?.id === 'string' && a.id.trim() ? a.id : `audio-${sceneIndex + 1}-${i + 1}`,
+        name: typeof a?.name === 'string' && a.name.trim() ? a.name : `Audio ${i + 1}`,
+        src: typeof a?.src === 'string' ? a.src : '',
+        kind: ['narration', 'sfx', 'music', 'ambience'].includes(a?.kind) ? a.kind : 'sfx',
+        volume: typeof a?.volume === 'number' ? a.volume : 1,
+        startSec: typeof a?.startSec === 'number' ? a.startSec : 0,
+        durationSec: typeof a?.durationSec === 'number' ? a.durationSec : null,
+        fadeInSec: typeof a?.fadeInSec === 'number' ? a.fadeInSec : 0,
+        fadeOutSec: typeof a?.fadeOutSec === 'number' ? a.fadeOutSec : 0,
+        loop: Boolean(a?.loop),
+        muted: Boolean(a?.muted),
+      })),
       subtitle: normalizeSubtitle(sc.subtitle, sceneIndex),
       colorGrading: sc.colorGrading ?? {
         brightness: 1,
@@ -252,8 +383,9 @@ function normalizeProject(p: ComicProject): ComicProject {
         return {
           ...l,
           layerRole: role,
-          particleEffect: (l as any).particleEffect ?? 'none',
           mediaType: l.mediaType ?? (/(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(l.imageSrc || '') ? 'video' : 'image'),
+          visibleFromSec: typeof l.visibleFromSec === 'number' ? l.visibleFromSec : 0,
+          visibleToSec: typeof l.visibleToSec === 'number' ? l.visibleToSec : null,
           keyframes: (l.keyframes || []).map((k: any) => ({
             ...k,
             bezierCp: k.bezierCp ?? [0.42, 0, 0.58, 1],

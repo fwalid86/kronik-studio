@@ -14,6 +14,15 @@ const shortcuts = [
   { keys: 'Ctrl/Cmd + Z', desc: 'Undo' },
   { keys: 'Ctrl/Cmd + Y / Shift+Z', desc: 'Redo' },
   { keys: 'Space', desc: 'Play/Pause (saat kanvas fokus)' },
+  { keys: 'Panah', desc: 'Geser objek terpilih 0,5% (tanpa snap)' },
+  { keys: 'Shift + Panah', desc: 'Geser objek terpilih 2%' },
+  { keys: 'Alt + Panah', desc: 'Geser objek sangat halus (0,1%)' },
+  { keys: 'Delete/Backspace', desc: 'Hapus objek terpilih' },
+  { keys: 'Ctrl/Cmd + klik', desc: 'Pilih beberapa objek di kanvas (Shift juga bisa)' },
+  { keys: 'Ctrl/Cmd + G', desc: 'Gabungkan objek terpilih jadi satu grup' },
+  { keys: 'Ctrl/Cmd + U', desc: 'Lepaskan objek/grup terpilih dari grup' },
+  { keys: 'Ctrl/Cmd + C', desc: 'Salin objek/grup terpilih' },
+  { keys: 'Ctrl/Cmd + V', desc: 'Tempel objek yang disalin ke adegan aktif' },
   { keys: '?', desc: 'Tampilkan bantuan pintasan' },
 ];
 

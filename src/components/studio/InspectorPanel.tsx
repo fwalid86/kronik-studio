@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
-  Clapperboard,
+  Bold,
   Copy,
   PanelRightClose,
   Eye,
@@ -11,16 +11,20 @@ import {
   Globe,
   Smartphone,
   Image as ImageIcon,
+  Italic,
   Layers,
   Mic,
-  Music,
   Plus,
   RotateCcw,
   Pause,
   Play,
   Sparkles,
   Trash2,
-  Type as TypeIcon,
+  SlidersHorizontal,
+  Palette,
+  Square,
+  Strikethrough,
+  Underline,
   Upload,
   X,
 } from 'lucide-react';
@@ -32,10 +36,15 @@ import type {
   ComicScene,
   KeyframeEasing,
   LayerKeyframe,
+  LayerMotionPreset,
   ProviderStatus,
+  SceneGroup,
   SceneLayer,
+  SceneShapeKind,
+  SceneShapeOverlay,
   SceneTransitionMode,
   SubtitleConfig,
+  TitleConfig,
   TtsProviderId,
 } from '../../shared/comicTypes';
 import { createDefaultTitleCard } from '../../shared/defaultProject';
@@ -102,18 +111,51 @@ let cueClipboard: Array<{ start: number; end: number; text: string }> = [];
 /** Clipboard keyframe antar layer/adegan. */
 let keyframeClipboard: LayerKeyframe[] = [];
 
+/** Dropdown kecil untuk memasukkan objek ke grup objek adegan. */
+function GroupAssignment({
+  groups,
+  value,
+  onChange,
+}: {
+  groups: SceneGroup[];
+  value?: string | null;
+  onChange: (groupId: string | null) => void;
+}) {
+  return (
+    <div>
+      <label className="mb-1 block text-[11px] text-slate-400">Grup Objek</label>
+      <select
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value || null)}
+        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+      >
+        <option value="">Tanpa grup</option>
+        {groups.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.name || 'Grup'}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 interface InspectorPanelProps {
   project: ComicProject;
   scene: ComicScene;
   providers: ProviderStatus | null;
-  activeTab: 'layers' | 'scene' | 'narration' | 'subtitle' | 'audio';
+  activeTab: 'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group';
   selectedLayerId: string | null;
+  selectedTextId: string | null;
+  selectedShapeId?: string | null;
+  selectedGroupId?: string | null;
+  selectedAudioId?: string | null;
   selectedKeyframeId: string | null;
   localTimeSec: number;
   busyMessage: string | null;
   errorMessage: string | null;
   onClearError?: () => void;
-  onChangeTab: (tab: 'layers' | 'scene' | 'narration' | 'subtitle' | 'audio') => void;
+  onChangeTab: (tab: 'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group') => void;
   onSelectLayer: (layerId: string) => void;
   onUpdateScene: (patch: Partial<ComicScene>) => void;
   onUpdateProject: (patch: Partial<ComicProject>) => void;
@@ -130,6 +172,21 @@ interface InspectorPanelProps {
   onResetKeyframes: (layerId: string) => void;
   onUpdateSubtitle: (patch: Partial<SubtitleConfig>) => void;
   onApplySubtitleGlobal: () => void;
+  onSelectText: (textId: string) => void;
+  onUpdateTextOverlay: (textId: string, patch: Partial<TitleConfig>) => void;
+  onAddTextOverlay: () => void;
+  onDeleteTextOverlay: (textId: string) => void;
+  onAddShapeOverlay?: () => void;
+  onUpdateShape?: (shapeId: string, patch: Partial<SceneShapeOverlay>) => void;
+  onDeleteShape?: (shapeId: string) => void;
+  onAddGroup?: () => void;
+  onUpdateGroup?: (groupId: string, patch: Partial<SceneGroup>) => void;
+  onDeleteGroup?: (groupId: string) => void;
+  onAssignObjectToGroup?: (
+    type: 'layer' | 'text' | 'shape',
+    objectId: string,
+    groupId: string | null
+  ) => void;
   onApplySceneVisualToAll?: () => void;
   onApplySceneVisualToFollowing?: () => void;
   onApplyAudioVolumeToAll?: () => void;
@@ -142,8 +199,11 @@ interface InspectorPanelProps {
 
   onUploadSceneVo: (file: File) => void;
   onUploadSceneSfx?: (file: File) => Promise<string>;
+  onAddAudioObject?: (file: File, kind?: 'narration' | 'sfx' | 'music' | 'ambience') => Promise<void> | void;
+  onUpdateAudioObject?: (audioId: string, patch: Partial<any>) => void;
+  onDeleteAudioObject?: (audioId: string) => void;
   onRemoveSceneAudio: () => void;
-  onUploadBgm: (file: File) => void;
+  onUploadBgm: (file: File) => Promise<string>;
   onUploadMasterVo: (file: File) => void;
   onCollapseSidebar?: () => void;
 }
@@ -154,6 +214,10 @@ export function InspectorPanel({
   providers,
   activeTab,
   selectedLayerId,
+  selectedTextId,
+  selectedShapeId,
+  selectedGroupId,
+  selectedAudioId,
   selectedKeyframeId,
   localTimeSec,
   busyMessage,
@@ -176,6 +240,17 @@ export function InspectorPanel({
   onResetKeyframes,
   onUpdateSubtitle,
   onApplySubtitleGlobal,
+  onSelectText,
+  onUpdateTextOverlay,
+  onAddTextOverlay,
+  onDeleteTextOverlay,
+  onAddShapeOverlay,
+  onUpdateShape,
+  onDeleteShape,
+  onAddGroup,
+  onUpdateGroup,
+  onDeleteGroup,
+  onAssignObjectToGroup,
   onApplySceneVisualToAll,
   onApplySceneVisualToFollowing,
   onApplyAudioVolumeToAll,
@@ -187,6 +262,9 @@ export function InspectorPanel({
   onGenerateTtsForScene,
   onUploadSceneVo,
   onUploadSceneSfx,
+  onAddAudioObject,
+  onUpdateAudioObject,
+  onDeleteAudioObject,
   onRemoveSceneAudio,
   onUploadBgm,
   onUploadMasterVo,
@@ -207,9 +285,88 @@ export function InspectorPanel({
   const [narrationSelection, setNarrationSelection] = useState('');
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
   const [narrationPlaying, setNarrationPlaying] = useState(false);
+  const [panelTab, setPanelTab] = useState<'properties' | 'animation' | 'style'>(
+    'properties'
+  );
 
   const selectedLayer =
     scene.layers.find((l) => l.id === selectedLayerId) ?? scene.layers[0] ?? null;
+  const selectedText = (scene.textOverlays || []).find(
+    (t) => t.id === selectedTextId
+  ) ?? null;
+  const selectedAudioObject =
+    (scene.audioObjects || []).find((a) => a.id === selectedAudioId) ?? null;
+  const selectedShape =
+    (scene.shapes || []).find((s) => s.id === selectedShapeId) ?? null;
+  const selectedGroup =
+    (scene.groups || []).find((g) => g.id === selectedGroupId) ?? null;
+
+  /** Objek yang sedang aktif menentukan isi tab Properti / Animasi / Style. */
+  type SelectionKind = 'scene' | 'layer' | 'text' | 'subtitle' | 'audio' | 'shape' | 'group';
+  const selectionKind: SelectionKind =
+    activeTab === 'group'
+      ? 'group'
+      : activeTab === 'shape'
+        ? 'shape'
+        : activeTab === 'audio'
+        ? 'audio'
+        : activeTab === 'subtitle'
+          ? 'subtitle'
+          : activeTab === 'scene'
+            ? 'scene'
+            : activeTab === 'text' && selectedTextId
+              ? 'text'
+              : selectedLayerId
+                ? 'layer'
+                : selectedTextId
+                  ? 'text'
+                  : 'scene';
+  const isSceneContext = selectionKind === 'scene' || selectionKind === 'audio';
+  const selectionLabel =
+    selectionKind === 'layer'
+      ? `Layer: ${selectedLayer?.name ?? '—'}`
+      : selectionKind === 'text'
+        ? `Teks: ${selectedText?.text?.trim() || 'Tanpa teks'}`
+        : selectionKind === 'subtitle'
+          ? `Subtitle: ${scene.title}`
+          : selectionKind === 'shape'
+            ? `Bentuk: ${selectedShape?.name ?? 'Bentuk'}`
+            : selectionKind === 'group'
+              ? `Grup: ${selectedGroup?.name ?? 'Grup'}`
+              : selectionKind === 'audio'
+                ? `Audio: ${scene.title}`
+                : `Adegan: ${scene.title}`;
+
+    const groupMembers = selectedGroup
+      ? [
+          ...scene.layers
+            .filter((l) => l.groupId === selectedGroup.id)
+            .map((l) => ({ type: 'layer' as const, id: l.id, label: l.name || 'Objek' })),
+          ...(scene.textOverlays || [])
+            .filter((t) => t.groupId === selectedGroup.id)
+            .map((t) => ({ type: 'text' as const, id: t.id, label: t.text || 'Teks' })),
+          ...(scene.shapes || [])
+            .filter((s) => s.groupId === selectedGroup.id)
+            .map((s) => ({ type: 'shape' as const, id: s.id, label: s.name || 'Bentuk' })),
+        ]
+      : [];
+    const groupCandidates = (selectedGroup
+      ? [
+          ...scene.layers
+            .filter((l) => !l.groupId || !(scene.groups || []).some((g) => g.id === l.groupId))
+            .map((l) => ({ type: 'layer' as const, id: l.id, label: l.name || 'Objek' })),
+          ...(scene.textOverlays || [])
+            .filter(
+              (t) =>
+                t.id !== '__title_card__' &&
+                (!t.groupId || !(scene.groups || []).some((g) => g.id === t.groupId))
+            )
+            .map((t) => ({ type: 'text' as const, id: t.id, label: t.text || 'Teks' })),
+          ...(scene.shapes || [])
+            .filter((s) => !s.groupId || !(scene.groups || []).some((g) => g.id === s.groupId))
+            .map((s) => ({ type: 'shape' as const, id: s.id, label: s.name || 'Bentuk' })),
+        ]
+      : []);
 
   const activeKf = selectedLayer
     ? selectedLayer.keyframes.find((k) => k.id === selectedKeyframeId) ??
@@ -264,12 +421,14 @@ export function InspectorPanel({
     });
   };
 
-  const tabs: Array<{ id: typeof activeTab; label: string; icon: typeof Layers }> = [
-    { id: 'scene', label: 'Adegan', icon: Clapperboard },
-    { id: 'layers', label: 'Layer', icon: Layers },
-    { id: 'narration', label: 'Narasi', icon: Mic },
-    { id: 'subtitle', label: 'Subtitle', icon: TypeIcon },
-    { id: 'audio', label: 'Audio', icon: Music },
+  const tabs: Array<{
+    id: 'properties' | 'animation' | 'style';
+    label: string;
+    icon: typeof Layers;
+  }> = [
+    { id: 'properties', label: 'Properti', icon: SlidersHorizontal },
+    { id: 'animation', label: 'Animasi', icon: Play },
+    { id: 'style', label: 'Style', icon: Palette },
   ];
 
   return (
@@ -280,12 +439,12 @@ export function InspectorPanel({
         <div className="studio-scroll flex min-w-0 flex-1 overflow-x-auto">
           {tabs.map((tab) => {
             const Icon = tab.icon;
-            const active = activeTab === tab.id;
+            const active = panelTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => onChangeTab(tab.id)}
+                onClick={() => setPanelTab(tab.id)}
                 className={`flex min-h-[44px] min-w-[58px] flex-1 flex-col items-center justify-center gap-1 border-b-2 px-1.5 py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
                   active
                     ? 'border-[#4F46E5] bg-[#1E293B] text-indigo-200'
@@ -309,6 +468,18 @@ export function InspectorPanel({
             <PanelRightClose className="h-4 w-4" />
           </button>
         )}
+      </div>
+
+      {/* Objek aktif + tab yang sedang dibuka */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-1.5 text-[10px]">
+        <span className="truncate font-medium text-slate-300">{selectionLabel}</span>
+        <span className="shrink-0 text-indigo-300/80">
+          {panelTab === 'properties'
+            ? 'Properti'
+            : panelTab === 'animation'
+              ? 'Animasi'
+              : 'Style'}
+        </span>
       </div>
 
       {/* Feedback banners */}
@@ -337,10 +508,10 @@ export function InspectorPanel({
       {/* Tab Body */}
       <div className="studio-scroll min-h-0 space-y-5 overflow-y-auto p-4 text-xs lg:flex-1">
         {/* TAB: ADEGAN (scene settings) */}
-        {activeTab === 'scene' && (
+        {isSceneContext && selectionKind !== 'audio' && (
           <div className="space-y-4">
-            <p className="text-[11px] text-slate-400">Atur identitas, durasi, tampilan visual, kamera, dan transisi adegan ini.</p>
-
+            {panelTab === 'properties' && (
+              <>
             <div>
               <label className="mb-1 block text-slate-400">Judul Adegan</label>
               <input
@@ -419,6 +590,98 @@ export function InspectorPanel({
               </div>
             </div>
 
+            <div className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/70 px-3 py-2">
+              <div className="min-w-0">
+                <p className="font-semibold text-slate-200">Efek Gambar Sinematik</p>
+                <p className="text-[10px] text-slate-400">
+                  Color grading & vignette untuk adegan ini.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPanelTab('style')}
+                className="shrink-0 rounded border border-indigo-700/60 bg-indigo-900/20 px-2 py-1 text-[10px] font-medium text-indigo-300 hover:bg-indigo-900/40"
+              >
+                Buka Style
+              </button>
+            </div>
+
+            {/* Manual comic background upload, multi-object upload & AI comic art */}
+            <div className="space-y-3 border-b border-slate-800 pb-4">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-slate-200 whitespace-nowrap">
+                  <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>Unggah Latar (Gambar/Video)</span>
+                  <input
+                    type="file"
+                    accept="image/*,video/mp4,video/webm,video/quicktime,video/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        onUploadBackgroundImage(f);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                </label>
+
+              </div>
+
+              {/* Optional AI Comic Generator matching narration */}
+              <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-200">
+                    Generator Gambar Komik AI
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {project.aspectRatio}
+                  </span>
+                </div>
+
+                <select
+                  value={project.aiImageProvider}
+                  onChange={(e) =>
+                    onUpdateProject({
+                      aiImageProvider: e.target.value as AiImageProviderId,
+                    })
+                  }
+                  aria-label="Provider Gambar AI"
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-slate-100"
+                >
+                  {(providers?.aiImage ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                      {!p.configured ? ' (Perlu Key di Secrets)' : ''}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  value={customAiPrompt}
+                  onChange={(e) => setCustomAiPrompt(e.target.value)}
+                  placeholder="Opsional: detail visual (kosongkan = ikuti narasi)"
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+                />
+
+                <button
+                  type="button"
+                  disabled={Boolean(busyMessage)}
+                  onClick={() => onGenerateAiImage(customAiPrompt)}
+                  className="flex w-full min-h-[36px] items-center justify-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3] disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Buat Gambar Komik Sesuai Narasi</span>
+                </button>
+              </div>
+            </div>
+
+
+              </>
+            )}
+            {panelTab === 'style' && (
+              <>
             {/* Color grading */}
             <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
               <div className="flex items-center justify-between gap-2">
@@ -619,8 +882,32 @@ export function InspectorPanel({
                   </div>
                 );
               })}
+
+              <div>
+                <div className="mb-1 flex justify-between text-[11px]">
+                  <span className="text-slate-400">Vignette</span>
+                  <span className="font-mono tabular-nums">
+                    {(scene.vignetteIntensity ?? 0).toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={scene.vignetteIntensity ?? 0}
+                  onChange={(e) =>
+                    onUpdateScene({ vignetteIntensity: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-[#4F46E5]"
+                />
+              </div>
             </div>
 
+              </>
+            )}
+            {panelTab === 'animation' && (
+              <>
             {/* Camera rig */}
             <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
               <div className="flex items-center justify-between gap-2">
@@ -682,6 +969,53 @@ export function InspectorPanel({
                   </div>
                 ));
               })()}
+            </div>
+
+            <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
+              <label className="block text-[11px] font-medium text-slate-300">
+                Preset Kamera Ken Burns (Adegan)
+              </label>
+              <select
+                value={scene.cameraMotionPreset ?? 'none'}
+                onChange={(e) =>
+                  onUpdateScene({
+                    cameraMotionPreset: e.target.value as LayerMotionPreset,
+                  })
+                }
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+              >
+                <option value="none">Statis</option>
+                <option value="ken-zoom-in">Ken Burns Zoom In</option>
+                <option value="ken-zoom-out">Ken Burns Zoom Out</option>
+                <option value="pan-left">Geser Kamera Kiri</option>
+                <option value="pan-right">Geser Kamera Kanan</option>
+                <option value="pan-up">Geser Kamera Atas</option>
+                <option value="float">Mengambang Lembut</option>
+                <option value="sway">Goyang Halus</option>
+              </select>
+              {(scene.cameraMotionPreset ?? 'none') !== 'none' && (
+                <div>
+                  <div className="mb-1 flex justify-between text-[10px] text-slate-400">
+                    <span>Intensitas Gerakan</span>
+                    <span className="font-mono tabular-nums">
+                      {Math.round((scene.cameraMotionIntensity ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={2}
+                    step={0.05}
+                    value={scene.cameraMotionIntensity ?? 1}
+                    onChange={(e) =>
+                      onUpdateScene({
+                        cameraMotionIntensity: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-indigo-400"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -775,11 +1109,6 @@ export function InspectorPanel({
                   />
                 </div>
               </div>
-              <p className="text-[11px] leading-relaxed text-slate-500">
-                {SCENE_TRANSITION_OPTIONS.find((o) => o.id === transition.mode)
-                  ?.description ?? ''}{' '}
-                Berlaku saat adegan ini mulai, di pratinjau maupun video hasil render.
-              </p>
               {onPreviewTransition && (
                 <button
                   type="button"
@@ -792,110 +1121,38 @@ export function InspectorPanel({
                 </button>
               )}
             </div>
+              </>
+            )}
 
           </div>
         )}
 
         {/* TAB: LAYER & ANIMASI */}
-        {activeTab === 'layers' && (
+        {selectionKind === 'layer' && (
           <>
-            <p className="text-[11px] text-slate-400">Kelola gambar/video layer dan animasi keyframe untuk adegan ini.</p>
-            {/* Manual comic background upload, multi-object upload & AI comic art */}
+            {panelTab === 'properties' && (
+              <>
             <div className="space-y-3 border-b border-slate-800 pb-4">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-slate-200 whitespace-nowrap">
-                  <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span>Unggah Latar (Gambar/Video)</span>
-                  <input
-                    type="file"
-                    accept="image/*,video/mp4,video/webm,video/quicktime,video/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        onUploadBackgroundImage(f);
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                </label>
-
-                <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-800 whitespace-nowrap">
-                  <Upload className="h-3.5 w-3.5 shrink-0" />
-                  <span>Unggah Objek (Gambar/Video)</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*,video/mp4,video/webm,video/quicktime,video/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files && e.target.files.length > 0) {
-                        onUploadLayerImages(e.target.files);
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-
-              {/* Optional AI Comic Generator matching narration */}
-              <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200">
-                    Generator Gambar Komik AI
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-400">
-                    {project.aspectRatio}
-                  </span>
-                </div>
-
-                <select
-                  value={project.aiImageProvider}
-                  onChange={(e) =>
-                    onUpdateProject({
-                      aiImageProvider: e.target.value as AiImageProviderId,
-                    })
-                  }
-                  aria-label="Provider Gambar AI"
-                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-slate-100"
-                >
-                  {(providers?.aiImage ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                      {!p.configured ? ' (Perlu Key di Secrets)' : ''}
-                    </option>
-                  ))}
-                </select>
-
+              <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-800 whitespace-nowrap">
+                <Upload className="h-3.5 w-3.5 shrink-0" />
+                <span>Unggah Objek (Gambar/Video)</span>
                 <input
-                  type="text"
-                  value={customAiPrompt}
-                  onChange={(e) => setCustomAiPrompt(e.target.value)}
-                  placeholder="Opsional: detail visual (kosongkan = ikuti narasi)"
-                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+                  type="file"
+                  multiple
+                  accept="image/*,video/mp4,video/webm,video/quicktime,video/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      onUploadLayerImages(e.target.files);
+                      e.target.value = '';
+                    }
+                  }}
                 />
-
-                <button
-                  type="button"
-                  disabled={Boolean(busyMessage)}
-                  onClick={() => onGenerateAiImage(customAiPrompt)}
-                  className="flex w-full min-h-[36px] items-center justify-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3] disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Buat Gambar Komik Sesuai Narasi</span>
-                </button>
-              </div>
+              </label>
             </div>
 
             {/* Layer Stack */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold uppercase tracking-[0.08em] text-slate-400">
-                  Urutan Layer ({scene.layers.length})
-                </span>
-                <span className="text-[11px] text-slate-500">Bawah ke Atas</span>
-              </div>
-
               {scene.layers.length > 0 && (
                 <div className="flex flex-wrap gap-1 rounded border border-slate-800 bg-slate-950/60 p-1.5">
                   <span className="mr-1 self-center text-[10px] text-slate-500">Rata:</span>
@@ -920,134 +1177,12 @@ export function InspectorPanel({
                   ))}
                 </div>
               )}
-
-              {scene.layers.length === 0 ? (
-                <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
-                  Belum ada objek gambar pada adegan ini.
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {scene.layers.map((layer, idx) => {
-                    const isSel = selectedLayer?.id === layer.id;
-                    return (
-                      <div
-                        key={layer.id}
-                        onClick={() => onSelectLayer(layer.id)}
-                        draggable={Boolean(onReorderLayer)}
-                        onDragStart={(e) => {
-                          if (!onReorderLayer) return;
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData('text/layer-index', String(idx));
-                        }}
-                        onDragOver={(e) => {
-                          if (!onReorderLayer) return;
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = 'move';
-                        }}
-                        onDrop={(e) => {
-                          if (!onReorderLayer) return;
-                          e.preventDefault();
-                          const from = Number(e.dataTransfer.getData('text/layer-index'));
-                          if (Number.isFinite(from) && from !== idx) onReorderLayer(from, idx);
-                        }}
-                        title="Seret untuk mengubah urutan layer"
-                        className={`flex cursor-pointer items-center justify-between gap-2 rounded border px-2.5 py-2 ${
-                          isSel
-                            ? 'border-[#4F46E5] bg-slate-800'
-                            : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          {resolveLayerMediaType(layer) === 'video' ? (
-                            <video
-                              src={layer.imageSrc}
-                              muted
-                              className="h-7 w-7 shrink-0 rounded-xs object-cover bg-slate-950"
-                            />
-                          ) : (
-                            <img
-                              src={layer.imageSrc}
-                              alt={layer.name}
-                              referrerPolicy="no-referrer"
-                              className="h-7 w-7 shrink-0 rounded-xs object-cover bg-slate-950"
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <p className="truncate font-medium text-slate-100">
-                              {layer.name}
-                            </p>
-                            <p className="font-mono text-[10px] text-slate-400 tabular-nums">
-                              {(layer.layerRole === 'object' ||
-                              (layer.layerRole === undefined && layer.fitMode === 'contain'))
-                                ? 'Objek'
-                                : 'Background Komik'}{' '}
-                              · {layer.keyframes.length} KF
-                            </p>
-                          </div>
-                        </div>
-
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="flex shrink-0 items-center gap-0.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateLayer(layer.id, { visible: !layer.visible })
-                            }
-                            aria-label="Tampilkan atau sembunyikan layer"
-                            className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100"
-                          >
-                            {layer.visible ? (
-                              <Eye className="h-3.5 w-3.5" />
-                            ) : (
-                              <EyeOff className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => onMoveLayer(layer.id, -1)}
-                            aria-label="Turunkan urutan layer"
-                            className="rounded p-1 text-slate-400 hover:bg-slate-700 disabled:opacity-30"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === scene.layers.length - 1}
-                            onClick={() => onMoveLayer(layer.id, 1)}
-                            aria-label="Naikkan urutan layer"
-                            className="rounded p-1 text-slate-400 hover:bg-slate-700 disabled:opacity-30"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDuplicateLayer?.(layer.id)}
-                            aria-label="Duplikat layer"
-                            className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteLayer(layer.id)}
-                            aria-label="Hapus layer"
-                            className="rounded p-1 text-slate-400 hover:bg-red-950 hover:text-red-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </div>
 
-            {/* Selected Layer Preset & Keyframe Controls */}
-            {selectedLayer && evalKf && (
+              </>
+            )}
+
+            {panelTab === 'properties' && selectedLayer && (
               <div className="space-y-4 border-t border-slate-800 pt-4">
                 <div>
                   <label className="mb-1 block text-slate-400">Nama &amp; File Layer</label>
@@ -1079,80 +1214,54 @@ export function InspectorPanel({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1 block text-slate-400">Peran Layer</label>
-                    <select
-                      value={
-                        selectedLayer.layerRole ??
-                        (selectedLayer.fitMode === 'cover' ? 'background' : 'object')
-                      }
-                      onChange={(e) => {
-                        const role = e.target.value as 'background' | 'object';
-                        onUpdateLayer(selectedLayer.id, {
-                          layerRole: role,
-                          fitMode: role === 'background' ? 'cover' : 'contain',
-                        });
-                      }}
-                      className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100"
-                    >
-                      <option value="background">Latar Komik</option>
-                      <option value="object">Objek Upload</option>
-                    </select>
-                  </div>
 
-                  <div>
-                    <label className="mb-1 block text-slate-400">Blend Mode</label>
-                    <select
-                      value={selectedLayer.blendMode}
-                      onChange={(e) =>
-                        onUpdateLayer(selectedLayer.id, {
-                          blendMode: e.target.value as SceneLayer['blendMode'],
-                        })
-                      }
-                      className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100"
-                    >
-                      <option value="normal">Normal</option>
-                      <option value="multiply">Multiply</option>
-                      <option value="screen">Screen</option>
-                      <option value="overlay">Overlay</option>
-                    </select>
-                  </div>
-                </div>
+
+                <GroupAssignment
+                  groups={scene.groups || []}
+                  value={selectedLayer.groupId}
+                  onChange={(groupId) =>
+                    onAssignObjectToGroup?.('layer', selectedLayer.id, groupId)
+                  }
+                />
 
                 <div>
-                  <label className="mb-1 block text-slate-400">Efek Partikel pada Gambar</label>
-                  <select
-                    value={selectedLayer.particleEffect ?? 'none'}
+                  <div className="mb-1 flex justify-between text-[11px]">
+                    <span>Skala / Ukuran Layer</span>
+                    <span className="font-mono tabular-nums">
+                      {(evalKf?.scale ?? 1).toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={4}
+                    step={0.02}
+                    value={evalKf?.scale ?? 1}
                     onChange={(e) =>
-                      onUpdateLayer(selectedLayer.id, {
-                        particleEffect: e.target.value as AtmosphereType,
+                      onUpsertKeyframeAtTime(selectedLayer.id, {
+                        scale: parseFloat(e.target.value),
                       })
                     }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100"
-                  >
-                    <option value="none">Tanpa Partikel</option>
-                    <option value="dust">Debu Cahaya</option>
-                    <option value="pollen">Serbuk Emas</option>
-                    <option value="snow">Salju Turun</option>
-                    <option value="embers">Bara Api</option>
-                    <option value="sunbeams">Sinar Matahari</option>
-                    <option value="rain">Hujan</option>
-                  </select>
+                    className="w-full accent-[#4F46E5]"
+                  />
                   <p className="mt-1 text-[10px] text-slate-500">
-                    Partikel digambar di atas gambar/layer ini.
+                    Lebar & tinggi gambar ikut berubah proporsional. Bisa juga ditarik pegangan
+                    cyan di kanvas.
                   </p>
                 </div>
 
-                <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-2.5">
-                  <label className="block text-[11px] font-medium text-slate-300">
-                    Preset Kamera Ken Burns
-                  </label>
+              </div>
+            )}
+
+            {panelTab === 'animation' && selectedLayer && evalKf && (
+              <div className="space-y-4 border-t border-slate-800 pt-4">
+                <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
+                  <span className="font-semibold text-indigo-200">Preset Gerak Layer</span>
                   <select
-                    value={selectedLayer.motionPreset}
+                    value={selectedLayer.motionPreset ?? 'none'}
                     onChange={(e) =>
                       onUpdateLayer(selectedLayer.id, {
-                        motionPreset: e.target.value as SceneLayer['motionPreset'],
+                        motionPreset: e.target.value as LayerMotionPreset,
                       })
                     }
                     className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
@@ -1160,13 +1269,13 @@ export function InspectorPanel({
                     <option value="none">Statis</option>
                     <option value="ken-zoom-in">Ken Burns Zoom In</option>
                     <option value="ken-zoom-out">Ken Burns Zoom Out</option>
-                    <option value="pan-left">Geser Kamera Kiri</option>
-                    <option value="pan-right">Geser Kamera Kanan</option>
-                    <option value="pan-up">Geser Kamera Atas</option>
+                    <option value="pan-left">Geser Kiri</option>
+                    <option value="pan-right">Geser Kanan</option>
+                    <option value="pan-up">Geser Atas</option>
                     <option value="float">Mengambang Lembut</option>
                     <option value="sway">Goyang Halus</option>
                   </select>
-                  {selectedLayer.motionPreset !== 'none' && (
+                  {(selectedLayer.motionPreset ?? 'none') !== 'none' && (
                     <div>
                       <div className="mb-1 flex justify-between text-[10px] text-slate-400">
                         <span>Intensitas Gerakan</span>
@@ -1189,77 +1298,23 @@ export function InspectorPanel({
                       />
                     </div>
                   )}
+                  {onApplyLayerMotionToAll && (
+                    <button
+                      type="button"
+                      onClick={() => onApplyLayerMotionToAll(selectedLayer.id)}
+                      className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
+                    >
+                      Terapkan Gerak ke Semua Layer
+                    </button>
+                  )}
                 </div>
 
                 {/* Keyframe Transform Editor at localTimeSec */}
                 <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-indigo-200">
-                      Keyframe pada t = {localTimeSec.toFixed(1)}s
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onUpsertKeyframeAtTime(selectedLayer.id, {})}
-                        className="inline-flex items-center gap-1 rounded bg-indigo-500/20 px-2 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/30"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>Kunci</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          keyframeClipboard = selectedLayer.keyframes.map((k) => ({ ...k }));
-                        }}
-                        title="Salin keyframe layer ini"
-                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
-                      >
-                        <Copy className="h-3 w-3" />
-                        <span>Salin KF</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={keyframeClipboard.length === 0}
-                        onClick={() => {
-                          const stamp = Date.now();
-                          const pasted = keyframeClipboard.map((k, i) => ({
-                            ...k,
-                            id: `kf-${stamp}-${i}`,
-                            time: Math.min(scene.durationSec, Math.max(0, k.time)),
-                          }));
-                          onUpdateLayer(selectedLayer.id, { keyframes: pasted });
-                        }}
-                        title="Tempel keyframe ke layer ini (mengganti keyframe yang ada)"
-                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-40"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>Tempel KF</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onApplyLayerMotionToAll?.(selectedLayer.id)}
-                        title="Terapkan motion/keyframe layer ini ke layer dengan role sama di semua adegan"
-                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
-                      >
-                        <Copy className="h-3 w-3" />
-                        <span>Ke Semua</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onResetKeyframes(selectedLayer.id)}
-                        title="Reset keyframe layer ini kembali ke posisi awal"
-                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-slate-100"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        <span>Reset</span>
-                      </button>
-                    </div>
-                  </div>
+                  <span className="font-semibold text-indigo-200">
+                    Properti Transform (keyframe via Timeline)
+                  </span>
 
-                  <p className="text-[11px] text-slate-400">
-                    Geser objek langsung di kanvas atau ubah nilai di bawah untuk membuat animasi
-                    berdasarkan waktu.
-                  </p>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -1361,318 +1416,60 @@ export function InspectorPanel({
                         className="w-full accent-indigo-400"
                       />
                     </div>
-                    <div>
-                      <label className="mb-1 block text-[11px]">Waktu Keyframe (detik)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={scene.durationSec}
-                        step={0.05}
-                        disabled={!selectedKeyframeId}
-                        value={activeKf && 'time' in activeKf ? Number(activeKf.time.toFixed(2)) : Number(localTimeSec.toFixed(2))}
-                        onChange={(e) => {
-                          const kf = selectedLayer.keyframes.find(
-                            (k) => k.id === selectedKeyframeId
-                          );
-                          if (!kf || !onUpdateKeyframeTime) return;
-                          const next = parseFloat(e.target.value);
-                          if (!Number.isFinite(next)) return;
-                          onUpdateKeyframeTime(selectedLayer.id, kf.id, next);
-                        }}
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs tabular-nums text-slate-100 disabled:opacity-40"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-[11px]">Kurva Easing</label>
-                      <select
-                        value={(activeKf && 'easing' in activeKf ? activeKf.easing : 'easeInOut') as KeyframeEasing}
-                        onChange={(e) =>
-                          onUpsertKeyframeAtTime(selectedLayer.id, {
-                            easing: e.target.value as KeyframeEasing,
-                          })
-                        }
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
-                      >
-                        <option value="easeInOut">Ease In-Out</option>
-                        <option value="easeOut">Ease Out</option>
-                        <option value="easeIn">Ease In</option>
-                        <option value="linear">Linear</option>
-                        <option value="bezier">Bezier (Custom)</option>
-                      </select>
-                    </div>
-
-                    {(() => {
-                      const kf = activeKf as LayerKeyframe | null;
-                      if (!kf || kf.easing !== 'bezier') return null;
-                      const cp = kf.bezierCp ?? [0.42, 0, 0.58, 1];
-                      const setCp = (next: [number, number, number, number]) =>
-                        onUpsertKeyframeAtTime(selectedLayer.id, { bezierCp: next });
-                      return (
-                        <div className="col-span-2 space-y-2 rounded border border-slate-800 bg-slate-950/70 p-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-semibold text-slate-300">
-                              Editor Kurva Bezier
-                            </span>
-                            <span className="font-mono text-[10px] tabular-nums text-slate-500">
-                              cubic-bezier({cp.map((v) => v.toFixed(2)).join(', ')})
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <svg viewBox="0 0 100 100" className="h-24 w-24 shrink-0 rounded bg-slate-900 ring-1 ring-slate-800">
-                              <line x1="0" y1="100" x2="100" y2="0" stroke="#475569" strokeDasharray="3 3" strokeWidth="1" />
-                              <path
-                                d={`M 0 100 C ${cp[0] * 100} ${100 - cp[1] * 100}, ${cp[2] * 100} ${100 - cp[3] * 100}, 100 0`}
-                                fill="none"
-                                stroke="#A5B4FC"
-                                strokeWidth="2.5"
-                              />
-                              <circle cx={cp[0] * 100} cy={100 - cp[1] * 100} r="3" fill="#6366F1" />
-                              <circle cx={cp[2] * 100} cy={100 - cp[3] * 100} r="3" fill="#6366F1" />
-                            </svg>
-                            <div className="grid flex-1 grid-cols-2 gap-2">
-                              {([0, 1, 2, 3] as const).map((i) => (
-                                <label key={i} className="text-[10px] text-slate-400">
-                                  {i < 2 ? `X${i + 1}` : `Y${i - 1}`}
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={1}
-                                    step={0.01}
-                                    value={cp[i]}
-                                    onChange={(e) => {
-                                      const next = [...cp] as [number, number, number, number];
-                                      next[i] = Math.max(0, Math.min(1, parseFloat(e.target.value) || 0));
-                                      setCp(next);
-                                    }}
-                                    className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 font-mono text-[11px] text-slate-100"
-                                  />
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {([
-                              ['Linear', [0, 0, 1, 1]],
-                              ['Ease', [0.25, 0.1, 0.25, 1]],
-                              ['Ease In-Out', [0.42, 0, 0.58, 1]],
-                              ['Snap', [0.87, 0, 0.13, 1]],
-                            ] as const).map(([label, value]) => (
-                              <button
-                                key={label}
-                                type="button"
-                                onClick={() => setCp(value as [number, number, number, number])}
-                                className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    <div>
-                      <label className="mb-1 block text-[11px]">Animasi Keyframe</label>
-                      <select
-                        value={(activeKf && 'animation' in activeKf ? (activeKf as any).animation ?? 'none' : 'none')}
-                        onChange={(e) =>
-                          onUpsertKeyframeAtTime(selectedLayer.id, {
-                            animation: e.target.value as any,
-                          })
-                        }
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
-                      >
-                        <option value="none">Tidak ada</option>
-                        <option value="fade-in">Fade In</option>
-                        <option value="fade-out">Fade Out</option>
-                        <option value="zoom-in">Zoom In</option>
-                        <option value="zoom-out">Zoom Out</option>
-                        <option value="slide-left">Geser Kiri</option>
-                        <option value="slide-right">Geser Kanan</option>
-                        <option value="bounce">Bounce</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-[11px]">SFX Keyframe (URL, opsional)</label>
-                      <input
-                        type="text"
-                        value={(activeKf as any)?.sfxSrc ?? ''}
-                        onChange={(e) =>
-                          onUpsertKeyframeAtTime(selectedLayer.id, {
-                            sfxSrc: e.target.value || null,
-                          })
-                        }
-                        placeholder="https://.../sfx.mp3"
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
-                      />
-                    </div>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {panelTab === 'style' && selectedLayer && (
+              <div className="space-y-3 border-t border-slate-800 pt-4">
+                <span className="font-semibold text-indigo-200">Gaya Objek</span>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    Cara Muat Gambar
+                  </label>
+                  <select
+                    value={selectedLayer.fitMode}
+                    onChange={(e) =>
+                      onUpdateLayer(selectedLayer.id, {
+                        fitMode: e.target.value as 'cover' | 'contain',
+                      })
+                    }
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                  >
+                    <option value="contain">Fit (Contain)</option>
+                    <option value="cover">Isi Penuh (Cover)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    Blend Mode
+                  </label>
+                  <select
+                    value={selectedLayer.blendMode ?? 'normal'}
+                    onChange={(e) =>
+                      onUpdateLayer(selectedLayer.id, {
+                        blendMode: e.target.value as SceneLayer['blendMode'],
+                      })
+                    }
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                  >
+                    <option value="normal">Normal</option>
+                    <option value="multiply">Multiply</option>
+                    <option value="screen">Screen</option>
+                    <option value="overlay">Overlay</option>
+                  </select>
                 </div>
               </div>
             )}
           </>
         )}
 
-        {/* TAB: NARASI & TTS */}
-        {activeTab === 'narration' && (
-          <div className="space-y-4">
-            <p className="text-[11px] text-slate-400">Tulis naskah narasi dan hasilkan suara untuk adegan ini.</p>
-
-
-            <div>
-              <label className="mb-1 block text-slate-400">
-                Naskah Narasi (Untuk Suara TTS &amp; Cerita)
-              </label>
-              <textarea
-                rows={4}
-                value={scene.narrationText}
-                onChange={(e) => onUpdateScene({ narrationText: e.target.value })}
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-2 leading-relaxed text-slate-100"
-              />
-            </div>
-
-            {/* TTS Provider & Voice */}
-            <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
-              <p className="font-semibold text-slate-200">
-                Generator Suara Narasi (TTS Natural)
-              </p>
-
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  Provider TTS
-                </label>
-                <select
-                  value={project.ttsProvider}
-                  onChange={(e) => {
-                    const nextProv = e.target.value as TtsProviderId;
-                    const info = providers?.tts.find((p) => p.id === nextProv);
-                    onUpdateProject({
-                      ttsProvider: nextProv,
-                      ttsVoice: info?.voices[0]?.id ?? project.ttsVoice,
-                    });
-                  }}
-                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-                >
-                  {(providers?.tts ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                      {!p.configured ? ' (Perlu Key di Secrets)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  Pilih Karakter Suara
-                </label>
-                <select
-                  value={project.ttsVoice}
-                  onChange={(e) => onUpdateProject({ ttsVoice: e.target.value })}
-                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-                >
-                  {(ttsProviderInfo?.voices ?? []).map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <button
-                type="button"
-                disabled={Boolean(busyMessage)}
-                onClick={onGenerateSceneTts}
-                className="flex w-full min-h-[38px] items-center justify-center gap-2 rounded bg-[#4F46E5] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3] disabled:opacity-50"
-              >
-                <Mic className="h-3.5 w-3.5" />
-                <span>Generate Suara TTS Adegan Ini</span>
-              </button>
-              {onApplyAudioVolumeToAll && (
-                <button
-                  type="button"
-                  onClick={onApplyAudioVolumeToAll}
-                  className="flex w-full min-h-[30px] items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1 text-[10px] font-medium text-slate-300 hover:bg-slate-800"
-                >
-                  Terapkan Volume Audio Adegan Ini ke Semua
-                </button>
-              )}
-            </div>
-
-            <TtsCachePanel />
-
-            {/* Alternative VO Upload per scene */}
-            <div className="space-y-2.5 rounded border border-slate-800 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">
-                  Suara Adegan Aktif / VO Alternatif
-                </span>
-                {scene.audio?.src && (
-                  <span className="font-mono text-[11px] text-emerald-400 tabular-nums">
-                    {scene.audio.durationSec.toFixed(2)}s
-                  </span>
-                )}
-              </div>
-
-              {scene.audio?.src ? (
-                <div className="space-y-2">
-                  <audio controls src={scene.audio.src} className="h-8 w-full" />
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateScene({
-                          durationSec: Math.max(
-                            2,
-                            Math.ceil((scene.audio.durationSec + 0.45) * 10) / 10
-                          ),
-                        })
-                      }
-                      className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
-                    >
-                      Samakan Durasi Adegan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onRemoveSceneAudio}
-                      className="text-[11px] text-red-400 hover:underline"
-                    >
-                      Hapus Suara
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-[11px] text-slate-500">
-                  Belum ada audio pada adegan ini.
-                </p>
-              )}
-
-              <label className="flex min-h-[36px] cursor-pointer items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800">
-                <Upload className="h-3.5 w-3.5" />
-                <span>Unggah Voice Over Alternatif (.mp3/.wav)</span>
-                <input
-                  type="file"
-                  accept="audio/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      onUploadSceneVo(f);
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </label>
-            </div>
-          </div>
-        )}
-
         {/* TAB: SUBTITLE */}
-        {activeTab === 'subtitle' && (
+        {selectionKind === 'subtitle' && (
           <div className="space-y-4">
-            <p className="text-[11px] text-slate-400">Atur tampilan, posisi, dan timing subtitle untuk adegan ini.</p>
+            {panelTab === 'properties' && (
+              <>
             {/* Global Subtitle Sync */}
             <div className="space-y-2.5 rounded border border-slate-800 bg-slate-950/70 p-3">
               <label className="flex items-start justify-between gap-3">
@@ -1681,10 +1478,6 @@ export function InspectorPanel({
                     <Globe className="h-3.5 w-3.5" />
                     <span>Pengaturan Subtitle Global</span>
                   </span>
-                  <p className="mt-0.5 text-[11px] text-slate-400">
-                    Saat aktif, perubahan posisi, lebar, tinggi, dan gaya otomatis berlaku di semua
-                    adegan.
-                  </p>
                 </div>
                 <input
                   type="checkbox"
@@ -1762,501 +1555,6 @@ export function InspectorPanel({
                 menabrak rail ikon kanan.
               </p>
             </div>
-
-            {/* Judul adegan — kotak terpisah dari subtitle, posisi bisa diatur sendiri */}
-            <div className="space-y-3 rounded border border-indigo-900/40 bg-indigo-950/10 p-3">
-              <label className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="flex items-center gap-1.5 font-semibold text-indigo-200">
-                    <TypeIcon className="h-3.5 w-3.5" />
-                    <span>Judul Adegan (terpisah)</span>
-                  </span>
-                  <p className="mt-0.5 text-[11px] text-slate-400">
-                    Judul punya posisi sendiri di kanvas. Menggeser atau memutar objek tidak
-                    mengubah posisi judul maupun subtitle.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(scene.titleCard?.enabled)}
-                  onChange={(e) => {
-                    const base =
-                      scene.titleCard ??
-                      createDefaultTitleCard(scene.title, scene.subtitle.titleTag ?? '');
-                    onUpdateScene(
-                      e.target.checked
-                        ? {
-                            titleCard: { ...base, enabled: true },
-                            subtitle: { ...scene.subtitle, showTitleTag: false },
-                          }
-                        : { titleCard: { ...base, enabled: false } }
-                    );
-                  }}
-                  className="mt-1 h-4 w-4 shrink-0 accent-[#4F46E5]"
-                />
-              </label>
-              {onApplyTitleToAll && (
-                <button
-                  type="button"
-                  onClick={onApplyTitleToAll}
-                  className="mb-2 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-300 hover:bg-slate-800"
-                >
-                  Terapkan Style Judul ke Semua
-                </button>
-              )}
-
-              {scene.titleCard?.enabled && (
-                <>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Label Kecil di Atas Judul</label>
-                    <input
-                      type="text"
-                      value={scene.titleCard.kicker}
-                      onChange={(e) =>
-                        onUpdateScene({
-                          titleCard: { ...scene.titleCard!, kicker: e.target.value },
-                        })
-                      }
-                      placeholder="KRONOLOGI · 1911"
-                      className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Jenis Huruf Tag</label>
-                      <select
-                        value={scene.titleCard.kickerFontFamily ?? 'mono'}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              kickerFontFamily: e.target.value as 'serif' | 'sans' | 'mono',
-                            },
-                          })
-                        }
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-                      >
-                        <option value="serif">Serif klasik</option>
-                        <option value="sans">Sans modern</option>
-                        <option value="mono">Mono arsip</option>
-                      </select>
-                    </div>
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span>Ukuran Font Tag</span>
-                        <span className="font-mono tabular-nums">
-                          {scene.titleCard.kickerFontSize ?? Math.round(scene.titleCard.fontSize * 0.3)}px
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={8}
-                        max={24}
-                        step={1}
-                        value={scene.titleCard.kickerFontSize ?? Math.round(scene.titleCard.fontSize * 0.3)}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              kickerFontSize: parseInt(e.target.value, 10),
-                            },
-                          })
-                        }
-                        className="w-full accent-[#4F46E5]"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-400">Teks Judul</label>
-                    <textarea
-                      rows={2}
-                      value={scene.titleCard.text}
-                      onChange={(e) =>
-                        onUpdateScene({
-                          titleCard: { ...scene.titleCard!, text: e.target.value },
-                        })
-                      }
-                      className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-100"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span>Posisi X (%)</span>
-                        <span className="font-mono tabular-nums">
-                          {(scene.titleCard?.xPct ?? 50).toFixed(0)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={5}
-                        max={95}
-                        step={1}
-                        value={scene.titleCard.xPct}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              xPct: parseFloat(e.target.value),
-                            },
-                          })
-                        }
-                        className="w-full accent-[#4F46E5]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span>Posisi Y (%)</span>
-                        <span className="font-mono tabular-nums">
-                          {(scene.titleCard?.yPct ?? 19).toFixed(0)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={5}
-                        max={95}
-                        step={1}
-                        value={scene.titleCard.yPct}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              yPct: parseFloat(e.target.value),
-                            },
-                          })
-                        }
-                        className="w-full accent-[#4F46E5]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span>Lebar Judul (%)</span>
-                        <span className="font-mono tabular-nums">
-                          {(scene.titleCard?.widthPct ?? 86).toFixed(0)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={30}
-                        max={96}
-                        step={1}
-                        value={scene.titleCard.widthPct}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              widthPct: parseFloat(e.target.value),
-                            },
-                          })
-                        }
-                        className="w-full accent-[#4F46E5]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span>Ukuran Judul</span>
-                        <span className="font-mono tabular-nums">
-                          {scene.titleCard.fontSize}px
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={18}
-                        max={64}
-                        step={1}
-                        value={scene.titleCard.fontSize}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              fontSize: parseInt(e.target.value, 10),
-                            },
-                          })
-                        }
-                        className="w-full accent-[#4F46E5]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Jenis Huruf</label>
-                      <select
-                        value={scene.titleCard.fontFamily}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              fontFamily: e.target.value as 'serif' | 'sans' | 'mono',
-                            },
-                          })
-                        }
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-                      >
-                        <option value="serif">Serif klasik</option>
-                        <option value="sans">Sans modern</option>
-                        <option value="mono">Mono arsip</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Perataan</label>
-                      <select
-                        value={scene.titleCard.textAlign}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              textAlign: e.target.value as 'left' | 'center' | 'right',
-                            },
-                          })
-                        }
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-                      >
-                        <option value="left">Kiri</option>
-                        <option value="center">Tengah</option>
-                        <option value="right">Kanan</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Warna Teks</label>
-                      <input
-                        type="color"
-                        value={scene.titleCard.textColor}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: { ...scene.titleCard!, textColor: e.target.value },
-                          })
-                        }
-                        className="h-8 w-full rounded border border-slate-700 bg-slate-900"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-slate-400">Warna Aksen</label>
-                      <input
-                        type="color"
-                        value={scene.titleCard.accentColor}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: { ...scene.titleCard!, accentColor: e.target.value },
-                          })
-                        }
-                        className="h-8 w-full rounded border border-slate-700 bg-slate-900"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 rounded border border-slate-800 bg-slate-950/60 p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-200">Latar &amp; Border Judul</span>
-                      <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                        <input
-                          type="checkbox"
-                          checked={scene.titleCard.borderEnabled ?? ((scene.titleCard.borderWidth ?? 0) > 0)}
-                          onChange={(e) =>
-                            onUpdateScene({
-                              titleCard: { ...scene.titleCard!, borderEnabled: e.target.checked },
-                            })
-                          }
-                          className="accent-[#4F46E5]"
-                        />
-                        <span>Gunakan border</span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              bgOpacity: 0,
-                              borderWidth: 0,
-                            },
-                          })
-                        }
-                        className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-slate-800"
-                      >
-                        Reset
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Warna Latar</label>
-                        <input
-                          type="color"
-                          value={scene.titleCard.bgColor ?? '#0F172A'}
-                          onChange={(e) =>
-                            onUpdateScene({
-                              titleCard: { ...scene.titleCard!, bgColor: e.target.value },
-                            })
-                          }
-                          className="h-8 w-full rounded border border-slate-700 bg-slate-900"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] text-slate-400">Warna Border</label>
-                        <input
-                          type="color"
-                          value={scene.titleCard.borderColor ?? '#818CF8'}
-                          onChange={(e) =>
-                            onUpdateScene({
-                              titleCard: { ...scene.titleCard!, borderColor: e.target.value },
-                            })
-                          }
-                          className="h-8 w-full rounded border border-slate-700 bg-slate-900"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span>Opasitas Latar</span>
-                        <span className="font-mono tabular-nums">
-                          {Math.round((scene.titleCard.bgOpacity ?? 0) * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={1}
-                        value={Math.round((scene.titleCard.bgOpacity ?? 0) * 100)}
-                        onChange={(e) =>
-                          onUpdateScene({
-                            titleCard: {
-                              ...scene.titleCard!,
-                              bgOpacity: parseFloat(e.target.value) / 100,
-                            },
-                          })
-                        }
-                        className="w-full accent-[#4F46E5]"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <div className="mb-1 flex justify-between text-[11px]">
-                          <span>Opasitas Border</span>
-                          <span className="font-mono tabular-nums">
-                            {Math.round((scene.titleCard.borderOpacity ?? 0.35) * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={1}
-                          value={Math.round((scene.titleCard.borderOpacity ?? 0.35) * 100)}
-                          onChange={(e) =>
-                            onUpdateScene({
-                              titleCard: {
-                                ...scene.titleCard!,
-                                borderOpacity: parseFloat(e.target.value) / 100,
-                              },
-                            })
-                          }
-                          className="w-full accent-[#4F46E5]"
-                        />
-                      </div>
-                      <div>
-                        <div className="mb-1 flex justify-between text-[11px]">
-                          <span>Ketebalan Border</span>
-                          <span className="font-mono tabular-nums">
-                            {(scene.titleCard.borderWidth ?? 0).toFixed(0)}px
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={16}
-                          step={1}
-                          value={scene.titleCard.borderWidth ?? 0}
-                          onChange={(e) =>
-                            onUpdateScene({
-                              titleCard: {
-                                ...scene.titleCard!,
-                                borderWidth: parseFloat(e.target.value),
-                              },
-                            })
-                          }
-                          className="w-full accent-[#4F46E5]"
-                        />
-                      </div>
-                      <div>
-                        <div className="mb-1 flex justify-between text-[11px]">
-                          <span>Sudut Melengkung</span>
-                          <span className="font-mono tabular-nums">
-                            {(scene.titleCard.borderRadius ?? 12).toFixed(0)}px
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={48}
-                          step={1}
-                          value={scene.titleCard.borderRadius ?? 12}
-                          onChange={(e) =>
-                            onUpdateScene({
-                              titleCard: {
-                                ...scene.titleCard!,
-                                borderRadius: parseFloat(e.target.value),
-                              },
-                            })
-                          }
-                          className="w-full accent-[#4F46E5]"
-                        />
-                      </div>
-                    </div>
-
-                    <p className="text-[10px] leading-snug text-slate-500">
-                      Opasitas latar 0% = judul tanpa kotak. Ketebalan 0px menyembunyikan border.
-                      Nilai border mengikuti skala kanvas 1080px dan ikut terbawa ke preview, PNG,
-                      serta video render.
-                    </p>
-                  </div>
-
-                  <p className="text-[11px] text-indigo-300/90">
-                    Tip: geser judul langsung di kanvas untuk memindahkannya. Subtitle tetap di
-                    posisinya sendiri.
-                  </p>
-                </>
-              )}
-            </div>
-
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-300/80">Teks &amp; Tag</p>
-            {/* Tag judul subtitle tetap digambar di kanvas walau kartu judul adegan
-                aktif, jadi kontrolnya harus selalu bisa diakses. */}
-            {(
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-slate-400">Tag Judul Atas</span>
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                  <input
-                    type="checkbox"
-                    checked={scene.subtitle.showTitleTag}
-                    onChange={(e) => onUpdateSubtitle({ showTitleTag: e.target.checked })}
-                    className="accent-[#4F46E5]"
-                  />
-                  <span>Tampilkan</span>
-                </label>
-              </div>
-              <input
-                type="text"
-                value={scene.subtitle.titleTag}
-                onChange={(e) =>
-                  onUpdateScene({
-                    subtitle: { ...scene.subtitle, titleTag: e.target.value },
-                  })
-                }
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-              />
-            </div>
-            )}
 
             <div>
               <label className="mb-1 block text-slate-400">Teks Subtitle / Dialog</label>
@@ -2369,6 +1667,10 @@ export function InspectorPanel({
               </button>
             </div>
 
+              </>
+            )}
+            {panelTab === 'style' && (
+              <>
             <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-300/80">Tipografi</p>
             <div>
               <div className="mb-1 flex justify-between text-[11px]">
@@ -2388,43 +1690,10 @@ export function InspectorPanel({
               />
             </div>
 
-            <div>
-              <div className="mb-1 flex justify-between text-[11px]">
-                <span>Ukuran Font Tag Judul</span>
-                <span className="font-mono tabular-nums">
-                  {(scene.subtitle.titleFontSize ?? Math.round(scene.subtitle.fontSize * 0.8))}px
-                </span>
-              </div>
-              <input
-                type="range"
-                min={10}
-                max={36}
-                step={1}
-                value={scene.subtitle.titleFontSize ?? Math.round(scene.subtitle.fontSize * 0.8)}
-                onChange={(e) =>
-                  onUpdateSubtitle({ titleFontSize: parseInt(e.target.value, 10) })
-                }
-                className="w-full accent-[#4F46E5]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Jenis Huruf Tag Judul</label>
-              <select
-                value={scene.subtitle.titleFontFamily ?? 'mono'}
-                onChange={(e) =>
-                  onUpdateSubtitle({
-                    titleFontFamily: e.target.value as 'serif' | 'sans' | 'mono',
-                  })
-                }
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-              >
-                <option value="serif">Serif klasik</option>
-                <option value="sans">Sans modern</option>
-                <option value="mono">Mono arsip</option>
-              </select>
-            </div>
-
+              </>
+            )}
+            {panelTab === 'animation' && (
+              <>
             <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-300/80">Timing</p>
             <label className="flex items-center justify-between rounded border border-slate-800 bg-slate-950/60 px-3 py-2.5">
               <span className="font-medium text-slate-200">Timeline Subtitle Manual</span>
@@ -2579,6 +1848,10 @@ export function InspectorPanel({
               </div>
             )}
 
+              </>
+            )}
+            {panelTab === 'style' && (
+              <>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-slate-400">Jenis Huruf</label>
@@ -2612,6 +1885,37 @@ export function InspectorPanel({
                   <option value="center">Tengah</option>
                   <option value="right">Rata Kanan</option>
                 </select>
+              </div>
+            </div>
+
+            <div>
+              <span className="mb-1 block text-[11px] text-slate-400">Format Teks</span>
+              <div className="flex items-center gap-1">
+                {([
+                  { key: 'bold', label: 'Tebal (Bold)', Icon: Bold },
+                  { key: 'italic', label: 'Miring (Italic)', Icon: Italic },
+                  { key: 'underline', label: 'Garis bawah (Underline)', Icon: Underline },
+                  { key: 'strikethrough', label: 'Coret (Strikethrough)', Icon: Strikethrough },
+                ] as const).map(({ key, label, Icon }) => {
+                  const active = Boolean(scene.subtitle[key]);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onUpdateSubtitle({ [key]: !active } as any)}
+                      aria-pressed={active}
+                      title={label}
+                      className={
+                        active
+                          ? 'inline-flex h-8 w-8 items-center justify-center rounded border border-indigo-500 bg-indigo-500/15 text-indigo-200'
+                          : 'inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -2825,335 +2129,1078 @@ export function InspectorPanel({
                 />
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
 
-        {/* TAB: MUSIK & SFX */}
-        {activeTab === 'audio' && (
-          <div className="space-y-5">
-            <p className="text-[11px] text-slate-400">Atur musik latar, voice over master, mode narasi, dan efek suara adegan.</p>
-            {/* SFX Adegan (dipindah ke tab Audio) */}
-            <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">Efek Suara Adegan (SFX)</span>
-                {scene.sfxSrc && (
-                  <span className="font-mono text-[10px] text-emerald-400">Aktif</span>
+        {/* TAB: GRUP OBJEK */}
+        {selectionKind === 'group' && (
+          <div className="space-y-4">
+            {panelTab === 'properties' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onAddGroup?.()}
+                  className="flex w-full min-h-[34px] items-center justify-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Grup Baru</span>
+                </button>
+
+                {selectedGroup ? (
+                  <div className="space-y-3 border-t border-slate-800 pt-4">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Nama Grup</label>
+                      <input
+                        type="text"
+                        value={selectedGroup.name}
+                        onChange={(e) =>
+                          onUpdateGroup?.(selectedGroup.id, { name: e.target.value })
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-300/80">
+                        Anggota ({groupMembers.length})
+                      </p>
+                      {groupMembers.length === 0 ? (
+                        <p className="rounded border border-dashed border-slate-800 p-2 text-center text-[11px] text-slate-500">
+                          Belum ada objek di grup ini.
+                        </p>
+                      ) : (
+                        <div className="space-y-1">
+                          {groupMembers.map((m) => (
+                            <div
+                              key={`${m.type}-${m.id}`}
+                              className="flex items-center gap-2 rounded border border-slate-800 bg-slate-900/60 px-2 py-1"
+                            >
+                              <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-500">
+                                {m.type === 'layer' ? 'LAYER' : m.type === 'text' ? 'TEKS' : 'BENTUK'}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-[11px] text-slate-200">
+                                {m.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onAssignObjectToGroup?.(m.type, m.id, null)}
+                                title="Keluarkan dari grup"
+                                aria-label="Keluarkan dari grup"
+                                className="rounded p-0.5 text-slate-400 hover:text-red-400"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        Tambah Objek ke Grup
+                      </label>
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const [type, ...rest] = e.target.value.split(':');
+                          const objectId = rest.join(':');
+                          if (!objectId) return;
+                          onAssignObjectToGroup?.(
+                            type as 'layer' | 'text' | 'shape',
+                            objectId,
+                            selectedGroup.id
+                          );
+                        }}
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                      >
+                        <option value="">Pilih objek tanpa grup...</option>
+                        {groupCandidates.map((c) => (
+                          <option key={`${c.type}:${c.id}`} value={`${c.type}:${c.id}`}>
+                            {c.type === 'layer' ? 'Layer' : c.type === 'text' ? 'Teks' : 'Bentuk'} —{' '}
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onDeleteGroup?.(selectedGroup.id)}
+                      className="flex w-full min-h-[32px] items-center justify-center gap-1.5 rounded border border-red-900/60 bg-red-950/30 px-3 py-1.5 text-[11px] font-semibold text-red-300 hover:bg-red-950/60"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus Grup</span>
+                    </button>
+                  </div>
+                ) : (
+                  <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                    Pilih grup pada treeview untuk mengganti nama dan mengatur anggotanya.
+                  </p>
                 )}
-              </div>
-              {scene.sfxSrc && (
-                <div className="space-y-2">
-                  <audio controls src={scene.sfxSrc} className="h-8 w-full" />
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex-1">
+              </>
+            )}
+            {panelTab === 'animation' && (
+              <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                Grup tidak memiliki animasi keyframe. Atur animasi pada masing-masing objek
+                anggotanya.
+              </p>
+            )}
+            {panelTab === 'style' && (
+              <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                Grup tidak memiliki gaya tersendiri. Atur warna dan gaya pada masing-masing objek
+                anggotanya.
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* TAB: BENTUK */}
+        {selectionKind === 'shape' && (
+          <div className="space-y-4">
+            {panelTab === 'properties' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onAddShapeOverlay?.()}
+                  className="flex w-full min-h-[34px] items-center justify-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambah Objek Bentuk</span>
+                </button>
+
+                {selectedShape ? (
+                  <div className="space-y-3 border-t border-slate-800 pt-4">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={selectedShape.name ?? 'Bentuk'}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, { name: e.target.value })
+                        }
+                        className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onDeleteShape?.(selectedShape.id)}
+                        className="rounded p-1 text-slate-400 hover:bg-red-950 hover:text-red-400"
+                        aria-label="Hapus bentuk"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <GroupAssignment
+                      groups={scene.groups || []}
+                      value={selectedShape.groupId}
+                      onChange={(groupId) =>
+                        onAssignObjectToGroup?.('shape', selectedShape.id, groupId)
+                      }
+                    />
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Jenis Bentuk</label>
+                      <select
+                        value={selectedShape.shape}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, {
+                            shape: e.target.value as SceneShapeKind,
+                          })
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                      >
+                        <option value="rectangle">Kotak</option>
+                        <option value="ellipse">Elips</option>
+                        <option value="triangle">Segitiga</option>
+                        <option value="line">Garis</option>
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span>Posisi X (%)</span>
+                          <span className="font-mono tabular-nums">
+                            {selectedShape.xPct.toFixed(0)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={selectedShape.xPct}
+                          onChange={(e) =>
+                            onUpdateShape?.(selectedShape.id, {
+                              xPct: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#4F46E5]"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span>Posisi Y (%)</span>
+                          <span className="font-mono tabular-nums">
+                            {selectedShape.yPct.toFixed(0)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={selectedShape.yPct}
+                          onChange={(e) =>
+                            onUpdateShape?.(selectedShape.id, {
+                              yPct: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#4F46E5]"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span>Lebar (%)</span>
+                          <span className="font-mono tabular-nums">
+                            {selectedShape.widthPct.toFixed(0)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={100}
+                          step={0.5}
+                          value={selectedShape.widthPct}
+                          onChange={(e) =>
+                            onUpdateShape?.(selectedShape.id, {
+                              widthPct: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#4F46E5]"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span>Tinggi (%)</span>
+                          <span className="font-mono tabular-nums">
+                            {selectedShape.heightPct.toFixed(0)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={100}
+                          step={0.5}
+                          value={selectedShape.heightPct}
+                          onChange={(e) =>
+                            onUpdateShape?.(selectedShape.id, {
+                              heightPct: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#4F46E5]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
                       <div className="mb-1 flex justify-between text-[11px]">
-                        <span className="text-slate-400">Volume</span>
-                        <span className="font-mono tabular-nums">{Math.round((scene.sfxVolume ?? 1) * 100)}%</span>
+                        <span>Rotasi (°)</span>
+                        <span className="font-mono tabular-nums">
+                          {selectedShape.rotationDeg.toFixed(0)}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-180}
+                        max={180}
+                        step={1}
+                        value={selectedShape.rotationDeg}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, {
+                            rotationDeg: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Skala</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round((selectedShape.scale ?? 1) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={3}
+                        step={0.05}
+                        value={selectedShape.scale ?? 1}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, {
+                            scale: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Tampil dari (detik)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.1}
+                          value={selectedShape.visibleFromSec ?? 0}
+                          onChange={(e) =>
+                            onUpdateShape?.(selectedShape.id, {
+                              visibleFromSec: Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          Sembunyi setelah (detik)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.1}
+                          placeholder="Akhir adegan"
+                          value={selectedShape.visibleToSec ?? ''}
+                          onChange={(e) =>
+                            onUpdateShape?.(selectedShape.id, {
+                              visibleToSec:
+                                e.target.value === ''
+                                  ? null
+                                  : Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                    Pilih objek bentuk pada treeview atau kanvas untuk mengatur propertinya.
+                  </p>
+                )}
+              </>
+            )}
+            {panelTab === 'animation' && (
+              <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                Bentuk tidak memiliki animasi keyframe. Atur posisi, ukuran, rotasi, dan waktu tampil
+                pada tab Properti.
+              </p>
+            )}
+            {panelTab === 'style' &&
+              (selectedShape ? (
+                <div className="space-y-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-300/80">
+                    Isi Bentuk
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Warna Isi</label>
+                      <input
+                        type="color"
+                        value={selectedShape.fillColor}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, { fillColor: e.target.value })
+                        }
+                        className="h-8 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Opasitas Isi</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round((selectedShape.fillOpacity ?? 1) * 100)}%
+                        </span>
                       </div>
                       <input
                         type="range"
                         min={0}
                         max={1}
-                        step={0.05}
-                        value={scene.sfxVolume ?? 1}
-                        onChange={(e) => onUpdateScene({ sfxVolume: parseFloat(e.target.value) })}
+                        step={0.01}
+                        value={selectedShape.fillOpacity ?? 1}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, {
+                            fillOpacity: parseFloat(e.target.value),
+                          })
+                        }
                         className="w-full accent-[#4F46E5]"
                       />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateScene({ sfxSrc: null, sfxName: null })}
-                      className="text-[11px] text-red-400 hover:underline"
-                    >
-                      Hapus
-                    </button>
                   </div>
-                </div>
-              )}
-              <label className="flex min-h-[36px] cursor-pointer items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800">
-                <Upload className="h-3.5 w-3.5" />
-                <span>Unggah SFX (.mp3/.wav)</span>
-                <input
-                  type="file"
-                  accept="audio/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (f && onUploadSceneSfx) {
-                      try {
-                        const url = await onUploadSceneSfx(f);
-                        onUpdateScene({ sfxSrc: url, sfxName: f.name, sfxVolume: scene.sfxVolume ?? 1 });
-                      } catch {}
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </label>
-            </div>
 
-
-            <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
-              <p className="font-semibold text-slate-200">
-                Mode Narasi Tanpa Putus (Gapless Audio)
-              </p>
-
-              <select
-                value={project.audioSettings.narrationMode}
-                onChange={(e) =>
-                  onUpdateProject({
-                    audioSettings: {
-                      ...project.audioSettings,
-                      narrationMode: e.target.value as 'per-scene-gapless' | 'master-vo',
-                    },
-                  })
-                }
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-100"
-              >
-                <option value="per-scene-gapless">
-                  Narasi Per Adegan Tersambung Kontinu
-                </option>
-                <option value="master-vo">
-                  Trek Voice Over Master Tunggal (Satu File Penuh)
-                </option>
-              </select>
-
-              <label className="flex items-start justify-between gap-3 pt-1">
-                <span className="text-[11px] leading-relaxed text-slate-400">
-                  Otomatis perpanjang durasi adegan agar suara narasi tidak pernah terpotong
-                </span>
-                <input
-                  type="checkbox"
-                  checked={project.audioSettings.autoFitSceneDuration}
-                  onChange={(e) =>
-                    onUpdateProject({
-                      audioSettings: {
-                        ...project.audioSettings,
-                        autoFitSceneDuration: e.target.checked,
-                      },
-                    })
-                  }
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#4F46E5]"
-                />
-              </label>
-
-              {project.audioSettings.narrationMode === 'master-vo' && (
-                <div className="space-y-2 border-t border-slate-800 pt-3">
-                  <p className="text-[11px] text-slate-400">
-                    Unggah satu file Voice Over penuh yang mengalir melintasi semua adegan:
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-300/80">
+                    Garis Luar
                   </p>
-                  {project.audioSettings.masterVoSrc && (
-                    <div className="space-y-1.5">
-                      <p className="truncate font-mono text-[11px] text-emerald-300">
-                        {project.audioSettings.masterVoName} (
-                        {(project.audioSettings?.masterVoDurationSec ?? 0).toFixed(1)}s)
-                      </p>
-                      <audio
-                        controls
-                        src={project.audioSettings.masterVoSrc}
-                        className="h-8 w-full"
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">Warna Garis</label>
+                      <input
+                        type="color"
+                        value={selectedShape.strokeColor}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, { strokeColor: e.target.value })
+                        }
+                        className="h-8 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
                       />
                     </div>
-                  )}
-                  <label className="flex min-h-[36px] cursor-pointer items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Unggah Master Voice Over</span>
-                    <input
-                      type="file"
-                      accept="audio/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) {
-                          onUploadMasterVo(f);
-                          e.target.value = '';
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        Ketebalan Garis (px)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={64}
+                        step={1}
+                        value={selectedShape.strokeWidth}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, {
+                            strokeWidth: Math.max(0, parseFloat(e.target.value) || 0),
+                          })
                         }
-                      }}
-                    />
-                  </label>
-                </div>
-              )}
-            </div>
-
-            {/* Background Music Upload */}
-            <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">
-                  Musik Latar (Background Music)
-                </span>
-                {project.audioSettings.bgmSrc && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateProject({
-                        audioSettings: {
-                          ...project.audioSettings,
-                          bgmSrc: null,
-                          bgmName: null,
-                        },
-                      })
-                    }
-                    className="text-[11px] text-red-400 hover:underline"
-                  >
-                    Hapus BGM
-                  </button>
-                )}
-              </div>
-
-              {project.audioSettings.bgmSrc ? (
-                <div className="space-y-2">
-                  <p className="truncate font-mono text-[11px] text-indigo-300">
-                    {project.audioSettings.bgmName || 'Musik latar terpasang'}
-                  </p>
-                  <audio
-                    controls
-                    src={project.audioSettings.bgmSrc}
-                    className="h-8 w-full"
-                  />
-                </div>
-              ) : (
-                <p className="text-[11px] text-slate-500">
-                  Belum ada musik latar. Unggah berkas MP3/WAV/OGG/M4A.
-                </p>
-              )}
-
-              <label className="flex min-h-[38px] cursor-pointer items-center justify-center gap-2 rounded bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-slate-200">
-                <Upload className="h-3.5 w-3.5" />
-                <span>Unggah Musik Background</span>
-                <input
-                  type="file"
-                  accept="audio/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      onUploadBgm(f);
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </label>
-
-              <div>
-                <div className="mb-1 flex justify-between text-[11px]">
-                  <span className="text-slate-400">Volume Musik Latar</span>
-                  <span className="font-mono tabular-nums">
-                    {Math.round(project.audioSettings.bgmVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={project.audioSettings.bgmVolume}
-                  onChange={(e) =>
-                    onUpdateProject({
-                      audioSettings: {
-                        ...project.audioSettings,
-                        bgmVolume: parseFloat(e.target.value),
-                      },
-                    })
-                  }
-                  className="w-full accent-[#4F46E5]"
-                />
-              </div>
-
-              <div className="space-y-2 rounded border border-slate-800 bg-slate-900/50 p-2.5">
-                <label className="flex items-start justify-between gap-3">
-                  <span>
-                    <span className="block font-medium text-slate-200">
-                      Ducking BGM Otomatis
-                    </span>
-                    <span className="block text-[10px] text-slate-500">
-                      Musik latar turun saat narasi berbunyi, lalu naik lagi.
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(project.audioSettings.bgmDucking)}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        audioSettings: {
-                          ...project.audioSettings,
-                          bgmDucking: e.target.checked,
-                        },
-                      })
-                    }
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#4F46E5]"
-                  />
-                </label>
-                {project.audioSettings.bgmDucking && (
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+                      />
+                    </div>
+                  </div>
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="text-slate-400">Kekuatan Ducking</span>
+                      <span>Opasitas Garis</span>
                       <span className="font-mono tabular-nums">
-                        {(project.audioSettings?.duckingRatio ?? 8).toFixed(1)}×
+                        {Math.round((selectedShape.strokeOpacity ?? 1) * 100)}%
                       </span>
                     </div>
                     <input
                       type="range"
-                      min={2}
-                      max={20}
-                      step={0.5}
-                      value={project.audioSettings.duckingRatio ?? 8}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={selectedShape.strokeOpacity ?? 1}
                       onChange={(e) =>
-                        onUpdateProject({
-                          audioSettings: {
-                            ...project.audioSettings,
-                            duckingRatio: parseFloat(e.target.value),
-                          },
+                        onUpdateShape?.(selectedShape.id, {
+                          strokeOpacity: parseFloat(e.target.value),
                         })
                       }
                       className="w-full accent-[#4F46E5]"
                     />
                   </div>
-                )}
-              </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">
-                    Fade In (dtk)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={8}
-                    step={0.5}
-                    value={project.audioSettings.bgmFadeInSec}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        audioSettings: {
-                          ...project.audioSettings,
-                          bgmFadeInSec: Math.max(0, parseFloat(e.target.value) || 0),
-                        },
-                      })
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono tabular-nums text-slate-100"
-                  />
+                  {selectedShape.shape === 'rectangle' && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Sudut Membulat (px)</span>
+                        <span className="font-mono tabular-nums">
+                          {selectedShape.borderRadius.toFixed(0)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={120}
+                        step={1}
+                        value={selectedShape.borderRadius}
+                        onChange={(e) =>
+                          onUpdateShape?.(selectedShape.id, {
+                            borderRadius: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">
-                    Fade Out (dtk)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={8}
-                    step={0.5}
-                    value={project.audioSettings.bgmFadeOutSec}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        audioSettings: {
-                          ...project.audioSettings,
-                          bgmFadeOutSec: Math.max(0, parseFloat(e.target.value) || 0),
-                        },
-                      })
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono tabular-nums text-slate-100"
-                  />
+              ) : (
+                <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                  Pilih objek bentuk untuk mengatur warna isi, garis, dan sudut.
+                </p>
+              ))}
+          </div>
+        )}
+
+        {/* TAB: TEKS */}
+        {selectionKind === 'text' && (
+          <div className="space-y-4">
+            {panelTab === 'properties' && (
+              <>
+                <button
+                  type="button"
+                  onClick={onAddTextOverlay}
+                  className="flex w-full min-h-[34px] items-center justify-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambah Objek Teks</span>
+                </button>
+
+
+                {selectedText && (
+                  <div className="space-y-3 border-t border-slate-800 pt-4">
+                    <GroupAssignment
+                      groups={scene.groups || []}
+                      value={selectedText.groupId}
+                      onChange={(groupId) =>
+                        onAssignObjectToGroup?.('text', selectedText.id, groupId)
+                      }
+                    />
+                    <div>
+                      <label className="mb-1 block text-slate-400">Nama Objek</label>
+                      <input
+                        type="text"
+                        value={selectedText.name ?? ''}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, { name: e.target.value })
+                        }
+                        placeholder="Teks"
+                        className="mb-2 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-slate-400">Teks</label>
+                      <textarea
+                        rows={2}
+                        value={selectedText.text}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, { text: e.target.value })
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-100"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span>Posisi X (%)</span>
+                          <span className="font-mono tabular-nums">
+                            {Math.round(selectedText.xPct)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={5}
+                          max={95}
+                          step={1}
+                          value={selectedText.xPct}
+                          onChange={(e) =>
+                            onUpdateTextOverlay(selectedText.id, {
+                              xPct: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#4F46E5]"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span>Posisi Y (%)</span>
+                          <span className="font-mono tabular-nums">
+                            {Math.round(selectedText.yPct)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={5}
+                          max={95}
+                          step={1}
+                          value={selectedText.yPct}
+                          onChange={(e) =>
+                            onUpdateTextOverlay(selectedText.id, {
+                              yPct: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#4F46E5]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Lebar (%)</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round(selectedText.widthPct)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={20}
+                        max={96}
+                        step={1}
+                        value={selectedText.widthPct}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, {
+                            widthPct: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Skala Teks (lebar & tinggi)</span>
+                        <span className="font-mono tabular-nums">
+                          {evaluateKeyframesAtTime(
+                            selectedText.keyframes || [],
+                            localTimeSec
+                          ).scale.toFixed(2)}
+                          x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={3}
+                        step={0.02}
+                        value={
+                          evaluateKeyframesAtTime(selectedText.keyframes || [], localTimeSec)
+                            .scale
+                        }
+                        onChange={(e) =>
+                          onUpsertKeyframeAtTime(selectedText.id, {
+                            scale: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        Ubah lebar kotak lewat slider Lebar atau pegangan di kanvas; skala
+                        memperbesar tinggi dan lebar teks sekaligus.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {panelTab === 'animation' && (
+              selectedText ? (
+                (() => {
+                  const kf = evaluateKeyframesAtTime(
+                    selectedText.keyframes || [],
+                    localTimeSec
+                  );
+                  const patchKf = (patch: Partial<LayerKeyframe>) =>
+                    onUpsertKeyframeAtTime(selectedText.id, patch);
+                  return (
+                    <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
+                      <span className="font-semibold text-indigo-200">
+                        Animasi Transform (keyframe via Timeline)
+                      </span>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span>Posisi X (%)</span>
+                            <span className="font-mono tabular-nums">{kf.xPct.toFixed(1)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-20}
+                            max={120}
+                            step={0.5}
+                            value={kf.xPct}
+                            onChange={(e) => patchKf({ x: parseFloat(e.target.value) })}
+                            className="w-full accent-indigo-400"
+                          />
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span>Posisi Y (%)</span>
+                            <span className="font-mono tabular-nums">{kf.yPct.toFixed(1)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-20}
+                            max={120}
+                            step={0.5}
+                            value={kf.yPct}
+                            onChange={(e) => patchKf({ y: parseFloat(e.target.value) })}
+                            className="w-full accent-indigo-400"
+                          />
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span>Skala</span>
+                            <span className="font-mono tabular-nums">{kf.scale.toFixed(2)}x</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.15}
+                            max={2.5}
+                            step={0.05}
+                            value={kf.scale}
+                            onChange={(e) => patchKf({ scale: parseFloat(e.target.value) })}
+                            className="w-full accent-indigo-400"
+                          />
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span>Rotasi (°)</span>
+                            <span className="font-mono tabular-nums">
+                              {kf.rotationDeg.toFixed(0)}°
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-90}
+                            max={90}
+                            step={1}
+                            value={kf.rotationDeg}
+                            onChange={(e) => patchKf({ rotation: parseFloat(e.target.value) })}
+                            className="w-full accent-indigo-400"
+                          />
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px]">
+                            <span>Opasitas</span>
+                            <span className="font-mono tabular-nums">
+                              {Math.round(kf.opacity * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={kf.opacity}
+                            onChange={(e) => patchKf({ opacity: parseFloat(e.target.value) })}
+                            className="w-full accent-indigo-400"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[10px] leading-snug text-slate-500">
+                        Mengubah slider akan membuat/memperbarui keyframe pada waktu pemutar saat ini.
+                        Kelola keyframe lainnya lewat tombol Kunci di timeline.
+                      </p>
+                    </div>
+                  );
+                })()
+              ) : (
+                <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                  Pilih objek teks pada canvas, treeview, atau daftar Properti untuk mengatur animasinya.
+                </p>
+              )
+            )}
+
+            {panelTab === 'style' && (
+              selectedText ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-slate-400">Jenis Huruf</label>
+                      <select
+                        value={selectedText.fontFamily}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, {
+                            fontFamily: e.target.value as 'serif' | 'sans' | 'mono',
+                          })
+                        }
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                      >
+                        <option value="serif">Serif klasik</option>
+                        <option value="sans">Sans modern</option>
+                        <option value="mono">Mono arsip</option>
+                      </select>
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Ukuran Font</span>
+                        <span className="font-mono tabular-nums">{selectedText.fontSize}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={12}
+                        max={72}
+                        step={1}
+                        value={selectedText.fontSize}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, {
+                            fontSize: parseInt(e.target.value, 10),
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="mb-1 block text-[11px] text-slate-400">Format Teks</span>
+                    <div className="flex items-center gap-1">
+                      {([
+                        { key: 'bold', label: 'Tebal (Bold)', Icon: Bold },
+                        { key: 'italic', label: 'Miring (Italic)', Icon: Italic },
+                        { key: 'underline', label: 'Garis bawah (Underline)', Icon: Underline },
+                        { key: 'strikethrough', label: 'Coret (Strikethrough)', Icon: Strikethrough },
+                      ] as const).map(({ key, label, Icon }) => {
+                        const active = Boolean(selectedText[key]);
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() =>
+                              onUpdateTextOverlay(selectedText.id, {
+                                [key]: !active,
+                              } as any)
+                            }
+                            aria-pressed={active}
+                            title={label}
+                            className={
+                              active
+                                ? 'inline-flex h-8 w-8 items-center justify-center rounded border border-indigo-500 bg-indigo-500/15 text-indigo-200'
+                                : 'inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                            }
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-slate-400">Foreground (Warna Teks)</label>
+                      <input
+                        type="color"
+                        value={selectedText.textColor}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, { textColor: e.target.value })
+                        }
+                        className="h-8 w-full rounded border border-slate-700 bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-slate-400">Warna Aksen</label>
+                      <input
+                        type="color"
+                        value={selectedText.accentColor}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, { accentColor: e.target.value })
+                        }
+                        className="h-8 w-full rounded border border-slate-700 bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-slate-400">Perataan</label>
+                    <select
+                      value={selectedText.textAlign}
+                      onChange={(e) =>
+                        onUpdateTextOverlay(selectedText.id, {
+                          textAlign: e.target.value as 'left' | 'center' | 'right',
+                        })
+                      }
+                      className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                    >
+                      <option value="left">Kiri</option>
+                      <option value="center">Tengah</option>
+                      <option value="right">Kanan</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-slate-400">Warna Latar</label>
+                      <input
+                        type="color"
+                        value={selectedText.bgColor ?? '#0F172A'}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, { bgColor: e.target.value })
+                        }
+                        className="h-8 w-full rounded border border-slate-700 bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Opasitas Latar</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round((selectedText.bgOpacity ?? 0) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round((selectedText.bgOpacity ?? 0) * 100)}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, {
+                            bgOpacity: parseFloat(e.target.value) / 100,
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Border objek teks */}
+                  <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
+                    <label className="flex items-center justify-between gap-3">
+                      <span className="text-[11px] font-medium text-slate-300">Border</span>
+                      <input
+                        type="checkbox"
+                        checked={
+                          selectedText.borderEnabled ??
+                          ((selectedText.borderWidth ?? 0) > 0)
+                        }
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, {
+                            borderEnabled: e.target.checked,
+                          })
+                        }
+                        className="h-4 w-4 accent-[#4F46E5]"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="mb-1 block text-slate-400">Warna Border</label>
+                        <input
+                          type="color"
+                          value={selectedText.borderColor ?? '#818CF8'}
+                          onChange={(e) =>
+                            onUpdateTextOverlay(selectedText.id, {
+                              borderColor: e.target.value,
+                            })
+                          }
+                          className="h-8 w-full rounded border border-slate-700 bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-slate-400">Radius Sudut</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={60}
+                          step={1}
+                          value={selectedText.borderRadius ?? 12}
+                          onChange={(e) =>
+                            onUpdateTextOverlay(selectedText.id, {
+                              borderRadius: Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Ketebalan Border (px @1080)</span>
+                        <span className="font-mono tabular-nums">
+                          {(selectedText.borderWidth ?? 7.4).toFixed(1)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={24}
+                        step={0.5}
+                        value={selectedText.borderWidth ?? 7.4}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, {
+                            borderWidth: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span>Opasitas Border</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round((selectedText.borderOpacity ?? 0.35) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round((selectedText.borderOpacity ?? 0.35) * 100)}
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedText.id, {
+                            borderOpacity: parseFloat(e.target.value) / 100,
+                          })
+                        }
+                        className="w-full accent-[#4F46E5]"
+                      />
+                    </div>
+                  </div>
                 </div>
+              ) : (
+                <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                  Pilih objek teks untuk mengatur gaya huruf, warna, dan latar.
+                </p>
+              )
+            )}
+          </div>
+        )}
+
+        {/* TAB: AUDIO */}
+        {selectionKind === 'audio' && (
+          <div className="space-y-5">
+            {panelTab === 'properties' ? (
+              <>
+            <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
+              <p className="font-semibold text-slate-200">Objek Audio Adegan</p>
+              <label className="flex min-h-[36px] cursor-pointer items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800">
+                <Upload className="h-3.5 w-3.5" />
+                <span>Unggah Audio (.mp3/.wav/.m4a)</span>
+                <input type="file" accept="audio/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { await onAddAudioObject?.(f, 'sfx'); e.target.value=''; } }} />
+              </label>
+              <div className="space-y-2">
+                {!selectedAudioObject ? (
+                  <p className="text-[11px] text-slate-500">Pilih objek suara pada treeview adegan untuk mengatur propertinya.</p>
+                ) : (() => {
+                  const a = selectedAudioObject;
+                  return (
+                  <div key={a.id} className="space-y-2 rounded border border-slate-700 bg-slate-900/60 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <input type="text" value={a.name} onChange={(e)=>onUpdateAudioObject?.(a.id,{name:e.target.value})} className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100" />
+                      <button type="button" onClick={()=>onDeleteAudioObject?.(a.id)} className="rounded p-1 text-slate-400 hover:bg-red-950 hover:text-red-400" aria-label="Hapus audio"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                    <audio controls src={a.src} className="h-8 w-full" />
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[10px] text-slate-400">Jenis<select value={a.kind} onChange={(e)=>onUpdateAudioObject?.(a.id,{kind:e.target.value as any})} className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"><option value="narration">Narasi/VO</option><option value="sfx">SFX</option><option value="music">Musik</option><option value="ambience">Ambience</option></select></label>
+                      <label className="text-[10px] text-slate-400">Volume ({Math.round((a.volume??1)*100)}%)<input type="range" min={0} max={1} step={0.05} value={a.volume??1} onChange={(e)=>onUpdateAudioObject?.(a.id,{volume:parseFloat(e.target.value)})} className="mt-1 w-full accent-indigo-400" /></label>
+                      <label className="text-[10px] text-slate-400">Mulai (detik)<input type="number" min={0} step={0.1} value={a.startSec??0} onChange={(e)=>onUpdateAudioObject?.(a.id,{startSec:Math.max(0,parseFloat(e.target.value)||0)})} className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100" /></label>
+                      <label className="text-[10px] text-slate-400">Fade In (detik)<input type="number" min={0} step={0.1} value={a.fadeInSec??0} onChange={(e)=>onUpdateAudioObject?.(a.id,{fadeInSec:Math.max(0,parseFloat(e.target.value)||0)})} className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100" /></label>
+                      <label className="text-[10px] text-slate-400">Fade Out (detik)<input type="number" min={0} step={0.1} value={a.fadeOutSec??0} onChange={(e)=>onUpdateAudioObject?.(a.id,{fadeOutSec:Math.max(0,parseFloat(e.target.value)||0)})} className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100" /></label>
+                      <div className="flex items-end gap-3 pb-1">
+                        <label className="flex items-center gap-1.5 text-[10px] text-slate-300"><input type="checkbox" checked={Boolean(a.loop)} onChange={(e)=>onUpdateAudioObject?.(a.id,{loop:e.target.checked})} className="accent-indigo-400" />Loop</label>
+                        <label className="flex items-center gap-1.5 text-[10px] text-slate-300"><input type="checkbox" checked={Boolean(a.muted)} onChange={(e)=>onUpdateAudioObject?.(a.id,{muted:e.target.checked})} className="accent-indigo-400" />Mute</label>
+                      </div>
+                    </div>
+                  </div>
+                  );
+                })()}
               </div>
             </div>
+
+            <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
+              <p className="font-semibold text-slate-200">Audio General (BGM Proyek)</p>
+              {project.audioSettings.bgmSrc && (<audio controls src={project.audioSettings.bgmSrc} className="h-8 w-full" />)}
+              <label className="flex min-h-[36px] cursor-pointer items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"><Upload className="h-3.5 w-3.5" /><span>Unggah BGM</span><input type="file" accept="audio/*" className="hidden" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f&&onUploadBgm){ const uploadBgm=onUploadBgm; try{ const url=await uploadBgm(f); onUpdateProject({audioSettings:{...project.audioSettings,bgmSrc:url,bgmName:f.name}});}catch{} e.target.value=''; } }} /></label>
+              <div>
+                <div className="mb-1 flex justify-between text-[11px]"><span className="text-slate-400">Volume BGM</span><span className="font-mono tabular-nums">{Math.round((project.audioSettings.bgmVolume??0.5)*100)}%</span></div>
+                <input type="range" min={0} max={1} step={0.05} value={project.audioSettings.bgmVolume??0.5} onChange={(e)=>onUpdateProject({audioSettings:{...project.audioSettings,bgmVolume:parseFloat(e.target.value)}})} className="w-full accent-[#4F46E5]" />
+              </div>
+              <label className="flex items-start justify-between gap-3"><span className="text-[11px] leading-relaxed text-slate-400">Auto-ducking (kecilkan BGM saat narasi)</span><input type="checkbox" checked={project.audioSettings.bgmDucking} onChange={(e)=>onUpdateProject({audioSettings:{...project.audioSettings,bgmDucking:e.target.checked}})} className="mt-0.5 h-4 w-4 shrink-0 accent-[#4F46E5]" /></label>
+            </div>
+              </>
+            ) : (
+              <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
+                Audio tidak memiliki pengaturan{' '}
+                {panelTab === 'animation' ? 'animasi' : 'gaya'}. Atur jenis, volume, mulai, dan
+                fade pada tab Properti.
+              </p>
+            )}
           </div>
         )}
       </div>

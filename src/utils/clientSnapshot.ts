@@ -1,5 +1,5 @@
 import type { AspectRatioMode, ComicScene } from '../shared/comicTypes';
-import { evaluateLayerAtTime } from '../shared/motionEngine';
+import { evaluateKeyframesAtTime, evaluateLayerAtTime } from '../shared/motionEngine';
 import { drawSubtitleCanvas, getSubtitleDisplayDurationSec } from '../shared/subtitleLayout';
 import { drawTitleCanvas } from '../shared/titleLayout';
 import { isVideoSrc } from '../shared/layerMedia';
@@ -98,7 +98,16 @@ export async function renderSceneFramePng(
   }
 
   if (withSubtitle) {
-    drawTitleCanvas(ctx, scene.titleCard, { width, height }, 1);
+    if (scene.titleCard?.enabled && !(scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
+      const titleKf = scene.titleCard?.keyframes && scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(scene.titleCard.keyframes, 0) : null;
+      const effectiveTitle = titleKf ? ({ ...scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : scene.titleCard;
+      drawTitleCanvas(ctx, effectiveTitle, { width, height }, 1, titleKf ? { scale: titleKf.scale, rotation: titleKf.rotationDeg, opacity: titleKf.opacity } : undefined);
+    }
+    (scene.textOverlays || []).forEach((t: any) => {
+      const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, 0) : null;
+      const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
+      drawTitleCanvas(ctx, effective, { width, height }, 1, kf ? { scale: kf.scale, rotation: kf.rotationDeg, opacity: kf.opacity } : undefined);
+    });
     drawSubtitleCanvas(ctx, scene.subtitle, { width, height }, 1, 0, getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec), scene.narrationText, scene.audio?.wordTimings);
   }
 
