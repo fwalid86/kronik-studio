@@ -368,6 +368,15 @@ function normalizeProject(p: ComicProject): ComicProject {
         loop: Boolean(a?.loop),
         muted: Boolean(a?.muted),
       })),
+      markers: (Array.isArray(sc.markers) ? sc.markers : [])
+        .filter((m: any) => m && typeof m.timeSec === 'number' && Number.isFinite(m.timeSec))
+        .map((m: any, i: number) => ({
+          id: typeof m.id === 'string' && m.id.trim() ? m.id : `marker-${sceneIndex + 1}-${i + 1}`,
+          timeSec: Math.max(0, m.timeSec),
+          label: typeof m.label === 'string' ? m.label.slice(0, 80) : `Patokan ${i + 1}`,
+          color: typeof m.color === 'string' && /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#F59E0B',
+        }))
+        .sort((a: any, b: any) => a.timeSec - b.timeSec),
       subtitle: normalizeSubtitle(sc.subtitle, sceneIndex),
       colorGrading: sc.colorGrading ?? {
         brightness: 1,

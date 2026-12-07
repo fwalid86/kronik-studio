@@ -164,10 +164,29 @@ export function evaluateLayerAtTime(
   // Preset gerak per-layer lebih spesifik: kalau layer punya preset sendiri,
   // pakai itu; kalau tidak, pakai preset kamera level adegan.
   const layerPreset = (layer as any).motionPreset;
-  const scenePreset =
+  const rawPreset =
     layerPreset && layerPreset !== 'none'
-      ? layerPreset
-      : (scene.cameraMotionPreset ?? 'none');
+      ? String(layerPreset)
+      : String(scene.cameraMotionPreset ?? 'none');
+  // Alias nama preset lama agar proyek lama tetap bergerak.
+  const scenePreset = (() => {
+    switch (rawPreset) {
+      case 'slow-zoom-in':
+      case 'zoom-in':
+        return 'ken-zoom-in';
+      case 'slow-zoom-out':
+      case 'zoom-out':
+        return 'ken-zoom-out';
+      case 'slow-pan-left':
+        return 'pan-left';
+      case 'slow-pan-right':
+        return 'pan-right';
+      case 'slow-pan-up':
+        return 'pan-up';
+      default:
+        return rawPreset;
+    }
+  })();
   const intensity =
     layerPreset && layerPreset !== 'none'
       ? ((layer as any).motionIntensity ?? 1)
@@ -180,32 +199,34 @@ export function evaluateLayerAtTime(
 
   switch (scenePreset) {
     case 'ken-zoom-in':
-      dScale = 1 + 0.09 * intensity * smooth;
-      dxPct = -0.9 * intensity * smooth;
-      dyPct = -0.9 * intensity * smooth;
+      dScale = 1 + 0.18 * intensity * smooth;
+      dxPct = -2.2 * intensity * smooth;
+      dyPct = -2.2 * intensity * smooth;
       break;
     case 'ken-zoom-out':
-      dScale = 1.09 * intensity - 0.08 * intensity * smooth;
+      dScale = 1.18 * intensity - 0.16 * intensity * smooth;
+      dxPct = 1.2 * intensity * smooth;
+      dyPct = 1.2 * intensity * smooth;
       break;
     case 'pan-left':
-      dScale = 1.08;
-      dxPct = (2.5 - 5 * smooth) * intensity;
+      dScale = 1.1;
+      dxPct = (4 - 8 * smooth) * intensity;
       break;
     case 'pan-right':
-      dScale = 1.08;
-      dxPct = (-2.5 + 5 * smooth) * intensity;
+      dScale = 1.1;
+      dxPct = (-4 + 8 * smooth) * intensity;
       break;
     case 'pan-up':
-      dScale = 1.08;
-      dyPct = (2.5 - 5 * smooth) * intensity;
+      dScale = 1.1;
+      dyPct = (4 - 8 * smooth) * intensity;
       break;
     case 'float':
-      dyPct = Math.sin(progress * Math.PI * 2) * 1.8 * intensity;
-      dxPct = Math.cos(progress * Math.PI * 2) * 0.8 * intensity;
+      dyPct = Math.sin(progress * Math.PI * 2) * 3.2 * intensity;
+      dxPct = Math.cos(progress * Math.PI * 2) * 1.6 * intensity;
       break;
     case 'sway':
-      dRot = Math.sin(progress * Math.PI * 2) * 2.2 * intensity;
-      dxPct = Math.sin(progress * Math.PI * 2) * 1.4 * intensity;
+      dRot = Math.sin(progress * Math.PI * 2) * 3.2 * intensity;
+      dxPct = Math.sin(progress * Math.PI * 2) * 2.4 * intensity;
       break;
     case 'none':
     default:

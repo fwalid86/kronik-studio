@@ -13,7 +13,7 @@ const shortcuts = [
   { keys: 'Ctrl/Cmd + Shift + B', desc: 'Toggle panel inspector kanan' },
   { keys: 'Ctrl/Cmd + Z', desc: 'Undo' },
   { keys: 'Ctrl/Cmd + Y / Shift+Z', desc: 'Redo' },
-  { keys: 'Space', desc: 'Play/Pause (saat kanvas fokus)' },
+  { keys: 'Space', desc: 'Play/Pause adegan (saat tidak sedang mengetik)' },
   { keys: 'Panah', desc: 'Geser objek terpilih 0,5% (tanpa snap)' },
   { keys: 'Shift + Panah', desc: 'Geser objek terpilih 2%' },
   { keys: 'Alt + Panah', desc: 'Geser objek sangat halus (0,1%)' },

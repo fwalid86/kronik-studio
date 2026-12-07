@@ -67,7 +67,7 @@ export function createDefaultLayer(
   name: string,
   imageSrc: string,
   fitMode: 'cover' | 'contain' = 'cover',
-  motionPreset: SceneLayer['motionPreset'] = 'ken-zoom-in',
+  motionPreset: SceneLayer['motionPreset'] = 'none',
   layerRole: 'background' | 'object' = fitMode === 'cover' ? 'background' : 'object'
 ): SceneLayer {
   return {

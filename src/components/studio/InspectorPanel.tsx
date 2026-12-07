@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
@@ -182,6 +182,10 @@ interface InspectorPanelProps {
   onAddGroup?: () => void;
   onUpdateGroup?: (groupId: string, patch: Partial<SceneGroup>) => void;
   onDeleteGroup?: (groupId: string) => void;
+  onMoveGroup?: (groupId: string, dx: number, dy: number) => void;
+  onScaleGroup?: (groupId: string, factorX: number, factorY: number) => void;
+  onRotateGroup?: (groupId: string, deltaDeg: number) => void;
+  onSetGroupOpacity?: (groupId: string, opacity: number) => void;
   onAssignObjectToGroup?: (
     type: 'layer' | 'text' | 'shape',
     objectId: string,
@@ -206,6 +210,7 @@ interface InspectorPanelProps {
   onUploadBgm: (file: File) => Promise<string>;
   onUploadMasterVo: (file: File) => void;
   onCollapseSidebar?: () => void;
+  focusAnimationNonce?: number;
 }
 
 export function InspectorPanel({
@@ -250,6 +255,10 @@ export function InspectorPanel({
   onAddGroup,
   onUpdateGroup,
   onDeleteGroup,
+  onMoveGroup,
+  onScaleGroup,
+  onRotateGroup,
+  onSetGroupOpacity,
   onAssignObjectToGroup,
   onApplySceneVisualToAll,
   onApplySceneVisualToFollowing,
@@ -269,6 +278,7 @@ export function InspectorPanel({
   onUploadBgm,
   onUploadMasterVo,
   onCollapseSidebar,
+  focusAnimationNonce,
 }: InspectorPanelProps) {
   const [customAiPrompt, setCustomAiPrompt] = useState('');
   const [narrationSplitOpen, setNarrationSplitOpen] = useState(false);
@@ -288,6 +298,11 @@ export function InspectorPanel({
   const [panelTab, setPanelTab] = useState<'properties' | 'animation' | 'style'>(
     'properties'
   );
+  useEffect(() => {
+    if (focusAnimationNonce && focusAnimationNonce > 0) {
+      setPanelTab('animation');
+    }
+  }, [focusAnimationNonce]);
 
   const selectedLayer =
     scene.layers.find((l) => l.id === selectedLayerId) ?? scene.layers[0] ?? null;
@@ -300,6 +315,11 @@ export function InspectorPanel({
     (scene.shapes || []).find((s) => s.id === selectedShapeId) ?? null;
   const selectedGroup =
     (scene.groups || []).find((g) => g.id === selectedGroupId) ?? null;
+
+  const groupPrev = useRef({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 });
+  useEffect(() => {
+    groupPrev.current = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
+  }, [selectedGroupId]);
 
   /** Objek yang sedang aktif menentukan isi tab Properti / Animasi / Style. */
   type SelectionKind = 'scene' | 'layer' | 'text' | 'subtitle' | 'audio' | 'shape' | 'group';
@@ -375,6 +395,13 @@ export function InspectorPanel({
 
   const evalKf = selectedLayer
     ? evaluateKeyframesAtTime(selectedLayer.keyframes, localTimeSec)
+    : null;
+
+  const evalShapeKf = selectedShape
+    ? evaluateKeyframesAtTime(selectedShape.keyframes || [], localTimeSec)
+    : null;
+  const activeShapeKf = selectedShape
+    ? (selectedShape.keyframes || []).find((k) => k.id === selectedKeyframeId) ?? evalShapeKf
     : null;
 
   const ttsProviderInfo =
@@ -2242,11 +2269,44 @@ export function InspectorPanel({
                 )}
               </>
             )}
-            {panelTab === 'animation' && (
-              <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
-                Grup tidak memiliki animasi keyframe. Atur animasi pada masing-masing objek
-                anggotanya.
-              </p>
+            {panelTab === 'animation' && selectedGroup && (
+              <div className="space-y-4 border-t border-slate-800 pt-4">
+                <p className="text-[10px] text-slate-400">
+                  Transform grup diterapkan ke semua anggota. Nilai adalah offset relatif.
+                </p>
+                <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]"><span>Posisi X (%)</span><span className="font-mono tabular-nums">{groupPrev.current.x.toFixed(0)}</span></div>
+                    <input type="range" min={-100} max={100} step={1} value={groupPrev.current.x} onChange={(e) => {
+                      const v = parseFloat(e.target.value); const d = v - groupPrev.current.x; groupPrev.current.x = v; onMoveGroup?.(selectedGroup.id, d, 0);
+                    }} className="w-full accent-indigo-400" />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]"><span>Posisi Y (%)</span><span className="font-mono tabular-nums">{groupPrev.current.y.toFixed(0)}</span></div>
+                    <input type="range" min={-100} max={100} step={1} value={groupPrev.current.y} onChange={(e) => {
+                      const v = parseFloat(e.target.value); const d = v - groupPrev.current.y; groupPrev.current.y = v; onMoveGroup?.(selectedGroup.id, 0, d);
+                    }} className="w-full accent-indigo-400" />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]"><span>Skala</span><span className="font-mono tabular-nums">{groupPrev.current.scale.toFixed(2)}x</span></div>
+                    <input type="range" min={0.1} max={3} step={0.05} value={groupPrev.current.scale} onChange={(e) => {
+                      const v = parseFloat(e.target.value); const f = groupPrev.current.scale ? v / groupPrev.current.scale : 1; groupPrev.current.scale = v; onScaleGroup?.(selectedGroup.id, f, f);
+                    }} className="w-full accent-indigo-400" />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]"><span>Rotasi (°)</span><span className="font-mono tabular-nums">{groupPrev.current.rotation.toFixed(0)}</span></div>
+                    <input type="range" min={-180} max={180} step={1} value={groupPrev.current.rotation} onChange={(e) => {
+                      const v = parseFloat(e.target.value); const d = v - groupPrev.current.rotation; groupPrev.current.rotation = v; onRotateGroup?.(selectedGroup.id, d);
+                    }} className="w-full accent-indigo-400" />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]"><span>Opasitas</span><span className="font-mono tabular-nums">{Math.round(groupPrev.current.opacity * 100)}%</span></div>
+                    <input type="range" min={0} max={1} step={0.01} value={groupPrev.current.opacity} onChange={(e) => {
+                      const v = parseFloat(e.target.value); groupPrev.current.opacity = v; onSetGroupOpacity?.(selectedGroup.id, v);
+                    }} className="w-full accent-indigo-400" />
+                  </div>
+                </div>
+              </div>
             )}
             {panelTab === 'style' && (
               <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
@@ -2323,20 +2383,23 @@ export function InspectorPanel({
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span>Posisi X (%)</span>
                           <span className="font-mono tabular-nums">
-                            {selectedShape.xPct.toFixed(0)}%
+                            {(selectedShape.keyframes && selectedShape.keyframes.length > 0 ? (evalShapeKf?.xPct ?? selectedShape.xPct) : selectedShape.xPct).toFixed(0)}%
                           </span>
                         </div>
                         <input
                           type="range"
-                          min={0}
-                          max={100}
+                          min={-20}
+                          max={120}
                           step={0.5}
-                          value={selectedShape.xPct}
-                          onChange={(e) =>
-                            onUpdateShape?.(selectedShape.id, {
-                              xPct: parseFloat(e.target.value),
-                            })
-                          }
+                          value={selectedShape.keyframes && selectedShape.keyframes.length > 0 ? (evalShapeKf?.xPct ?? selectedShape.xPct) : selectedShape.xPct}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (selectedShape.keyframes && selectedShape.keyframes.length > 0) {
+                              onUpsertKeyframeAtTime?.(selectedShape.id, { x: v });
+                            } else {
+                              onUpdateShape?.(selectedShape.id, { xPct: v });
+                            }
+                          }}
                           className="w-full accent-[#4F46E5]"
                         />
                       </div>
@@ -2344,20 +2407,23 @@ export function InspectorPanel({
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span>Posisi Y (%)</span>
                           <span className="font-mono tabular-nums">
-                            {selectedShape.yPct.toFixed(0)}%
+                            {(selectedShape.keyframes && selectedShape.keyframes.length > 0 ? (evalShapeKf?.yPct ?? selectedShape.yPct) : selectedShape.yPct).toFixed(0)}%
                           </span>
                         </div>
                         <input
                           type="range"
-                          min={0}
-                          max={100}
+                          min={-20}
+                          max={120}
                           step={0.5}
-                          value={selectedShape.yPct}
-                          onChange={(e) =>
-                            onUpdateShape?.(selectedShape.id, {
-                              yPct: parseFloat(e.target.value),
-                            })
-                          }
+                          value={selectedShape.keyframes && selectedShape.keyframes.length > 0 ? (evalShapeKf?.yPct ?? selectedShape.yPct) : selectedShape.yPct}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (selectedShape.keyframes && selectedShape.keyframes.length > 0) {
+                              onUpsertKeyframeAtTime?.(selectedShape.id, { y: v });
+                            } else {
+                              onUpdateShape?.(selectedShape.id, { yPct: v });
+                            }
+                          }}
                           className="w-full accent-[#4F46E5]"
                         />
                       </div>
@@ -2406,26 +2472,29 @@ export function InspectorPanel({
                     </div>
 
                     <div>
-                      <div className="mb-1 flex justify-between text-[11px]">
-                        <span>Rotasi (°)</span>
-                        <span className="font-mono tabular-nums">
-                          {selectedShape.rotationDeg.toFixed(0)}°
-                        </span>
+                                              <div className="mb-1 flex justify-between text-[11px]">
+                          <span>Rotasi (°)</span>
+                          <span className="font-mono tabular-nums">
+                            {(selectedShape.keyframes && selectedShape.keyframes.length > 0 ? (evalShapeKf?.rotationDeg ?? selectedShape.rotationDeg) : selectedShape.rotationDeg).toFixed(0)}°
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={1}
+                          value={selectedShape.keyframes && selectedShape.keyframes.length > 0 ? (evalShapeKf?.rotationDeg ?? selectedShape.rotationDeg) : selectedShape.rotationDeg}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (selectedShape.keyframes && selectedShape.keyframes.length > 0) {
+                              onUpsertKeyframeAtTime?.(selectedShape.id, { rotation: v });
+                            } else {
+                              onUpdateShape?.(selectedShape.id, { rotationDeg: v });
+                            }
+                          }}
+                          className="w-full accent-[#4F46E5]"
+                        />
                       </div>
-                      <input
-                        type="range"
-                        min={-180}
-                        max={180}
-                        step={1}
-                        value={selectedShape.rotationDeg}
-                        onChange={(e) =>
-                          onUpdateShape?.(selectedShape.id, {
-                            rotationDeg: parseFloat(e.target.value),
-                          })
-                        }
-                        className="w-full accent-[#4F46E5]"
-                      />
-                    </div>
 
                     <div>
                       <div className="mb-1 flex justify-between text-[11px]">
@@ -2497,11 +2566,30 @@ export function InspectorPanel({
                 )}
               </>
             )}
-            {panelTab === 'animation' && (
-              <p className="rounded border border-dashed border-slate-800 p-3 text-center text-slate-500">
-                Bentuk tidak memiliki animasi keyframe. Atur posisi, ukuran, rotasi, dan waktu tampil
-                pada tab Properti.
-              </p>
+            {panelTab === 'animation' && selectedShape && evalShapeKf && (
+              <div className="space-y-4 border-t border-slate-800 pt-4">
+                <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
+                  <span className="font-semibold text-indigo-200">Properti Transform (keyframe via Timeline)</span>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]"><span>Posisi X (%)</span><span className="font-mono tabular-nums">{evalShapeKf.xPct.toFixed(1)}</span></div>
+                      <input type="range" min={-20} max={120} step={0.5} value={evalShapeKf.xPct} onChange={(e) => onUpsertKeyframeAtTime?.(selectedShape.id, { x: parseFloat(e.target.value) })} className="w-full accent-indigo-400" />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]"><span>Posisi Y (%)</span><span className="font-mono tabular-nums">{evalShapeKf.yPct.toFixed(1)}</span></div>
+                      <input type="range" min={-20} max={120} step={0.5} value={evalShapeKf.yPct} onChange={(e) => onUpsertKeyframeAtTime?.(selectedShape.id, { y: parseFloat(e.target.value) })} className="w-full accent-indigo-400" />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]"><span>Skala</span><span className="font-mono tabular-nums">{evalShapeKf.scale.toFixed(2)}x</span></div>
+                      <input type="range" min={0.15} max={2.5} step={0.05} value={evalShapeKf.scale} onChange={(e) => onUpsertKeyframeAtTime?.(selectedShape.id, { scale: parseFloat(e.target.value) })} className="w-full accent-indigo-400" />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]"><span>Rotasi (°)</span><span className="font-mono tabular-nums">{evalShapeKf.rotationDeg.toFixed(0)}</span></div>
+                      <input type="range" min={-180} max={180} step={1} value={evalShapeKf.rotationDeg} onChange={(e) => onUpsertKeyframeAtTime?.(selectedShape.id, { rotation: parseFloat(e.target.value) })} className="w-full accent-indigo-400" />
+                    </div>
+                  </div>
+                </div>
+              </div>
             )}
             {panelTab === 'style' &&
               (selectedShape ? (
@@ -2684,20 +2772,23 @@ export function InspectorPanel({
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span>Posisi X (%)</span>
                           <span className="font-mono tabular-nums">
-                            {Math.round(selectedText.xPct)}%
+                            {Math.round(selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).xPct : selectedText.xPct)}%
                           </span>
                         </div>
                         <input
                           type="range"
-                          min={5}
-                          max={95}
-                          step={1}
-                          value={selectedText.xPct}
-                          onChange={(e) =>
-                            onUpdateTextOverlay(selectedText.id, {
-                              xPct: parseFloat(e.target.value),
-                            })
-                          }
+                          min={-20}
+                          max={120}
+                          step={0.5}
+                          value={selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).xPct : selectedText.xPct}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (selectedText.keyframes && selectedText.keyframes.length > 0) {
+                              onUpsertKeyframeAtTime?.(selectedText.id, { x: v });
+                            } else {
+                              onUpdateTextOverlay(selectedText.id, { xPct: v });
+                            }
+                          }}
                           className="w-full accent-[#4F46E5]"
                         />
                       </div>
@@ -2705,20 +2796,23 @@ export function InspectorPanel({
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span>Posisi Y (%)</span>
                           <span className="font-mono tabular-nums">
-                            {Math.round(selectedText.yPct)}%
+                            {Math.round(selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).yPct : selectedText.yPct)}%
                           </span>
                         </div>
                         <input
                           type="range"
-                          min={5}
-                          max={95}
-                          step={1}
-                          value={selectedText.yPct}
-                          onChange={(e) =>
-                            onUpdateTextOverlay(selectedText.id, {
-                              yPct: parseFloat(e.target.value),
-                            })
-                          }
+                          min={-20}
+                          max={120}
+                          step={0.5}
+                          value={selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).yPct : selectedText.yPct}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (selectedText.keyframes && selectedText.keyframes.length > 0) {
+                              onUpsertKeyframeAtTime?.(selectedText.id, { y: v });
+                            } else {
+                              onUpdateTextOverlay(selectedText.id, { yPct: v });
+                            }
+                          }}
                           className="w-full accent-[#4F46E5]"
                         />
                       </div>

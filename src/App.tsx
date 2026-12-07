@@ -24,6 +24,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   Redo2,
+  RotateCcw,
   Save,
   Undo2,
   Upload,
@@ -38,6 +39,7 @@ import type {
   ProviderStatus,
   SceneGroup,
   SceneLayer,
+  SceneMarker,
   SceneShapeOverlay,
   SubtitleConfig,
   TitleConfig,
@@ -106,6 +108,7 @@ const CENTER_SPAN_CLASSES: Record<number, string> = {
 };
 
 const PANEL_STORAGE_KEY = 'kronik-studio:panels';
+const MARKER_COLORS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA'];
 const LAYOUT_STORAGE_KEY = 'kronik-studio:layout';
 
 type StudioLayoutMode = 'default' | 'canvas-left' | 'subtitle';
@@ -219,8 +222,25 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<
     'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group'
   >('scene');
+  const [openAnimationNonce, setOpenAnimationNonce] = useState(0);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [autoKeyframe, setAutoKeyframe] = useState(() => {
+    try {
+      return localStorage.getItem('kronik:auto-keyframe:v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const autoKeyframeRef = useRef(autoKeyframe);
+  useEffect(() => {
+    autoKeyframeRef.current = autoKeyframe;
+    try {
+      localStorage.setItem('kronik:auto-keyframe:v1', String(autoKeyframe));
+    } catch {
+      /* ignore */
+    }
+  }, [autoKeyframe]);
   const [loopMode, setLoopMode] = useState<'off' | 'scene' | 'all'>('off');
   const [playbackRate, setPlaybackRate] = useState(1);
   const playbackRateRef = useRef(1);
@@ -265,7 +285,7 @@ export default function App() {
 
   const [savedPanelState] = useState(readPanelState);
   const [leftCollapsed, setLeftCollapsed] = useState(savedPanelState.left);
-  const [sceneRailTab, setSceneRailTab] = useState<'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle'>('scenes');
+  const [sceneRailTab, setSceneRailTab] = useState<'scenes' | 'narration' | 'assets' | 'templates'>('scenes');
   const [rightCollapsed, setRightCollapsed] = useState(savedPanelState.right);
   const [saveFlash, setSaveFlash] = useState(false);
   const [dockHeight, setDockHeight] = useState(300);
@@ -306,7 +326,6 @@ export default function App() {
     setActiveTab('subtitle');
     setLeftCollapsed(false);
     setRightCollapsed(false);
-    setSceneRailTab('subtitle');
   }, [layoutMode]);
 
   const exitSubtitleWorkspace = useCallback(() => {
@@ -358,6 +377,44 @@ export default function App() {
       (activeProject?.scenes || [])[Math.min(activeSceneIndex, Math.max(0, (activeProject?.scenes || []).length - 1))] ?? (activeProject?.scenes || [])[0],
     [activeProject, activeSceneIndex]
   );
+
+  // Saat objek dipilih, arahkan keyframe terpilih ke titik terdekat waktu playhead
+  // agar nilai setting langsung sesuai objek yang dipilih.
+  useEffect(() => {
+    if (!selectedLayerId || !activeScene) {
+      if (!selectedLayerId && !selectedTextId && !selectedShapeId) setSelectedKeyframeId(null);
+      return;
+    }
+    const layer = activeScene.layers.find((l) => l.id === selectedLayerId);
+    const kfs = layer?.keyframes || [];
+    if (!kfs.length) { setSelectedKeyframeId(null); return; }
+    const nearest = kfs.reduce((a, b) =>
+      Math.abs(a.time - localTimeSec) <= Math.abs(b.time - localTimeSec) ? a : b
+    );
+    setSelectedKeyframeId(nearest.id);
+  }, [selectedLayerId, activeScene]);
+
+  useEffect(() => {
+    if (!selectedTextId || !activeScene) return;
+    const text = (activeScene.textOverlays || []).find((t) => t.id === selectedTextId);
+    const kfs = text?.keyframes || [];
+    if (!kfs.length) { setSelectedKeyframeId(null); return; }
+    const nearest = kfs.reduce((a, b) =>
+      Math.abs(a.time - localTimeSec) <= Math.abs(b.time - localTimeSec) ? a : b
+    );
+    setSelectedKeyframeId(nearest.id);
+  }, [selectedTextId, activeScene]);
+
+  useEffect(() => {
+    if (!selectedShapeId || !activeScene) return;
+    const shape = (activeScene.shapes || []).find((s) => s.id === selectedShapeId);
+    const kfs = shape?.keyframes || [];
+    if (!kfs.length) { setSelectedKeyframeId(null); return; }
+    const nearest = kfs.reduce((a, b) =>
+      Math.abs(a.time - localTimeSec) <= Math.abs(b.time - localTimeSec) ? a : b
+    );
+    setSelectedKeyframeId(nearest.id);
+  }, [selectedShapeId, activeScene]);
 
   // Play scene-level SFX when the active scene changes
   const lastSfxSceneRef = useRef<string | null>(null);
@@ -614,6 +671,10 @@ export default function App() {
                 borderWidth: asNum(sub.borderWidth, 1),
                 borderOpacity: asNum(sub.borderOpacity, 0.16),
                 borderRadius: asNum(sub.borderRadius, 6),
+                cues: Array.isArray(sub.cues) ? sub.cues : [],
+                timelineMode: sub.timelineMode === 'manual' ? 'manual' : 'auto',
+                wordByWord: typeof sub.wordByWord === 'boolean' ? sub.wordByWord : false,
+                maxWordsPerLine: asNum(sub.maxWordsPerLine, 0),
               },
               titleCard: {
                 enabled: false,
@@ -861,10 +922,27 @@ export default function App() {
       const isInput =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
         target?.isContentEditable;
       if (event.key === '?' && !isInput) {
         event.preventDefault();
         setShortcutHelpOpen((v) => !v);
+        return;
+      }
+      // Space: play/pause adegan (global, selama tidak sedang mengetik).
+      if (
+        event.code === 'Space' &&
+        !isInput &&
+        target?.tagName !== 'BUTTON' &&
+        !projectModalOpen &&
+        !renderModalOpen &&
+        !importModalOpen &&
+        !assetLibraryOpen &&
+        !promptModalOpen &&
+        !shortcutHelpOpen
+      ) {
+        event.preventDefault();
+        setIsPlaying((prev) => !prev);
         return;
       }
       const mod = event.ctrlKey || event.metaKey;
@@ -894,7 +972,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleManualSave, openProjectModal, handleUndo, handleRedo]);
+  }, [
+    handleManualSave,
+    openProjectModal,
+    handleUndo,
+    handleRedo,
+    projectModalOpen,
+    renderModalOpen,
+    importModalOpen,
+    assetLibraryOpen,
+    promptModalOpen,
+    shortcutHelpOpen,
+  ]);
 
   const updateActiveScene = useCallback(
     (patch: Partial<ComicScene>) => {
@@ -908,6 +997,97 @@ export default function App() {
     },
     [activeScene, updateActiveProject]
   );
+
+  const handleAddMarkerAtTime = useCallback(
+    (timeSec: number) => {
+      if (!activeScene) return;
+      const sceneDuration =
+        activeSpan?.durationSec ??
+        getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
+      const t = Math.round(Math.max(0, Math.min(sceneDuration, timeSec)) * 100) / 100;
+      const current = activeScene.markers ?? [];
+      if (current.some((m) => Math.abs(m.timeSec - t) < 0.04)) return;
+      const next: SceneMarker = {
+        id: `marker-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        timeSec: t,
+        label: `Patokan ${current.length + 1}`,
+        color: MARKER_COLORS[current.length % MARKER_COLORS.length],
+      };
+      updateActiveScene({
+        markers: [...current, next].sort((a, b) => a.timeSec - b.timeSec),
+      });
+    },
+    [activeScene, activeProject.audioSettings.autoFitSceneDuration, activeSpan, updateActiveScene]
+  );
+
+  const handleUpdateMarker = useCallback(
+    (id: string, patch: Partial<SceneMarker>) => {
+      if (!activeScene) return;
+      updateActiveScene({
+        markers: (activeScene.markers ?? [])
+          .map((m) => (m.id === id ? { ...m, ...patch } : m))
+          .sort((a, b) => a.timeSec - b.timeSec),
+      });
+    },
+    [activeScene, updateActiveScene]
+  );
+
+  const handleDeleteMarker = useCallback(
+    (id: string) => {
+      if (!activeScene) return;
+      updateActiveScene({
+        markers: (activeScene.markers ?? []).filter((m) => m.id !== id),
+      });
+    },
+    [activeScene, updateActiveScene]
+  );
+
+  // Tekan M untuk membuat patokan di playhead tanpa menghentikan narasi.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key.toLowerCase() !== 'm' ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isInput || event.repeat) return;
+      if (
+        projectModalOpen ||
+        renderModalOpen ||
+        importModalOpen ||
+        assetLibraryOpen ||
+        promptModalOpen ||
+        shortcutHelpOpen
+      ) {
+        return;
+      }
+      event.preventDefault();
+      const span = activeSpanRef.current;
+      const liveLocal = span
+        ? Math.max(0, Math.min(span.durationSec, globalTimeRef.current - span.startSec))
+        : 0;
+      handleAddMarkerAtTime(liveLocal);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleAddMarkerAtTime,
+    projectModalOpen,
+    renderModalOpen,
+    importModalOpen,
+    assetLibraryOpen,
+    promptModalOpen,
+    shortcutHelpOpen,
+  ]);
 
   // Continuous playback loop synced with Gapless Web Audio scheduler
   const playLoopRef = useRef<number>(0);
@@ -1143,6 +1323,21 @@ export default function App() {
     }, 60);
   }, [activeScene, activeSceneIndex, activeSpan]);
 
+  // Putar ulang adegan aktif dari awal.
+  const handleReplayScene = useCallback(() => {
+    if (!activeSpan) return;
+    const start = activeSpan.startSec;
+    setIsPlaying(false);
+    setGlobalTimeSec(start);
+    globalTimeRef.current = start;
+    void gaplessAudio.startFromTimelinePosition(
+      activeProject,
+      start,
+      playbackRateRef.current
+    );
+    window.setTimeout(() => setIsPlaying(true), 60);
+  }, [activeProject, activeSpan]);
+
   const downloadSubtitleFile = useCallback(
     (format: 'srt' | 'vtt') => {
       const content = format === 'srt' ? buildSrt(activeProject) : buildVtt(activeProject);
@@ -1315,7 +1510,7 @@ export default function App() {
           cleanName,
           res.url,
           'cover',
-          mediaType === 'video' ? 'none' : 'ken-zoom-in',
+          mediaType === 'video' ? 'none' : 'none',
           'background'
         );
         bgLayer.mediaType = mediaType;
@@ -1407,7 +1602,7 @@ export default function App() {
         `Ilustrasi AI (${activeScene.title})`,
         res.imageUrl,
         isMainBackground ? 'cover' : 'contain',
-        'ken-zoom-in',
+        'none',
         isMainBackground ? 'background' : 'object'
       );
       updateActiveScene({
@@ -1509,7 +1704,8 @@ export default function App() {
   const handleUpsertKeyframeAtTime = (
     objectId: string,
     patch: Partial<LayerKeyframe>,
-    timeOverride?: number
+    timeOverride?: number,
+    forceCreate = false
   ) => {
     if (!activeScene) return;
     const layer = activeScene.layers.find((l) => l.id === objectId);
@@ -1520,8 +1716,136 @@ export default function App() {
     const keyframes = layer?.keyframes ?? text?.keyframes ?? shape?.keyframes ?? [];
     if (!layer && !text && !shape) return;
 
+    // Jika ada keyframe terpilih milik objek ini, edit keyframe tersebut saja
+    // (berlaku juga saat auto-keyframe OFF, agar opacity/skala/etc per-titik
+    // tidak ikut mengubah keyframe lain).
+    const selectedKf =
+      !forceCreate && selectedKeyframeId
+        ? keyframes.find((k) => k.id === selectedKeyframeId)
+        : undefined;
+
+    // Mode auto-keyframe OFF: jangan buat keyframe baru; perubahan diterapkan ke
+    // semua keyframe yang ada (atau nilai dasar jika belum ada keyframe),
+    // KECUALI bila ada keyframe terpilih (edit titik itu saja).
+    if (!autoKeyframeRef.current && !forceCreate && !selectedKf) {
+      const mergePatch = (kf: LayerKeyframe) => ({ ...kf, ...patch });
+      if (layer) {
+        if (keyframes.length === 0) {
+          const baseKf: LayerKeyframe = {
+            id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            time: 0,
+            x: patch.x ?? 50,
+            y: patch.y ?? 50,
+            scale: patch.scale ?? 1,
+            scaleX: patch.scaleX ?? 1,
+            scaleY: patch.scaleY ?? 1,
+            rotation: patch.rotation ?? 0,
+            opacity: patch.opacity ?? 1,
+            easing: patch.easing ?? 'easeInOut',
+          };
+          handleUpdateLayer(objectId, { keyframes: [baseKf] });
+        } else {
+          handleUpdateLayer(objectId, { keyframes: keyframes.map(mergePatch) });
+        }
+      } else if (text) {
+        let nextKfs = keyframes;
+        if (keyframes.length === 0) {
+          if (
+            patch.scale != null ||
+            patch.scaleX != null ||
+            patch.scaleY != null ||
+            patch.x != null ||
+            patch.y != null ||
+            patch.rotation != null
+          ) {
+            nextKfs = [
+              {
+                id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                time: 0,
+                x: patch.x ?? text.xPct ?? 50,
+                y: patch.y ?? text.yPct ?? 50,
+                scale: patch.scale ?? 1,
+                scaleX: patch.scaleX ?? 1,
+                scaleY: patch.scaleY ?? 1,
+                rotation: patch.rotation ?? 0,
+                opacity: patch.opacity ?? 1,
+                easing: patch.easing ?? 'easeInOut',
+              },
+            ];
+          }
+        } else {
+          nextKfs = keyframes.map(mergePatch);
+        }
+        const next = (activeScene.textOverlays || []).map((t) =>
+          t.id === objectId
+            ? {
+                ...t,
+                ...(patch.x != null ? { xPct: patch.x } : {}),
+                ...(patch.y != null ? { yPct: patch.y } : {}),
+                keyframes: nextKfs,
+              }
+            : t
+        );
+        updateActiveScene({ textOverlays: next });
+      } else if (shape) {
+        let nextKfs = keyframes;
+        if (keyframes.length === 0) {
+          if (
+            patch.scale != null ||
+            patch.scaleX != null ||
+            patch.scaleY != null ||
+            patch.x != null ||
+            patch.y != null ||
+            patch.rotation != null
+          ) {
+            nextKfs = [
+              {
+                id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                time: 0,
+                x: patch.x ?? shape.xPct ?? 50,
+                y: patch.y ?? shape.yPct ?? 50,
+                scale: patch.scale ?? shape.scale ?? 1,
+                scaleX: patch.scaleX ?? 1,
+                scaleY: patch.scaleY ?? 1,
+                rotation: patch.rotation ?? shape.rotationDeg ?? 0,
+                opacity: patch.opacity ?? 1,
+                easing: patch.easing ?? 'easeInOut',
+              },
+            ];
+          }
+        } else {
+          nextKfs = keyframes.map(mergePatch);
+        }
+        updateActiveScene({
+          shapes: (activeScene.shapes || []).map((sh) =>
+            sh.id === objectId
+              ? {
+                  ...sh,
+                  ...(patch.x != null ? { xPct: patch.x } : {}),
+                  ...(patch.y != null ? { yPct: patch.y } : {}),
+                  ...(patch.scale != null ? { scale: patch.scale } : {}),
+                  ...(patch.rotation != null ? { rotationDeg: patch.rotation } : {}),
+                  keyframes: nextKfs,
+                }
+              : sh
+          ),
+        });
+      }
+      return;
+    }
+
     const roundedT = Math.round((timeOverride ?? localTimeSec) * 10) / 10;
-    const existing = keyframes.find((k) => Math.abs(k.time - roundedT) < 0.15);
+    // Cocokkan keyframe di slot waktu yang sama (toleransi kecil untuk rounding).
+    // Pilih yang paling dekat bila ada beberapa dalam toleransi, agar tidak
+    // mengubah keyframe lain yang waktunya berdekatan.
+    const candidates = keyframes.filter((k) => Math.abs(k.time - roundedT) < 0.03);
+    const existing = candidates.length
+      ? candidates.reduce((a, b) =>
+          Math.abs(a.time - roundedT) <= Math.abs(b.time - roundedT) ? a : b
+        )
+      : undefined;
+
+    // Jika ada keyframe terpilih milik objek ini, edit keyframe tersebut (bukan berdasarkan waktu).
 
     const applyKfs = (nextKfs: LayerKeyframe[]) => {
       if (layer) {
@@ -1540,7 +1864,13 @@ export default function App() {
       }
     };
 
-    if (existing) {
+    if (selectedKf) {
+      const nextKfs = keyframes.map((k) =>
+        k.id === selectedKf.id ? { ...k, ...patch } : k
+      );
+      applyKfs(nextKfs);
+      setSelectedKeyframeId(selectedKf.id);
+    } else if (existing && !forceCreate) {
       const nextKfs = keyframes.map((k) =>
         k.id === existing.id ? { ...k, ...patch } : k
       );
@@ -1553,15 +1883,24 @@ export default function App() {
             xPct: shape?.xPct ?? 50,
             yPct: shape?.yPct ?? 50,
             scale: shape?.scale ?? 1,
+            scaleX: 1,
+            scaleY: 1,
             rotationDeg: shape?.rotationDeg ?? 0,
             opacity: 1,
           };
+      // Skala dasar dari keyframe pertama (bukan dari animasi motion yang sedang berjalan),
+      // agar drag/gerak tidak membekukan zoom dari preset motion.
+      const baseScale = keyframes.length ? (keyframes[0].scale ?? 1) : (shape?.scale ?? 1);
+      const baseScaleX = keyframes.length ? (keyframes[0].scaleX ?? 1) : 1;
+      const baseScaleY = keyframes.length ? (keyframes[0].scaleY ?? 1) : 1;
       const newKf: LayerKeyframe = {
         id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         time: roundedT,
         x: patch.x ?? Math.round(base.xPct * 10) / 10,
         y: patch.y ?? Math.round(base.yPct * 10) / 10,
-        scale: patch.scale ?? Math.round(base.scale * 100) / 100,
+        scale: patch.scale ?? Math.round(baseScale * 100) / 100,
+        scaleX: patch.scaleX ?? Math.round(baseScaleX * 100) / 100,
+        scaleY: patch.scaleY ?? Math.round(baseScaleY * 100) / 100,
         rotation: patch.rotation ?? Math.round(base.rotationDeg),
         opacity: patch.opacity ?? Math.round(base.opacity * 100) / 100,
         easing: patch.easing ?? 'easeInOut',
@@ -1615,18 +1954,16 @@ export default function App() {
 
   const handleDeleteKeyframe = (kfId: string) => {
     if (!activeScene) return;
-    const targetId =
-      activeTab === 'shape' && selectedShapeId
-        ? selectedShapeId
-        : activeTab === 'text' && selectedTextId
-          ? selectedTextId
-          : selectedLayerId;
-    if (!targetId) return;
-    const layer = activeScene.layers.find((l) => l.id === targetId);
-    const text = !layer ? (activeScene.textOverlays || []).find((t) => t.id === targetId) : null;
-    const shape = !layer && !text
-      ? (activeScene.shapes || []).find((sh) => sh.id === targetId) ?? null
+    // Cari pemilik keyframe berdasarkan id (lebih andal daripada tab aktif).
+    const layer = activeScene.layers.find((l) => l.keyframes.some((k) => k.id === kfId));
+    const text = !layer
+      ? (activeScene.textOverlays || []).find((t) => (t.keyframes || []).some((k) => k.id === kfId))
       : null;
+    const shape = !layer && !text
+      ? (activeScene.shapes || []).find((sh) => (sh.keyframes || []).some((k) => k.id === kfId)) ?? null
+      : null;
+    const targetId = layer?.id ?? text?.id ?? shape?.id ?? null;
+    if (!targetId) return;
     if (layer) {
       if (layer.keyframes.length <= 1) return;
       const nextKfs = layer.keyframes.filter((k) => k.id !== kfId);
@@ -1677,20 +2014,116 @@ export default function App() {
     handleScrubLocal(0);
   };
 
+  const handleClearKeyframes = useCallback(() => {
+    if (!activeScene) return;
+    const mk = (base: { x: number; y: number; scale: number; scaleX?: number; scaleY?: number; rotation: number; opacity: number }): LayerKeyframe => ({
+      id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      time: 0,
+      x: Math.round(base.x * 10) / 10,
+      y: Math.round(base.y * 10) / 10,
+      scale: Math.round(base.scale * 100) / 100,
+      scaleX: Math.round((base.scaleX ?? 1) * 100) / 100,
+      scaleY: Math.round((base.scaleY ?? 1) * 100) / 100,
+      rotation: Math.round(base.rotation),
+      opacity: Math.round(base.opacity * 100) / 100,
+      easing: 'easeInOut',
+    });
+
+    if (selectedShapeId) {
+      const sh = (activeScene.shapes || []).find((s) => s.id === selectedShapeId);
+      if (!sh) return;
+      const kf = (sh.keyframes && sh.keyframes.length > 0)
+        ? evaluateKeyframesAtTime(sh.keyframes, localTimeSec)
+        : null;
+      const base = {
+        x: kf?.xPct ?? sh.xPct ?? 50,
+        y: kf?.yPct ?? sh.yPct ?? 50,
+        scale: (sh.scale ?? 1) * (kf?.scale ?? 1),
+        rotation: (sh.rotationDeg ?? 0) + (kf?.rotationDeg ?? 0),
+        opacity: kf?.opacity ?? 1,
+      };
+      const kept = mk(base);
+      handleUpdateShape(selectedShapeId, {
+        xPct: base.x,
+        yPct: base.y,
+        scale: base.scale,
+        rotationDeg: base.rotation,
+        keyframes: [kept],
+      });
+      setSelectedKeyframeId(kept.id);
+    } else if (selectedTextId) {
+      const t = (activeScene.textOverlays || []).find((x) => x.id === selectedTextId);
+      if (!t) return;
+      const kf = (t.keyframes && t.keyframes.length > 0)
+        ? evaluateKeyframesAtTime(t.keyframes, localTimeSec)
+        : null;
+      const base = {
+        x: kf?.xPct ?? t.xPct ?? 50,
+        y: kf?.yPct ?? t.yPct ?? 50,
+        scale: kf?.scale ?? 1,
+        scaleX: kf?.scaleX ?? 1,
+        scaleY: kf?.scaleY ?? 1,
+        rotation: kf?.rotationDeg ?? 0,
+        opacity: kf?.opacity ?? 1,
+      };
+      const kept = mk(base);
+      const next = (activeScene.textOverlays || []).map((x) =>
+        x.id === selectedTextId ? { ...x, xPct: base.x, yPct: base.y, keyframes: [kept] } : x
+      );
+      updateActiveScene({ textOverlays: next });
+      setSelectedKeyframeId(kept.id);
+    } else if (selectedLayerId) {
+      const layer = activeScene.layers.find((l) => l.id === selectedLayerId);
+      if (!layer) return;
+      const tr = evaluateLayerAtTime(layer, activeScene, localTimeSec);
+      const kept = mk({
+        x: tr.xPct,
+        y: tr.yPct,
+        scale: tr.scale,
+        scaleX: tr.scaleX,
+        scaleY: tr.scaleY,
+        rotation: tr.rotationDeg,
+        opacity: tr.opacity,
+      });
+      handleUpdateLayer(selectedLayerId, { keyframes: [kept] });
+      setSelectedKeyframeId(kept.id);
+    }
+  }, [activeScene, selectedLayerId, selectedShapeId, selectedTextId, localTimeSec]);
+
   const handleUpdateSubtitle = (patch: Partial<SubtitleConfig>) => {
     if (!activeScene) return;
+    // Konten subtitle (teks/cue/timing) selalu per-adegan. Mode global hanya menyinkronkan style/layout.
+    const { cues, timelineMode, text, titleTag, ...stylePatch } = patch;
+    const hasContentChange =
+      cues !== undefined || timelineMode !== undefined || text !== undefined || titleTag !== undefined;
+    if (hasContentChange) {
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) =>
+          sc.id === activeScene.id
+            ? { ...sc, subtitle: { ...(sc.subtitle || {}), ...patch } }
+            : sc
+        ),
+      }));
+    }
+    if (Object.keys(stylePatch).length === 0) return;
     if (activeProject.globalSubtitleEnabled) {
       updateActiveProject((proj) => ({
         ...proj,
         scenes: proj.scenes.map((sc) => ({
           ...sc,
-          subtitle: { ...sc.subtitle, ...patch },
+          subtitle: { ...(sc.subtitle || {}), ...stylePatch },
         })),
       }));
-    } else {
-      updateActiveScene({
-        subtitle: { ...activeScene.subtitle, ...patch },
-      });
+    } else if (!hasContentChange) {
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) =>
+          sc.id === activeScene.id
+            ? { ...sc, subtitle: { ...(sc.subtitle || {}), ...stylePatch } }
+            : sc
+        ),
+      }));
     }
   };
 
@@ -1882,13 +2315,15 @@ export default function App() {
     widthPct?: number;
     heightPct?: number;
     scale?: number;
+    scaleX?: number;
+    scaleY?: number;
   };
 
   /** Tambah/perbarui keyframe posisi/skala pada waktu pemutar saat ini. */
   const upsertGroupKeyframe = (
     kfs: LayerKeyframe[],
     time: number,
-    patch: Partial<Pick<LayerKeyframe, 'x' | 'y' | 'scale'>>
+    patch: Partial<Pick<LayerKeyframe, 'x' | 'y' | 'scale' | 'scaleX' | 'scaleY'>>
   ): LayerKeyframe[] => {
     const existing = kfs.find((k) => Math.abs(k.time - time) < 0.15);
     if (existing) {
@@ -1901,6 +2336,8 @@ export default function App() {
       x: patch.x ?? Math.round((base?.xPct ?? 50) * 10) / 10,
       y: patch.y ?? Math.round((base?.yPct ?? 50) * 10) / 10,
       scale: patch.scale ?? Math.round((base?.scale ?? 1) * 100) / 100,
+      scaleX: patch.scaleX ?? Math.round((base?.scaleX ?? 1) * 100) / 100,
+      scaleY: patch.scaleY ?? Math.round((base?.scaleY ?? 1) * 100) / 100,
       rotation: base?.rotationDeg ?? 0,
       opacity: base?.opacity ?? 1,
       easing: 'easeInOut',
@@ -1949,8 +2386,19 @@ export default function App() {
   };
 
   /** Ubah ukuran semua anggota grup secara relatif (faktor skala yang sama). */
-  const handleResizeGroupMembers = (members: CanvasGroupMember[], factor: number) => {
-    if (!activeScene || !Number.isFinite(factor) || factor <= 0) return;
+  const handleResizeGroupMembers = (
+    members: CanvasGroupMember[],
+    factorX: number,
+    factorY: number
+  ) => {
+    if (
+    !activeScene ||
+    !Number.isFinite(factorX) ||
+    !Number.isFinite(factorY) ||
+    factorX <= 0 ||
+    factorY <= 0
+  )
+    return;
     const byId = new Map(members.map((m) => [`${m.type}:${m.id}`, m]));
     const clampSize = (v: number) =>
       Math.max(1, Math.min(150, Math.round(v * 10) / 10));
@@ -1959,10 +2407,14 @@ export default function App() {
       const m = byId.get(`layer:${l.id}`);
       if (!m) return l;
       const baseScale = m.scale ?? 1;
+      const baseScaleX = m.scaleX ?? 1;
+      const baseScaleY = m.scaleY ?? 1;
       return {
         ...l,
         keyframes: upsertGroupKeyframe(l.keyframes, time, {
-          scale: Math.max(0.1, Math.min(4, Math.round(baseScale * factor * 100) / 100)),
+          scale: Math.max(0.1, Math.min(4, Math.round(baseScale * 100) / 100)),
+          scaleX: Math.max(0.1, Math.min(4, Math.round(baseScaleX * factorX * 100) / 100)),
+          scaleY: Math.max(0.1, Math.min(4, Math.round(baseScaleY * factorY * 100) / 100)),
         }),
       };
     });
@@ -1972,7 +2424,7 @@ export default function App() {
       const baseW = m.widthPct && m.widthPct > 0 ? m.widthPct : 86;
       return {
         ...t,
-        widthPct: Math.max(2, Math.min(100, Math.round(baseW * factor * 10) / 10)),
+        widthPct: Math.max(2, Math.min(100, Math.round(baseW * factorX * 10) / 10)),
       };
     });
     const shapes = (activeScene.shapes || []).map((s) => {
@@ -1980,10 +2432,241 @@ export default function App() {
       if (!m) return s;
       return {
         ...s,
-        widthPct: clampSize((m.widthPct ?? s.widthPct) * factor),
-        heightPct: clampSize((m.heightPct ?? s.heightPct) * factor),
+        widthPct: clampSize((m.widthPct ?? s.widthPct) * factorX),
+        heightPct: clampSize((m.heightPct ?? s.heightPct) * factorY),
       };
     });
+    updateActiveScene({ layers, textOverlays, shapes });
+  };
+
+  const handleAddGroupKeyframeAtTime = (groupId: string, timeSec: number) => {
+    if (!activeScene) return;
+    const time = Math.round(timeSec * 10) / 10;
+    const layers = activeScene.layers.map((l) => {
+      if (l.groupId !== groupId) return l;
+      const kfs = l.keyframes || [];
+      const next = upsertGroupKeyframe(kfs, time, {});
+      return { ...l, keyframes: next };
+    });
+    const textOverlays = (activeScene.textOverlays || []).map((t) => {
+      if (t.groupId !== groupId) return t;
+      const kfs = t.keyframes || [];
+      const next = upsertGroupKeyframe(kfs, time, {});
+      return { ...t, keyframes: next };
+    });
+    const shapes = (activeScene.shapes || []).map((s) => {
+      if (s.groupId !== groupId) return s;
+      const kfs = s.keyframes || [];
+      const existing = kfs.find((k) => Math.abs(k.time - time) < 0.15);
+      if (existing) return s;
+      const nextKf: LayerKeyframe = {
+        id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        time,
+        x: s.xPct,
+        y: s.yPct,
+        scale: s.scale ?? 1,
+        scaleX: 1,
+        scaleY: 1,
+        rotation: s.rotationDeg,
+        opacity: 1,
+        easing: 'easeInOut',
+      };
+      return { ...s, keyframes: [...kfs, nextKf].sort((a, b) => a.time - b.time) };
+    });
+    updateActiveScene({ layers, textOverlays, shapes });
+  };
+
+  const handleUpdateGroupKeyframeTime = (
+    groupId: string,
+    oldTime: number,
+    newTime: number
+  ) => {
+    if (!activeScene) return;
+    const ot = Math.round(oldTime * 10) / 10;
+    const nt = Math.round(newTime * 10) / 10;
+    if (Math.abs(ot - nt) < 0.001) return;
+    const layers = activeScene.layers.map((l) => {
+      if (l.groupId !== groupId) return l;
+      const kfs = l.keyframes || [];
+      const moved = kfs.map((k) =>
+        Math.abs(k.time - ot) < 0.15 ? { ...k, time: nt } : k
+      );
+      return { ...l, keyframes: moved.sort((a, b) => a.time - b.time) };
+    });
+    const textOverlays = (activeScene.textOverlays || []).map((t) => {
+      if (t.groupId !== groupId) return t;
+      const kfs = t.keyframes || [];
+      const moved = kfs.map((k) =>
+        Math.abs(k.time - ot) < 0.15 ? { ...k, time: nt } : k
+      );
+      return { ...t, keyframes: moved.sort((a, b) => a.time - b.time) };
+    });
+    const shapes = (activeScene.shapes || []).map((s) => {
+      if (s.groupId !== groupId) return s;
+      const kfs = s.keyframes || [];
+      const moved = kfs.map((k) =>
+        Math.abs(k.time - ot) < 0.15 ? { ...k, time: nt } : k
+      );
+      return { ...s, keyframes: moved.sort((a, b) => a.time - b.time) };
+    });
+    updateActiveScene({ layers, textOverlays, shapes });
+  };
+
+  const handleDeleteGroupKeyframeAtTime = (groupId: string, timeSec: number) => {
+    if (!activeScene) return;
+    const time = Math.round(timeSec * 10) / 10;
+    // Hanya hapus jika grup punya lebih dari satu titik keyframe.
+    const groupTimes = new Set(
+      [
+        ...activeScene.layers.filter((l) => l.groupId === groupId).flatMap((l) => l.keyframes || []),
+        ...(activeScene.textOverlays || []).filter((t) => t.groupId === groupId).flatMap((t) => t.keyframes || []),
+        ...(activeScene.shapes || []).filter((s) => s.groupId === groupId).flatMap((s) => s.keyframes || []),
+      ].map((k) => k.time)
+    );
+    if (groupTimes.size <= 1) return;
+    const layers = activeScene.layers.map((l) => {
+      if (l.groupId !== groupId) return l;
+      return {
+        ...l,
+        keyframes: (l.keyframes || []).filter((k) => Math.abs(k.time - time) >= 0.15),
+      };
+    });
+    const textOverlays = (activeScene.textOverlays || []).map((t) => {
+      if (t.groupId !== groupId) return t;
+      return {
+        ...t,
+        keyframes: (t.keyframes || []).filter((k) => Math.abs(k.time - time) >= 0.15),
+      };
+    });
+    const shapes = (activeScene.shapes || []).map((s) => {
+      if (s.groupId !== groupId) return s;
+      return {
+        ...s,
+        keyframes: (s.keyframes || []).filter((k) => Math.abs(k.time - time) >= 0.15),
+      };
+    });
+    updateActiveScene({ layers, textOverlays, shapes });
+  };
+
+  const handleRotateGroupMembers = (groupId: string, deltaDeg: number) => {
+    if (!activeScene || !deltaDeg) return;
+    const time = Math.round(localTimeSec * 10) / 10;
+    const layers = activeScene.layers.map((l) => {
+      if (l.groupId !== groupId) return l;
+      const kfs = l.keyframes || [];
+      let next = kfs;
+      const existing = kfs.find((k) => Math.abs(k.time - time) < 0.15);
+      if (existing) {
+        next = kfs.map((k) =>
+          k.id === existing.id ? { ...k, rotation: k.rotation + deltaDeg } : k
+        );
+      } else {
+        const base = kfs.length ? evaluateKeyframesAtTime(kfs, time) : null;
+        const newKf: LayerKeyframe = {
+          id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          time,
+          x: base?.xPct ?? 50,
+          y: base?.yPct ?? 50,
+          scale: base?.scale ?? 1,
+          scaleX: base?.scaleX ?? 1,
+          scaleY: base?.scaleY ?? 1,
+          rotation: (base?.rotationDeg ?? 0) + deltaDeg,
+          opacity: base?.opacity ?? 1,
+          easing: 'easeInOut',
+        };
+        next = [...kfs, newKf].sort((a, b) => a.time - b.time);
+      }
+      return { ...l, keyframes: next };
+    });
+    const textOverlays = (activeScene.textOverlays || []).map((t) => {
+      if (t.groupId !== groupId) return t;
+      const kfs = t.keyframes || [];
+      const existing = kfs.find((k) => Math.abs(k.time - time) < 0.15);
+      let next = kfs;
+      if (existing) {
+        next = kfs.map((k) =>
+          k.id === existing.id ? { ...k, rotation: k.rotation + deltaDeg } : k
+        );
+      } else {
+        const base = kfs.length ? evaluateKeyframesAtTime(kfs, time) : null;
+        const newKf: LayerKeyframe = {
+          id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          time,
+          x: base?.xPct ?? t.xPct ?? 50,
+          y: base?.yPct ?? t.yPct ?? 50,
+          scale: base?.scale ?? 1,
+          scaleX: base?.scaleX ?? 1,
+          scaleY: base?.scaleY ?? 1,
+          rotation: (base?.rotationDeg ?? 0) + deltaDeg,
+          opacity: base?.opacity ?? 1,
+          easing: 'easeInOut',
+        };
+        next = [...kfs, newKf].sort((a, b) => a.time - b.time);
+      }
+      return { ...t, keyframes: next };
+    });
+    const shapes = (activeScene.shapes || []).map((s) => {
+      if (s.groupId !== groupId) return s;
+      const kfs = s.keyframes || [];
+      const existing = kfs.find((k) => Math.abs(k.time - time) < 0.15);
+      let next = kfs;
+      if (existing) {
+        next = kfs.map((k) =>
+          k.id === existing.id ? { ...k, rotation: k.rotation + deltaDeg } : k
+        );
+      } else {
+        const base = kfs.length ? evaluateKeyframesAtTime(kfs, time) : null;
+        const newKf: LayerKeyframe = {
+          id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          time,
+          x: base?.xPct ?? s.xPct ?? 50,
+          y: base?.yPct ?? s.yPct ?? 50,
+          scale: base?.scale ?? s.scale ?? 1,
+          scaleX: base?.scaleX ?? 1,
+          scaleY: base?.scaleY ?? 1,
+          rotation: (base?.rotationDeg ?? s.rotationDeg ?? 0) + deltaDeg,
+          opacity: base?.opacity ?? 1,
+          easing: 'easeInOut',
+        };
+        next = [...kfs, newKf].sort((a, b) => a.time - b.time);
+      }
+      return { ...s, keyframes: next };
+    });
+    updateActiveScene({ layers, textOverlays, shapes });
+  };
+
+  const handleSetGroupOpacity = (groupId: string, opacity: number) => {
+    if (!activeScene) return;
+    const time = Math.round(localTimeSec * 10) / 10;
+    const upsertOpacity = (kfs: LayerKeyframe[]) => {
+      const existing = kfs.find((k) => Math.abs(k.time - time) < 0.15);
+      if (existing) {
+        return kfs.map((k) => (k.id === existing.id ? { ...k, opacity } : k));
+      }
+      const base = kfs.length ? evaluateKeyframesAtTime(kfs, time) : null;
+      const newKf: LayerKeyframe = {
+        id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        time,
+        x: base?.xPct ?? 50,
+        y: base?.yPct ?? 50,
+        scale: base?.scale ?? 1,
+        scaleX: base?.scaleX ?? 1,
+        scaleY: base?.scaleY ?? 1,
+        rotation: base?.rotationDeg ?? 0,
+        opacity,
+        easing: 'easeInOut',
+      };
+      return [...kfs, newKf].sort((a, b) => a.time - b.time);
+    };
+    const layers = activeScene.layers.map((l) =>
+      l.groupId === groupId ? { ...l, keyframes: upsertOpacity(l.keyframes || []) } : l
+    );
+    const textOverlays = (activeScene.textOverlays || []).map((t) =>
+      t.groupId === groupId ? { ...t, keyframes: upsertOpacity(t.keyframes || []) } : t
+    );
+    const shapes = (activeScene.shapes || []).map((s) =>
+      s.groupId === groupId ? { ...s, keyframes: upsertOpacity(s.keyframes || []) } : s
+    );
     updateActiveScene({ layers, textOverlays, shapes });
   };
 
@@ -3229,6 +3912,35 @@ export default function App() {
     }));
   };
 
+  // Urutkan objek timeline dalam tipe yang sama (layer/teks/bentuk/audio).
+  // Hanya berlaku dalam grup yang sama agar urutan visual tetap konsisten.
+  const handleReorderTimelineObject = (
+    type: 'layer' | 'text' | 'shape' | 'audio',
+    fromId: string,
+    toId: string
+  ) => {
+    if (!activeScene || fromId === toId) return;
+    const key =
+      type === 'layer'
+        ? 'layers'
+        : type === 'text'
+          ? 'textOverlays'
+          : type === 'shape'
+            ? 'shapes'
+            : 'audioObjects';
+    const list: any[] = ((activeScene as any)[key] || []) as any[];
+    const from = list.findIndex((item) => item.id === fromId);
+    const to = list.findIndex((item) => item.id === toId);
+    if (from < 0 || to < 0) return;
+    const fromGroup = type === 'audio' ? null : (list[from].groupId ?? null);
+    const toGroup = type === 'audio' ? null : (list[to].groupId ?? null);
+    if (fromGroup !== toGroup) return;
+    const copy = [...list];
+    const [moved] = copy.splice(from, 1);
+    copy.splice(to, 0, moved);
+    updateActiveScene({ [key]: copy } as Partial<ComicScene>);
+  };
+
   const handleReorderTextOverlays = (sceneIdx: number, fromId: string, toId: string) => {
     if (fromId === toId) return;
     updateActiveProject((proj) => ({
@@ -3555,7 +4267,7 @@ export default function App() {
           `Ilustrasi AI (${sc.title})`,
           img.imageUrl,
           isMainBackground ? 'cover' : 'contain',
-          'ken-zoom-in',
+          'none',
           isMainBackground ? 'background' : 'object'
         );
         sc.layers = isMainBackground ? [newLayer, ...sc.layers] : [...sc.layers, newLayer];
@@ -4051,7 +4763,7 @@ export default function App() {
                   `Ilustrasi AI (${sc.title})`,
                   res.imageUrl,
                   isMainBackground ? 'cover' : 'contain',
-                  'ken-zoom-in',
+                  'none',
                   isMainBackground ? 'background' : 'object'
                 );
                 sc.layers = isMainBackground ? [newLayer, ...sc.layers] : [...sc.layers, newLayer];
@@ -4299,6 +5011,7 @@ export default function App() {
                              errorMessage={errorMessage}
                onClearError={() => setErrorMessage(null)}
               onChangeTab={setActiveTab}
+              focusAnimationNonce={openAnimationNonce}
               onSelectLayer={setSelectedLayerId}
               onUpdateScene={updateActiveScene}
               onUpdateProject={(patch) =>
@@ -4363,6 +5076,46 @@ export default function App() {
               onUpdateGroup={handleUpdateGroup}
               onDeleteGroup={handleDeleteGroup}
               onAssignObjectToGroup={handleAssignObjectToGroup}
+              onMoveGroup={(groupId, dx, dy) => {
+                const scene = activeProject.scenes[activeSceneIndex];
+                if (!scene) return;
+                const members: CanvasGroupMember[] = [
+                  ...scene.layers.filter((l) => l.groupId === groupId).map((l) => {
+                    const tr = evaluateLayerAtTime(l, scene, localTimeSec, scene.durationSec);
+                    return { type: 'layer' as const, id: l.id, xPct: tr.xPct, yPct: tr.yPct, scale: tr.scale, scaleX: tr.scaleX, scaleY: tr.scaleY };
+                  }),
+                  ...(scene.textOverlays || []).filter((t) => t.groupId === groupId).map((t) => {
+                    const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localTimeSec) : null;
+                    return { type: 'text' as const, id: t.id, xPct: kf?.xPct ?? t.xPct, yPct: kf?.yPct ?? t.yPct, widthPct: t.widthPct ?? 86, scale: kf?.scale ?? 1, scaleX: kf?.scaleX ?? 1, scaleY: kf?.scaleY ?? 1 };
+                  }),
+                  ...(scene.shapes || []).filter((s) => s.groupId === groupId).map((s) => {
+                    const kf = s.keyframes && s.keyframes.length > 0 ? evaluateKeyframesAtTime(s.keyframes, localTimeSec) : null;
+                    return { type: 'shape' as const, id: s.id, xPct: kf?.xPct ?? s.xPct, yPct: kf?.yPct ?? s.yPct, widthPct: s.widthPct, heightPct: s.heightPct, scale: kf?.scale ?? s.scale ?? 1, scaleX: kf?.scaleX ?? 1, scaleY: kf?.scaleY ?? 1 };
+                  }),
+                ];
+                handleDragGroupMembers(members, dx, dy);
+              }}
+              onScaleGroup={(groupId, factorX, factorY) => {
+                const scene = activeProject.scenes[activeSceneIndex];
+                if (!scene) return;
+                const members: CanvasGroupMember[] = [
+                  ...scene.layers.filter((l) => l.groupId === groupId).map((l) => {
+                    const tr = evaluateLayerAtTime(l, scene, localTimeSec, scene.durationSec);
+                    return { type: 'layer' as const, id: l.id, xPct: tr.xPct, yPct: tr.yPct, scale: tr.scale, scaleX: tr.scaleX, scaleY: tr.scaleY };
+                  }),
+                  ...(scene.textOverlays || []).filter((t) => t.groupId === groupId).map((t) => {
+                    const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localTimeSec) : null;
+                    return { type: 'text' as const, id: t.id, xPct: kf?.xPct ?? t.xPct, yPct: kf?.yPct ?? t.yPct, widthPct: t.widthPct ?? 86, scale: kf?.scale ?? 1, scaleX: kf?.scaleX ?? 1, scaleY: kf?.scaleY ?? 1 };
+                  }),
+                  ...(scene.shapes || []).filter((s) => s.groupId === groupId).map((s) => {
+                    const kf = s.keyframes && s.keyframes.length > 0 ? evaluateKeyframesAtTime(s.keyframes, localTimeSec) : null;
+                    return { type: 'shape' as const, id: s.id, xPct: kf?.xPct ?? s.xPct, yPct: kf?.yPct ?? s.yPct, widthPct: s.widthPct, heightPct: s.heightPct, scale: kf?.scale ?? s.scale ?? 1, scaleX: kf?.scaleX ?? 1, scaleY: kf?.scaleY ?? 1 };
+                  }),
+                ];
+                handleResizeGroupMembers(members, factorX, factorY);
+              }}
+              onRotateGroup={handleRotateGroupMembers}
+              onSetGroupOpacity={handleSetGroupOpacity}
               onApplySceneVisualToAll={handleApplySceneVisualToAll}
               onApplySceneVisualToFollowing={handleApplySceneVisualToFollowing}
               onApplyAudioVolumeToAll={handleApplyAudioToAll}
@@ -4475,12 +5228,7 @@ export default function App() {
                 setActiveTab((prev) => (prev === 'subtitle' ? 'layers' : prev));
               }}
               onDragShapePosition={(shapeId, xPct, yPct) => {
-                const shape = (activeScene?.shapes || []).find((s) => s.id === shapeId);
-                if (shape?.keyframes && shape.keyframes.length > 0) {
-                  handleUpsertKeyframeAtTime(shapeId, { x: xPct, y: yPct });
-                } else {
-                  handleUpdateShape(shapeId, { xPct, yPct });
-                }
+                handleUpsertKeyframeAtTime(shapeId, { x: xPct, y: yPct });
               }}
               onResizeShape={(shapeId, patch) => handleUpdateShape(shapeId, patch)}
               onResizeText={(textId, patch) => handleUpdateTextOverlay(textId, patch)}
@@ -4551,7 +5299,9 @@ export default function App() {
                 <button type="button" onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"><SkipBack className="h-4 w-4" /></button>
                 <button type="button" onClick={() => setIsPlaying((p) => !p)} className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]">
                   {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                  <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
+                </button>
+                <button type="button" onClick={handleReplayScene} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800" title="Putar ulang adegan ini">
+                  <RotateCcw className="h-4 w-4" />
                 </button>
                 <select value={activeSceneIndex} onChange={(e) => handleSelectScene(Number(e.target.value))} className="max-w-[180px] rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200">
                   {(activeProject?.scenes ?? []).map((sc, idx) => (
@@ -4567,7 +5317,9 @@ export default function App() {
                 <button type="button" onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"><SkipBack className="h-4 w-4" /></button>
                 <button type="button" onClick={() => setIsPlaying((p) => !p)} className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]">
                   {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                  <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
+                </button>
+                <button type="button" onClick={handleReplayScene} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800" title="Putar ulang adegan ini">
+                  <RotateCcw className="h-4 w-4" />
                 </button>
                 <select value={activeSceneIndex} onChange={(e) => handleSelectScene(Number(e.target.value))} className="max-w-[180px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200">
                   {(activeProject?.scenes ?? []).map((sc, idx) => (
@@ -4705,6 +5457,7 @@ export default function App() {
             onSelectLayerId={(id: string) => { setSelectedLayerId(id); setSelectedTextId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('layers'); }}
             onSelectTextId={(id: string) => { setSelectedTextId(id); setSelectedLayerId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('text'); }}
             onSelectShapeId={(id: string) => { setSelectedShapeId(id); setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(null); setActiveTab('shape'); }}
+            onSelectGroupId={(id: string) => { setSelectedGroupId(id); setSelectedLayerId(null); setSelectedTextId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('group'); }}
             onSelectAudioId={(id: string) => { setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(id); setActiveTab('audio'); }}
             onUpdateAudioObject={handleUpdateAudioObject}
             onUpdateObjectVisibility={(objectId, type, patch) => {
@@ -4736,26 +5489,45 @@ export default function App() {
               if (type === 'audio') handleDeleteAudioObject(id);
             }}
             onTogglePlay={() => setIsPlaying((p) => !p)}
+            onReplayScene={handleReplayScene}
+            onReorderObject={handleReorderTimelineObject}
                           onChangeLoopMode={setLoopMode}
             onScrubGlobal={handleScrubGlobal}
             onScrubLocal={handleScrubLocal}
             onSelectScene={handleSelectScene}
             onAddKeyframeAtCurrent={() => {
-              if (selectedShapeId) handleUpsertKeyframeAtTime(selectedShapeId, {});
-              else if (selectedTextId) handleUpsertKeyframeAtTime(selectedTextId, {});
-              else if (selectedLayer) handleUpsertKeyframeAtTime(selectedLayer.id, {});
+              if (selectedShapeId) handleUpsertKeyframeAtTime(selectedShapeId, {}, undefined, true);
+              else if (selectedTextId) handleUpsertKeyframeAtTime(selectedTextId, {}, undefined, true);
+              else if (selectedLayer) handleUpsertKeyframeAtTime(selectedLayer.id, {}, undefined, true);
             }}
             onAddKeyframeAtTime={(objectId, timeSec) => {
-              handleUpsertKeyframeAtTime(objectId, {}, timeSec);
+              handleUpsertKeyframeAtTime(objectId, {}, timeSec, true);
             }}
             onUpdateKeyframeTime={handleUpdateKeyframeTime}
             onResetKeyframes={() => {
               if (selectedLayer) handleResetKeyframes(selectedLayer.id);
             }}
+            onClearKeyframes={handleClearKeyframes}
             onSelectKeyframe={(kf) => setSelectedKeyframeId(kf.id)}
             onDeleteKeyframe={handleDeleteKeyframe}
             onUpdateSubtitleCues={handleUpdateSubtitleCues}
+            markers={activeScene?.markers ?? []}
+            onAddMarkerAtTime={handleAddMarkerAtTime}
+            onUpdateMarker={handleUpdateMarker}
+            onDeleteMarker={handleDeleteMarker}
             onUpdateTransitionDuration={handleChangeTransitionDuration}
+            autoKeyframe={autoKeyframe}
+            onToggleAutoKeyframe={() => setAutoKeyframe((v) => !v)}
+            onToggleGroupCollapsed={(groupId) => {
+              const group = (activeProject.scenes[activeSceneIndex]?.groups || []).find(
+                (g) => g.id === groupId
+              );
+              if (group) handleUpdateGroup(groupId, { collapsed: !group.collapsed });
+            }}
+            onKeyframeSelect={() => setOpenAnimationNonce((n) => n + 1)}
+            onAddGroupKeyframeAtTime={handleAddGroupKeyframeAtTime}
+            onUpdateGroupKeyframeTime={handleUpdateGroupKeyframeTime}
+            onDeleteGroupKeyframeAtTime={handleDeleteGroupKeyframeAtTime}
           />
             </div>
           </>

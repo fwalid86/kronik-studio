@@ -55,8 +55,8 @@ interface SceneRailProps {
   onDeleteObjectTemplate?: (templateId: string) => void;
   onRenameObjectTemplate?: (templateId: string, name: string) => void;
   onUpdateSubtitleCues?: (sceneIdx: number, cues: Array<{ id: string; start: number; end: number; text: string }>) => void;
-  railTab?: 'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle';
-  onRailTabChange?: (tab: 'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle') => void;
+  railTab?: 'scenes' | 'narration' | 'assets' | 'templates';
+  onRailTabChange?: (tab: 'scenes' | 'narration' | 'assets' | 'templates') => void;
   onJumpToSubtitleCue?: (sceneIdx: number, startSec: number) => void;
   onAddSubtitleCue?: (sceneIdx: number) => void;
   onSelectTitleCardInScene?: (sceneIdx: number) => void;
@@ -145,7 +145,7 @@ export function SceneRail({
   const objectTargetSceneRef = useRef<number | null>(null);
   const audioFileRef = useRef<HTMLInputElement | null>(null);
   const audioTargetSceneRef = useRef<number | null>(null);
-  const [tab, setTab] = useState<'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle'>(railTab ?? 'scenes');
+  const [tab, setTab] = useState<'scenes' | 'narration' | 'assets' | 'templates'>(railTab ?? 'scenes');
   useEffect(() => {
     if (railTab) setTab(railTab);
   }, [railTab]);
@@ -322,18 +322,6 @@ export function SceneRail({
           <span className="truncate">Narasi</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setTab('subtitle')}
-          className={`flex min-h-[44px] min-w-[58px] flex-1 flex-col items-center justify-center gap-1 border-b-2 px-1.5 py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
-            tab === 'subtitle'
-              ? 'border-[#4F46E5] bg-[#1E293B] text-indigo-200'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <TypeIcon className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Subtitle</span>
-        </button>
         <button
           type="button"
           onClick={() => setTab('assets')}
@@ -1222,99 +1210,6 @@ export function SceneRail({
         </div>
       )}
 
-      {tab === 'subtitle' && (
-        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] text-slate-400">
-              Edit cue subtitle untuk adegan aktif.
-            </p>
-            <button
-              type="button"
-              onClick={() => onAddSubtitleCue?.(activeSceneIndex)}
-              className="rounded border border-indigo-700 bg-indigo-600/20 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-600/30"
-            >
-              + Tambah cue
-            </button>
-          </div>
-          {(() => {
-            const scene = scenes[activeSceneIndex];
-            const cues = (scene?.subtitle?.cues || []) as Array<{ id: string; start: number; end: number; text: string }>;
-            return (
-              <div className="space-y-2">
-                {cues.length === 0 ? (
-                  <div className="rounded border border-dashed border-slate-700 bg-slate-950/50 px-3 py-6 text-center text-[11px] text-slate-500">
-                    Belum ada cue. Gunakan timeline untuk menambah cue.
-                  </div>
-                ) : (
-                  cues.map((cue) => (
-                    <div key={cue.id} className="rounded border border-slate-800 bg-slate-950/60 p-2">
-                      <div className="mb-1 flex items-center gap-2 text-[10px] text-slate-500">
-                        <span className="font-mono">{cue.start.toFixed(2)}s</span>
-                        <span>–</span>
-                        <span className="font-mono">{cue.end.toFixed(2)}s</span>
-                        <button
-                          type="button"
-                          onClick={() => onJumpToSubtitleCue?.(activeSceneIndex, cue.start)}
-                          className="ml-auto rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
-                          title="Lompat ke posisi cue"
-                        >
-                          Ke posisi
-                        </button>
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={cue.text}
-                        onChange={(e) => {
-                          const next = cues.map((c) => (c.id === cue.id ? { ...c, text: e.target.value } : c));
-                          onUpdateSubtitleCues?.(activeSceneIndex, next);
-                        }}
-                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-                      />
-                      <div className="mt-1 flex items-center gap-2">
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={cue.start}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (!Number.isFinite(v)) return;
-                            const next = cues.map((c) => (c.id === cue.id ? { ...c, start: v } : c));
-                            onUpdateSubtitleCues?.(activeSceneIndex, next);
-                          }}
-                          className="w-20 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-100"
-                        />
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={cue.end}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (!Number.isFinite(v)) return;
-                            const next = cues.map((c) => (c.id === cue.id ? { ...c, end: v } : c));
-                            onUpdateSubtitleCues?.(activeSceneIndex, next);
-                          }}
-                          className="w-20 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-100"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = cues.filter((c) => c.id !== cue.id);
-                            onUpdateSubtitleCues?.(activeSceneIndex, next);
-                          }}
-                          className="ml-auto rounded p-1 text-slate-400 hover:bg-red-950 hover:text-red-400"
-                          title="Hapus cue"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            );
-          })()}
-        </div>
-      )}
 
       {tab === 'assets' && (
         <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 text-xs">

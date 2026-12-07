@@ -48,6 +48,8 @@ export type CanvasGroupMember = {
   widthPct?: number;
   heightPct?: number;
   scale?: number;
+  scaleX?: number;
+  scaleY?: number;
 };
 
 interface StageViewportProps {
@@ -101,7 +103,11 @@ interface StageViewportProps {
     yPct: number
   ) => void;
   onDragGroupMembers?: (members: CanvasGroupMember[], dxPct: number, dyPct: number) => void;
-  onResizeGroupMembers?: (members: CanvasGroupMember[], factor: number) => void;
+  onResizeGroupMembers?: (
+    members: CanvasGroupMember[],
+    factorX: number,
+    factorY: number
+  ) => void;
   onDragSubtitlePosition: (xPct: number, yPct: number) => void;
   onDragTitlePosition: (xPct: number, yPct: number) => void;
 }
@@ -347,7 +353,7 @@ export function StageViewport({
         // Perluasan layer cover dibawa masuk ke transform scale, bukan ke lebar/
         // tinggi, supaya gambar tidak di-re-layout dan di-repaint tiap frame.
         const overscan =
-          layer.fitMode === 'cover' ? coverLayerOverscan(tr.xPct, tr.yPct, tr.scale) : 1;
+          layer.fitMode === 'cover' ? 1.3 : 1;
         // Posisi juga ikut ke transform (bukan left/top) agar tiap frame hanya
         // compositing: tanpa layout/paint ulang, gerakan tidak terasa patah.
         // Persen translate mengacu ke ukuran elemen, jadi dikonversi dari skala
@@ -556,7 +562,7 @@ export function StageViewport({
       if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
       const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
       const overscan =
-        layer.fitMode === 'cover' ? coverLayerOverscan(tr.xPct, tr.yPct, tr.scale) : 1;
+        layer.fitMode === 'cover' ? 1.3 : 1;
       const { halfW, halfH } = layerHalfSizePct(layer, tr.scale * overscan);
       pushBox(tr.xPct, tr.yPct, halfW, halfH);
     }
@@ -663,6 +669,8 @@ export function StageViewport({
         xPct: tr.xPct,
         yPct: tr.yPct,
         scale: tr.scale,
+        scaleX: tr.scaleX,
+        scaleY: tr.scaleY,
       });
     }
     for (const t of scene.textOverlays || []) {
@@ -678,6 +686,8 @@ export function StageViewport({
         yPct: kf?.yPct ?? t.yPct,
         widthPct: t.widthPct ?? 86,
         scale: kf?.scale ?? 1,
+        scaleX: kf?.scaleX ?? 1,
+        scaleY: kf?.scaleY ?? 1,
       });
     }
     for (const s of scene.shapes || []) {
@@ -737,26 +747,48 @@ export function StageViewport({
 
     if (resizeTarget) {
       if (resizeTarget.type === 'layer') {
-        const dist = Math.hypot(
-          e.clientX - resizeTarget.centerX,
-          e.clientY - resizeTarget.centerY
-        );
-        if (resizeTarget.baseDist > 4) {
-          const factor = Math.max(0.1, Math.min(4, dist / resizeTarget.baseDist));
+        const axis = resizeTarget.axis ?? 'both';
+        const sx = resizeTarget.sx ?? 1;
+        const sy = resizeTarget.sy ?? 1;
+        let factor = 1;
+        let hasFactor = false;
+        if (axis === 'both') {
+          const dist = Math.hypot(
+            e.clientX - resizeTarget.centerX,
+            e.clientY - resizeTarget.centerY
+          );
+          if (resizeTarget.baseDist > 4) {
+            factor = Math.max(0.1, Math.min(4, dist / resizeTarget.baseDist));
+            hasFactor = true;
+          }
+        } else if (axis === 'x') {
+          const dxPct = ((e.clientX - resizeTarget.startX) / rect.width) * 100;
+          const halfDelta = e.altKey ? sx * dxPct : (sx * dxPct) / 2;
+          const newHalf = resizeTarget.baseHalfW + halfDelta;
+          if (resizeTarget.baseHalfW > 0 && newHalf > 0) {
+            factor = Math.max(0.1, Math.min(4, newHalf / resizeTarget.baseHalfW));
+            hasFactor = true;
+          }
+        } else {
+          const dyPct = ((e.clientY - resizeTarget.startY) / rect.height) * 100;
+          const halfDelta = e.altKey ? sy * dyPct : (sy * dyPct) / 2;
+          const newHalf = resizeTarget.baseHalfH + halfDelta;
+          if (resizeTarget.baseHalfH > 0 && newHalf > 0) {
+            factor = Math.max(0.1, Math.min(4, newHalf / resizeTarget.baseHalfH));
+            hasFactor = true;
+          }
+        }
+        if (hasFactor) {
           const nextScale = resizeTarget.baseScale * factor;
           if (
             resizeTarget.groupBase &&
             resizeTarget.groupBase.length > 0 &&
             resizeTarget.baseScale > 0
           ) {
-            onResizeGroupMembers?.(
-              resizeTarget.groupBase,
-              nextScale / resizeTarget.baseScale
-            );
+            const factorX = axis === 'y' ? 1 : factor;
+            const factorY = axis === 'x' ? 1 : factor;
+            onResizeGroupMembers?.(resizeTarget.groupBase, factorX, factorY);
           } else {
-            const axis = resizeTarget.axis ?? 'both';
-            const sx = resizeTarget.sx ?? 1;
-            const sy = resizeTarget.sy ?? 1;
             const clampRatio = (v: number) =>
               Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
             const nextRx = clampRatio(
@@ -826,11 +858,11 @@ export function StageViewport({
             resizeTarget.groupBase.length > 0 &&
             resizeTarget.baseW > 0
           ) {
-            const factor =
-              resizeAxis === 'y' && resizeTarget.baseH > 0
-                ? nextH / resizeTarget.baseH
-                : nextW / resizeTarget.baseW;
-            onResizeGroupMembers?.(resizeTarget.groupBase, factor);
+            const factorX =
+              resizeTarget.baseW > 0 ? nextW / resizeTarget.baseW : 1;
+            const factorY =
+              resizeTarget.baseH > 0 ? nextH / resizeTarget.baseH : 1;
+            onResizeGroupMembers?.(resizeTarget.groupBase, factorX, factorY);
           } else {
             onResizeShape?.(resizeTarget.id, {
               widthPct: nextW,
@@ -853,7 +885,11 @@ export function StageViewport({
             resizeTarget.groupBase.length > 0 &&
             resizeTarget.baseW > 0
           ) {
-            onResizeGroupMembers?.(resizeTarget.groupBase, nextW / resizeTarget.baseW);
+            onResizeGroupMembers?.(
+              resizeTarget.groupBase,
+              nextW / resizeTarget.baseW,
+              1
+            );
           } else {
             onResizeText?.(resizeTarget.id, { widthPct: nextW, xPct: nextX });
           }
@@ -866,7 +902,7 @@ export function StageViewport({
                 : (dxPct + dyPct) / 2;
           const factor = Math.max(0.2, Math.min(3, 1 + deltaPct / 100));
           if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
-            onResizeGroupMembers?.(resizeTarget.groupBase, factor);
+            onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
           } else {
             const nextRx = clampRatio(
               resizeTarget.baseScaleX * (resizeAxis === 'y' ? 1 : factor)
@@ -958,8 +994,16 @@ export function StageViewport({
       let outX: number;
       let outY: number;
       if (dragTarget.type === 'layer') {
-        outX = round1(nextX);
-        outY = round1(nextY);
+        const draggedLayer = scene.layers.find((l) => l.id === dragTarget.layerId);
+        if (draggedLayer?.fitMode === 'cover') {
+          // Batasi gerakan agar gambar cover tetap menutup frame (tanpa zoom dinamis).
+          const half = 65;
+          outX = Math.max(100 - half, Math.min(half, round1(nextX)));
+          outY = Math.max(100 - half, Math.min(half, round1(nextY)));
+        } else {
+          outX = round1(nextX);
+          outY = round1(nextY);
+        }
       } else {
         outX = clampPct(nextX);
         outY = clampPct(nextY);
@@ -1497,7 +1541,7 @@ export function StageViewport({
                 baseHalfH: box && stage ? (box.height / stage.height) * 50 : 0,
                 baseX: text.xPct,
                 baseY: text.yPct,
-                axis: 'both',
+                axis: 'y',
                 sx: 0,
                 sy: -1,
                 startX: e.clientX,
@@ -1770,7 +1814,7 @@ export function StageViewport({
           // Perluasan layer cover ikut ke transform scale (lihat updateLayers),
           // jadi ukuran elemen tetap dan animasi keyframe tetap mulus.
           const layerOverscan =
-            layer.fitMode === 'cover' ? coverLayerOverscan(tr.xPct, tr.yPct, tr.scale) : 1;
+            layer.fitMode === 'cover' ? 1.3 : 1;
           const layerSizePct = (layer.fitMode === 'cover' ? 100 : 78).toFixed(2);
           // Sama dengan updateLayers: posisi lewat transform, bukan left/top.
           const layerPosK = layer.fitMode === 'cover' ? 1 : 100 / 78;
@@ -2017,9 +2061,7 @@ export function StageViewport({
             if (!layer.visible) return null;
             const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
             const overscan =
-              layer.fitMode === 'cover'
-                ? coverLayerOverscan(tr.xPct, tr.yPct, tr.scale)
-                : 1;
+          layer.fitMode === 'cover' ? 1.3 : 1;
             const half = layerHalfSizePct(
               layer,
               tr.scale * overscan,

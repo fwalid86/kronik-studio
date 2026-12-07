@@ -152,6 +152,15 @@ export interface SceneGroup {
   collapsed?: boolean;
 }
 
+/** Patokan waktu di dalam satu adegan (penanda momentum/beat). */
+export interface SceneMarker {
+  id: string;
+  timeSec: number;
+  label: string;
+  /** Warna garis patokan dalam format hex. */
+  color: string;
+}
+
 export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
 
 /** Bentuk dekoratif (kotak, elips, segitiga, garis) di atas layer adegan. */
@@ -280,6 +289,8 @@ export interface ComicScene {
   shapes?: SceneShapeOverlay[];
   /** Grup objek pada adegan. */
   groups?: SceneGroup[];
+  /** Patokan waktu untuk momentum pergantian objek dan snap. */
+  markers?: SceneMarker[];
   /** Objek audio pada adegan (narasi, SFX, musik, ambience). */
   audioObjects?: SceneAudioObject[];
   subtitle: SubtitleConfig;

@@ -8,9 +8,13 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
+  Flag,
   Gauge,
+  GripVertical,
   Maximize2,
   Pause,
   Play,
@@ -26,7 +30,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { ComicScene, LayerKeyframe, SceneLayer } from '../../shared/comicTypes';
+import type { ComicScene, LayerKeyframe, SceneLayer, SceneMarker } from '../../shared/comicTypes';
 import { resolveSceneTransition } from '../../shared/sceneTransitions';
 import type { SceneTimelineSpan } from '../../utils/gaplessAudioScheduler';
 
@@ -56,6 +60,7 @@ interface TimelinePanelProps {
   onSelectLayerId?: (layerId: string) => void;
   onSelectTextId?: (textId: string) => void;
   onSelectShapeId?: (shapeId: string) => void;
+  onSelectGroupId?: (groupId: string) => void;
   onSelectAudioId?: (audioId: string) => void;
   onUpdateAudioObject?: (audioId: string, patch: { startSec?: number; durationSec?: number }) => void;
   onUpdateObjectVisibility?: (objectId: string, type: 'layer' | 'text' | 'shape', patch: { visibleFromSec?: number; visibleToSec?: number | null }) => void;
@@ -63,6 +68,12 @@ interface TimelinePanelProps {
   onToggleAudioMute?: (id: string) => void;
   onDeleteObject?: (type: 'layer' | 'text' | 'audio' | 'shape', id: string) => void;
   onTogglePlay: () => void;
+  onReplayScene?: () => void;
+  onReorderObject?: (
+    type: 'layer' | 'text' | 'shape' | 'audio',
+    fromId: string,
+    toId: string
+  ) => void;
   onChangeLoopMode: (mode: 'off' | 'scene' | 'all') => void;
   onScrubGlobal: (globalSec: number) => void;
   onScrubLocal: (localSec: number) => void;
@@ -71,18 +82,34 @@ interface TimelinePanelProps {
   onAddKeyframeAtTime?: (objectId: string, timeSec: number) => void;
   onUpdateKeyframeTime?: (layerId: string, keyframeId: string, timeSec: number) => void;
   onResetKeyframes: () => void;
+  onClearKeyframes?: () => void;
   onSelectKeyframe: (kf: LayerKeyframe) => void;
+  onKeyframeSelect?: () => void;
   onDeleteKeyframe: (kfId: string) => void;
   onUpdateSubtitleCues?: (cues: SubtitleCue[]) => void;
+  /** Patokan waktu (momentum) di dalam adegan. */
+  markers?: SceneMarker[];
+  onAddMarkerAtTime?: (timeSec: number) => void;
+  onUpdateMarker?: (id: string, patch: Partial<SceneMarker>) => void;
+  onDeleteMarker?: (id: string) => void;
   /** Ubah durasi transisi adegan aktif lewat zona transisi di timeline. */
   onUpdateTransitionDuration?: (durationSec: number) => void;
+  autoKeyframe?: boolean;
+  onToggleAutoKeyframe?: () => void;
+  onToggleGroupCollapsed?: (groupId: string) => void;
+  onAddGroupKeyframeAtTime?: (groupId: string, timeSec: number) => void;
+  onUpdateGroupKeyframeTime?: (groupId: string, oldTime: number, newTime: number) => void;
+  onDeleteGroupKeyframeAtTime?: (groupId: string, timeSec: number) => void;
 }
 
 const MIN_PX_PER_SEC = 8;
 const MAX_PX_PER_SEC = 640;
 const RULER_HEIGHT = 30;
 const LAYER_TRACK_HEIGHT = 46;
+const GROUP_ROW_HEIGHT = 26;
+const MARKER_LANE_HEIGHT = 30;
 const SUBTITLE_TRACK_HEIGHT = 58;
+const MARKER_COLOR_OPTIONS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA'];
 
 function formatTimecode(sec: number): string {
   const s = Math.max(0, sec);
@@ -111,7 +138,9 @@ function roundTime(value: number, step: number): number {
 
 type DragState =
   | { kind: 'scrub' }
+  | { kind: 'marker'; markerId: string }
   | { kind: 'keyframe'; layerId: string; keyframeId: string }
+  | { kind: 'group-keyframe'; groupId: string; time: number; current: number }
   | { kind: 'cue-move'; cueId: string; grabOffset: number; length: number }
   | { kind: 'cue-start'; cueId: string }
   | { kind: 'cue-end'; cueId: string }
@@ -141,6 +170,7 @@ export function TimelinePanel({
   onSelectLayerId,
   onSelectTextId,
   onSelectShapeId,
+  onSelectGroupId,
   onSelectAudioId,
   onUpdateAudioObject,
   onUpdateObjectVisibility,
@@ -148,6 +178,8 @@ export function TimelinePanel({
   onToggleAudioMute,
   onDeleteObject,
   onTogglePlay,
+  onReplayScene,
+  onReorderObject,
   onChangeLoopMode,
   onScrubGlobal,
   onScrubLocal,
@@ -156,10 +188,22 @@ export function TimelinePanel({
   onAddKeyframeAtTime,
   onUpdateKeyframeTime,
   onResetKeyframes,
+  onClearKeyframes,
   onSelectKeyframe,
   onDeleteKeyframe,
   onUpdateSubtitleCues,
+  markers = [],
+  onAddMarkerAtTime,
+  onUpdateMarker,
+  onDeleteMarker,
   onUpdateTransitionDuration,
+  autoKeyframe = true,
+  onToggleAutoKeyframe,
+  onToggleGroupCollapsed,
+  onAddGroupKeyframeAtTime,
+  onUpdateGroupKeyframeTime,
+  onDeleteGroupKeyframeAtTime,
+  onKeyframeSelect,
 }: TimelinePanelProps) {
   const activeScene = scenes[activeSceneIndex];
   const duration = Math.max(0.2, activeSceneDuration);
@@ -169,6 +213,13 @@ export function TimelinePanel({
   const [pxPerSec, setPxPerSec] = useState(110);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [selectedCueId, setSelectedCueId] = useState<string | null>(null);
+  const [snapMarkerId, setSnapMarkerId] = useState<string | null>(null);
+  const [markerEditor, setMarkerEditor] = useState<{
+    id: string;
+    label: string;
+    timeSec: number;
+    color: string;
+  } | null>(null);
   const [cueEditor, setCueEditor] = useState<{
     mode: 'new' | 'edit';
     id: string;
@@ -185,6 +236,16 @@ export function TimelinePanel({
   const dragStartXRef = useRef(0);
   const cueTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
+  const mainNarrationRef = useRef<HTMLAudioElement | null>(null);
+  const [mainNarrationPlaying, setMainNarrationPlaying] = useState(false);
+  const [narrationLoop, setNarrationLoop] = useState(false);
+  const [narrationRate, setNarrationRate] = useState(1);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const rowDragRef = useRef<{
+    type: 'layer' | 'text' | 'shape' | 'audio';
+    id: string;
+    groupId: string | null;
+  } | null>(null);
   const [narrationPlaying, setNarrationPlaying] = useState(false);
   const [narrationSelection, setNarrationSelection] = useState('');
   const narrationText = activeScene?.narrationText ?? '';
@@ -195,6 +256,76 @@ export function TimelinePanel({
   useEffect(() => {
     cuesRef.current = cues;
   }, [cues]);
+
+  // Pemutar narasi mandiri: reset saat adegan/audio berganti.
+  useEffect(() => {
+    const audio = mainNarrationRef.current;
+    if (audio) {
+      audio.pause();
+      audio.currentTime = 0;
+      audio.playbackRate = narrationRate;
+    }
+    setMainNarrationPlaying(false);
+    // narrationRate sengaja tidak masuk agar pergantian kecepatan tidak me-reset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeScene?.id, activeScene?.audio?.src]);
+
+  useEffect(() => {
+    if (mainNarrationRef.current) {
+      mainNarrationRef.current.playbackRate = narrationRate;
+    }
+  }, [narrationRate]);
+
+  // Jangan mainkan narasi mandiri bersamaan dengan pemutaran adegan.
+  useEffect(() => {
+    if (!isPlaying) return;
+    const audio = mainNarrationRef.current;
+    if (audio) {
+      audio.pause();
+      setMainNarrationPlaying(false);
+    }
+  }, [isPlaying]);
+
+  const toggleMainNarration = () => {
+    const audio = mainNarrationRef.current;
+    if (!audio) return;
+    if (mainNarrationPlaying) {
+      audio.pause();
+      return;
+    }
+    if (isPlaying) onTogglePlay();
+    const startAt = localTimeSec >= duration - 0.05 ? 0 : clamp(localTimeSec, 0, duration);
+    if (Math.abs(audio.currentTime - startAt) > 0.15) audio.currentTime = startAt;
+    audio.playbackRate = narrationRate;
+    void audio.play().catch(() => setMainNarrationPlaying(false));
+  };
+
+  const replayMainNarration = () => {
+    const audio = mainNarrationRef.current;
+    if (!audio) return;
+    audio.currentTime = 0;
+    audio.playbackRate = narrationRate;
+    if (isPlaying) onTogglePlay();
+    void audio.play().catch(() => setMainNarrationPlaying(false));
+  };
+
+  // Saat mendengarkan narasi mandiri, playhead ikut bergerak agar patokan (M)
+  // tercatat pada waktu narasi yang sedang terdengar.
+  useEffect(() => {
+    if (!mainNarrationPlaying) return;
+    let raf = 0;
+    let last = 0;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (now - last < 33) return;
+      last = now;
+      const audio = mainNarrationRef.current;
+      if (!audio) return;
+      onScrubLocal(clamp(audio.currentTime, 0, duration));
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [mainNarrationPlaying, onScrubLocal, duration]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -211,19 +342,23 @@ export function TimelinePanel({
     return () => observer.disconnect();
   }, []);
 
-  // Jaga playhead tetap terlihat: gulir timeline otomatis saat playhead mendekati
-  // tepi kanan/kiri viewport (bukan hanya saat sudah di ujung paling akhir).
+  // Jaga playhead tetap terlihat: gulir timeline otomatis saat garis playhead
+  // mencapai tepi box timeline, agar scrollbar ikut bergeser.
   // Hanya bereaksi terhadap perubahan waktu, jadi scroll manual tidak dilawan.
   useEffect(() => {
     const container = containerRef.current;
-    const content = scrollRef.current;
-    if (!container || !content) return;
-    const offset = content.offsetLeft;
-    const playheadX = offset + localTimeRef.current * pxPerSec;
-    const leftBound = container.scrollLeft + 90;
-    const rightBound = container.scrollLeft + container.clientWidth * 0.72;
-    if (playheadX < leftBound || playheadX > rightBound) {
-      container.scrollLeft = Math.max(0, playheadX - container.clientWidth * 0.3);
+    const scroll = scrollRef.current;
+    if (!container || !scroll) return;
+    // Posisi kiri konten timeline relatif terhadap container (setelah kolom label).
+    // Diukur langsung karena offsetLeft elemen tidak stabil (offsetParent bukan container).
+    const baseLeft = scroll.getBoundingClientRect().left - container.getBoundingClientRect().left + container.scrollLeft;
+    const viewportWidth = Math.max(0, container.clientWidth - baseLeft);
+    const playheadX = baseLeft + localTimeRef.current * pxPerSec;
+    const screenX = playheadX - container.scrollLeft;
+    const rightEdge = container.clientWidth - 8;
+    const leftEdge = baseLeft + 8;
+    if (screenX > rightEdge || screenX < leftEdge) {
+      container.scrollLeft = Math.max(0, playheadX - (baseLeft + viewportWidth * 0.3));
     }
   }, [localTimeSec, pxPerSec]);
 
@@ -262,24 +397,70 @@ export function TimelinePanel({
     [duration, pxPerSec]
   );
 
+  // Patokan lebih diutamakan daripada grid saat snap, agar timing objek
+  // mengikuti momentum narasi. Alt = snap halus 0.01s tanpa patokan.
+  const snapDragTime = useCallback(
+    (raw: number, fine: boolean, excludeMarkerId?: string) => {
+      if (!fine && markers.length > 0) {
+        const thresholdSec = 7 / pxPerSec;
+        let best: SceneMarker | null = null;
+        let bestDist = Infinity;
+        for (const marker of markers) {
+          if (marker.id === excludeMarkerId) continue;
+          const dist = Math.abs(marker.timeSec - raw);
+          if (dist <= thresholdSec && dist < bestDist) {
+            best = marker;
+            bestDist = dist;
+          }
+        }
+        if (best) {
+          setSnapMarkerId(best.id);
+          return best.timeSec;
+        }
+      }
+      setSnapMarkerId(null);
+      return roundTime(raw, fine ? 0.01 : 0.05);
+    },
+    [markers, pxPerSec]
+  );
+
   useEffect(() => {
     const handleMove = (e: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag) return;
       if (Math.abs(e.clientX - dragStartXRef.current) > 3) dragMovedRef.current = true;
       const rawTime = getTimeFromClientX(e.clientX);
-      const snapStep = e.altKey ? 0.01 : 0.05;
+      const fine = e.altKey;
 
       if (drag.kind === 'scrub') {
-        onScrubLocal(clamp(rawTime, 0, duration));
+        onScrubLocal(clamp(snapDragTime(rawTime, fine), 0, duration));
         return;
       }
 
-      const snapped = clamp(roundTime(rawTime, snapStep), 0, duration);
+      const snapped = clamp(
+        snapDragTime(rawTime, fine, drag.kind === 'marker' ? drag.markerId : undefined),
+        0,
+        duration
+      );
+
+      if (drag.kind === 'marker') {
+        onScrubLocal(snapped);
+        onUpdateMarker?.(drag.markerId, { timeSec: roundTime(snapped, 0.01) });
+        return;
+      }
 
       if (drag.kind === 'keyframe') {
         onScrubLocal(snapped);
         onUpdateKeyframeTime?.(drag.layerId, drag.keyframeId, snapped);
+        return;
+      }
+
+      if (drag.kind === 'group-keyframe') {
+        if (Math.abs(snapped - drag.current) > 0.001) {
+          onScrubLocal(snapped);
+          onUpdateGroupKeyframeTime?.(drag.groupId, drag.current, snapped);
+          drag.current = snapped;
+        }
         return;
       }
 
@@ -383,6 +564,7 @@ export function TimelinePanel({
       }
       dragRef.current = null;
       dragMovedRef.current = false;
+      setSnapMarkerId(null);
     };
 
     window.addEventListener('pointermove', handleMove);
@@ -399,12 +581,14 @@ export function TimelinePanel({
     onScrubLocal,
     onUpdateKeyframeTime,
     onUpdateSubtitleCues,
+    snapDragTime,
+    onUpdateMarker,
   ]);
 
   const beginScrub = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     dragRef.current = { kind: 'scrub' };
-    onScrubLocal(clamp(getTimeFromClientX(e.clientX), 0, duration));
+    onScrubLocal(clamp(snapDragTime(getTimeFromClientX(e.clientX), false), 0, duration));
   };
 
   // Buka popup untuk cue baru pada waktu tertentu (default: posisi playhead).
@@ -521,16 +705,40 @@ export function TimelinePanel({
     );
   };
 
+  // Gulir horizontal dengan roda mouse (dan zoom dengan Ctrl/Cmd+roda)
+  // agar timeline lebih mudah diposisikan.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+        return;
+      }
+      // Hanya geser horizontal jika pengguna memang meminta scroll horizontal
+      // (Shift+roda atau roda horizontal). Scroll biasa tetap vertikal/default.
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaX || e.deltaY;
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomBy]);
+
   const fitToWidth = () => {
     if (viewportWidth <= 0) return;
     userZoomedRef.current = false;
     const next = clamp(viewportWidth / duration, MIN_PX_PER_SEC, MAX_PX_PER_SEC);
     setPxPerSec(next);
     const container = containerRef.current;
-    const content = scrollRef.current;
-    if (container && content) {
-      const playheadX = content.offsetLeft + localTimeRef.current * next;
-      container.scrollLeft = Math.max(0, playheadX - container.clientWidth * 0.3);
+    const scroll = scrollRef.current;
+    if (container && scroll) {
+      const baseLeft = scroll.getBoundingClientRect().left - container.getBoundingClientRect().left + container.scrollLeft;
+      const viewportWidth = Math.max(0, container.clientWidth - baseLeft);
+      const playheadX = baseLeft + localTimeRef.current * next;
+      container.scrollLeft = Math.max(0, playheadX - (baseLeft + viewportWidth * 0.3));
     }
   };
 
@@ -550,16 +758,40 @@ export function TimelinePanel({
     id: string;
     name: string;
     keyframes: any[];
+    groupId?: string | null;
     startSec?: number;
     durationSec?: number | null;
     visibleFromSec?: number;
     visibleToSec?: number | null;
   }> = [
-    ...(activeSceneForObjects?.layers || []).map((l: any) => ({ type: 'layer' as const, id: l.id, name: l.name || 'Layer', keyframes: l.keyframes || [], visibleFromSec: l.visibleFromSec ?? 0, visibleToSec: l.visibleToSec ?? null })),
-    ...(activeSceneForObjects?.textOverlays || []).map((t: any) => ({ type: 'text' as const, id: t.id, name: t.text || 'Teks', keyframes: t.keyframes || [], visibleFromSec: t.visibleFromSec ?? 0, visibleToSec: t.visibleToSec ?? null })),
-    ...(activeSceneForObjects?.shapes || []).map((sh: any) => ({ type: 'shape' as const, id: sh.id, name: sh.name || 'Bentuk', keyframes: sh.keyframes || [], visibleFromSec: sh.visibleFromSec ?? 0, visibleToSec: sh.visibleToSec ?? null })),
-    ...(activeSceneForObjects?.audioObjects || []).map((a: any) => ({ type: 'audio' as const, id: a.id, name: a.name || 'Audio', keyframes: [], startSec: a.startSec ?? 0, durationSec: a.durationSec ?? null })),
+    ...(activeSceneForObjects?.layers || []).map((l: any) => ({ type: 'layer' as const, id: l.id, name: l.name || 'Layer', keyframes: l.keyframes || [], groupId: l.groupId ?? null, visibleFromSec: l.visibleFromSec ?? 0, visibleToSec: l.visibleToSec ?? null })),
+    ...(activeSceneForObjects?.textOverlays || []).map((t: any) => ({ type: 'text' as const, id: t.id, name: t.text || 'Teks', keyframes: t.keyframes || [], groupId: t.groupId ?? null, visibleFromSec: t.visibleFromSec ?? 0, visibleToSec: t.visibleToSec ?? null })),
+    ...(activeSceneForObjects?.shapes || []).map((sh: any) => ({ type: 'shape' as const, id: sh.id, name: sh.name || 'Bentuk', keyframes: sh.keyframes || [], groupId: sh.groupId ?? null, visibleFromSec: sh.visibleFromSec ?? 0, visibleToSec: sh.visibleToSec ?? null })),
+    ...(activeSceneForObjects?.audioObjects || []).map((a: any) => ({ type: 'audio' as const, id: a.id, name: a.name || 'Audio', keyframes: [], groupId: null, startSec: a.startSec ?? 0, durationSec: a.durationSec ?? null })),
   ];
+
+  // Susun baris timeline: grup (dapat dilipat) + objek anggotanya; objek tanpa
+  // grup tampil sebagai baris biasa.
+  const sceneGroups: any[] = activeSceneForObjects?.groups || [];
+  type TimelineRow =
+    | { kind: 'group'; group: any }
+    | { kind: 'object'; obj: (typeof trackObjects)[number]; indent: boolean };
+  const timelineRows: TimelineRow[] = [];
+  for (const group of sceneGroups) {
+    timelineRows.push({ kind: 'group', group });
+    if (!group.collapsed) {
+      for (const obj of trackObjects) {
+        if (obj.groupId === group.id) {
+          timelineRows.push({ kind: 'object', obj, indent: true });
+        }
+      }
+    }
+  }
+  for (const obj of trackObjects) {
+    if (!obj.groupId || !sceneGroups.some((g) => g.id === obj.groupId)) {
+      timelineRows.push({ kind: 'object', obj, indent: false });
+    }
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 rounded border border-slate-800 bg-[#1E293B] p-3 text-slate-200">
 
@@ -590,6 +822,17 @@ export function TimelinePanel({
                 Tambah Cue
               </button>
             )}
+            {onAddMarkerAtTime && (
+              <button
+                type="button"
+                onClick={() => onAddMarkerAtTime(localTimeSec)}
+                title="Tambah patokan waktu di playhead (M)"
+                className="inline-flex min-h-[28px] items-center gap-1 rounded border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
+              >
+                <Flag className="h-3 w-3" />
+                Patokan
+              </button>
+            )}
             {(selectedLayer || selectedTextId || selectedShapeId) && onAddKeyframeAtCurrent && (
               <button
                 type="button"
@@ -600,10 +843,24 @@ export function TimelinePanel({
                 Keyframe di {localTimeSec.toFixed(1)}s
               </button>
             )}
+            {onToggleAutoKeyframe && (
+              <button
+                type="button"
+                onClick={onToggleAutoKeyframe}
+                title="Saklar auto-keyframe: saat ON, perubahan transform membuat keyframe otomatis di waktu aktif"
+                className={`inline-flex min-h-[28px] items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                  autoKeyframe
+                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                }`}
+              >
+                Auto KF: {autoKeyframe ? 'ON' : 'OFF'}
+              </button>
+            )}
             <div className="ml-1 flex items-center overflow-hidden rounded border border-slate-700 bg-slate-900">
               <button
                 type="button"
-                onClick={() => zoomBy(1 / 1.4)}
+                onClick={() => zoomBy(1 / 1.2)}
                 disabled={pxPerSec <= MIN_PX_PER_SEC}
                 aria-label="Perkecil timeline"
                 className="inline-flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-slate-800 disabled:opacity-30"
@@ -615,7 +872,7 @@ export function TimelinePanel({
               </span>
               <button
                 type="button"
-                onClick={() => zoomBy(1.4)}
+                onClick={() => zoomBy(1.2)}
                 disabled={pxPerSec >= MAX_PX_PER_SEC}
                 aria-label="Perbesar timeline"
                 className="inline-flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-slate-800 disabled:opacity-30"
@@ -636,6 +893,148 @@ export function TimelinePanel({
           </div>
         </div>
 
+        {/* Transport pemutaran adegan + pemutar narasi mandiri */}
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded border border-slate-800 bg-slate-900/60 px-2 py-1.5">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            title={isPlaying ? 'Jeda pemutaran adegan' : 'Putar adegan beserta narasi'}
+            className={`inline-flex min-h-[28px] items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold ${
+              isPlaying
+                ? 'border-indigo-400/60 bg-indigo-500/25 text-indigo-100'
+                : 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+            }`}
+          >
+            {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            {isPlaying ? 'Jeda' : 'Putar'}
+          </button>
+          {onReplayScene && (
+            <button
+              type="button"
+              onClick={onReplayScene}
+              title="Putar ulang adegan dari awal"
+              className="inline-flex min-h-[28px] items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-800"
+            >
+              <RotateCcw className="h-3 w-3" /> Ulang
+            </button>
+          )}
+          <label
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300"
+            title="Mode pengulangan pemutaran"
+          >
+            <Repeat className="h-3 w-3 text-slate-400" />
+            <select
+              value={loopMode}
+              onChange={(e) => onChangeLoopMode(e.target.value as 'off' | 'scene' | 'all')}
+              className="bg-transparent text-[10px] font-semibold text-slate-200 outline-none"
+            >
+              <option value="off" className="bg-slate-900">Tanpa Loop</option>
+              <option value="scene" className="bg-slate-900">Loop Adegan</option>
+              <option value="all" className="bg-slate-900">Loop Semua</option>
+            </select>
+          </label>
+          {onChangePlaybackRate && (
+            <label
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300"
+              title="Kecepatan putar adegan"
+            >
+              <Gauge className="h-3 w-3 text-slate-400" />
+              <select
+                value={String(playbackRate)}
+                onChange={(e) => onChangePlaybackRate(Number(e.target.value))}
+                className="bg-transparent text-[10px] font-semibold text-slate-200 outline-none"
+              >
+                <option value="0.25" className="bg-slate-900">0.25x</option>
+                <option value="0.5" className="bg-slate-900">0.5x</option>
+                <option value="0.75" className="bg-slate-900">0.75x</option>
+                <option value="1" className="bg-slate-900">1x (Normal)</option>
+                <option value="1.25" className="bg-slate-900">1.25x</option>
+                <option value="1.5" className="bg-slate-900">1.5x</option>
+                <option value="2" className="bg-slate-900">2x</option>
+              </select>
+            </label>
+          )}
+          <span className="font-mono text-[10px] tabular-nums text-slate-400">
+            {localTimeSec.toFixed(2)}s / {duration.toFixed(2)}s
+          </span>
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5 border-l border-slate-700 pl-2">
+            <span className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+              Narasi
+            </span>
+            <audio
+              ref={mainNarrationRef}
+              src={activeScene?.audio?.src ?? undefined}
+              loop={narrationLoop}
+              preload="metadata"
+              className="hidden"
+              onPlay={() => setMainNarrationPlaying(true)}
+              onPause={() => setMainNarrationPlaying(false)}
+              onEnded={() => setMainNarrationPlaying(false)}
+            />
+            {activeScene?.audio?.src ? (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleMainNarration}
+                  title={mainNarrationPlaying ? 'Jeda narasi' : 'Putar narasi saja'}
+                  className={`inline-flex min-h-[28px] items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold ${
+                    mainNarrationPlaying
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                  }`}
+                >
+                  {mainNarrationPlaying ? (
+                    <Pause className="h-3 w-3" />
+                  ) : (
+                    <Volume2 className="h-3 w-3" />
+                  )}
+                  {mainNarrationPlaying ? 'Jeda Narasi' : 'Putar Narasi'}
+                </button>
+                <button
+                  type="button"
+                  onClick={replayMainNarration}
+                  title="Putar ulang narasi dari awal"
+                  aria-label="Putar ulang narasi"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNarrationLoop((v) => !v)}
+                  aria-pressed={narrationLoop}
+                  title={narrationLoop ? 'Matikan loop narasi' : 'Loop narasi'}
+                  aria-label="Loop narasi"
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded border ${
+                    narrationLoop
+                      ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                  }`}
+                >
+                  <Repeat className="h-3 w-3" />
+                </button>
+                <select
+                  value={String(narrationRate)}
+                  onChange={(e) => setNarrationRate(Number(e.target.value))}
+                  title="Kecepatan narasi"
+                  aria-label="Kecepatan narasi"
+                  className="min-h-[28px] rounded border border-slate-700 bg-slate-900 px-1.5 text-[10px] font-semibold text-slate-200 outline-none"
+                >
+                  <option value="0.5" className="bg-slate-900">0.5x</option>
+                  <option value="0.75" className="bg-slate-900">0.75x</option>
+                  <option value="1" className="bg-slate-900">1x</option>
+                  <option value="1.25" className="bg-slate-900">1.25x</option>
+                  <option value="1.5" className="bg-slate-900">1.5x</option>
+                  <option value="2" className="bg-slate-900">2x</option>
+                </select>
+              </>
+            ) : (
+              <span className="text-[10px] text-slate-500">Belum ada audio narasi</span>
+            )}
+          </div>
+        </div>
+
         <div ref={containerRef} className="studio-scroll flex min-h-0 flex-1 overflow-auto rounded border border-slate-800 bg-slate-950">
           {/* Track labels */}
           <div className="sticky left-0 z-10 w-24 shrink-0 border-r border-slate-800 bg-slate-900/60">
@@ -645,7 +1044,15 @@ export function TimelinePanel({
             >
               Waktu
             </div>
-            {trackObjects.length === 0 ? (
+            <div
+              className="flex items-center gap-1 border-b border-slate-800 bg-amber-500/5 px-2"
+              style={{ height: MARKER_LANE_HEIGHT }}
+            >
+              <Flag className="h-3 w-3 shrink-0 text-amber-400" />
+              <span className="truncate text-[10px] font-semibold text-amber-200/90">Patokan</span>
+              <span className="ml-auto text-[9px] text-slate-500">{markers.length}</span>
+            </div>
+            {timelineRows.length === 0 ? (
               <div
                 className="flex flex-col justify-center border-b border-slate-800 px-2"
                 style={{ height: LAYER_TRACK_HEIGHT }}
@@ -654,17 +1061,68 @@ export function TimelinePanel({
                 <span className="truncate text-[9px] text-slate-500">Belum ada</span>
               </div>
             ) : (
-              trackObjects.map((obj) => {
+              timelineRows.map((row) => {
+                if (row.kind === 'group') {
+                  const group = row.group;
+                  const collapsed = !!group.collapsed;
+                  const memberCount = trackObjects.filter((o) => o.groupId === group.id).length;
+                  return (
+                    <div
+                      key={`group-${group.id}`}
+                      className="flex w-full items-center gap-1 border-b border-slate-800 bg-slate-900/40 px-2"
+                      style={{ height: LAYER_TRACK_HEIGHT }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onToggleGroupCollapsed?.(group.id)}
+                        className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-slate-700 hover:text-slate-100"
+                        title={collapsed ? 'Bentangkan grup' : 'Ciutkan grup'}
+                      >
+                        {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                      </button>
+                      <span className="truncate text-[10px] font-semibold text-slate-300">
+                        {group.name || 'Grup'}
+                      </span>
+                      <span className="ml-auto text-[9px] text-slate-500">{memberCount}</span>
+                    </div>
+                  );
+                }
+                const obj = row.obj;
+                const indent = row.indent;
                 const selected =
                   (obj.type === 'layer' && selectedLayer?.id === obj.id) ||
                   (obj.type === 'text' && selectedTextId === obj.id) ||
                   (obj.type === 'shape' && selectedShapeId === obj.id);
-                                  return (
+                const rowKey = `${obj.type}-${obj.id}`;
+                return (
                     <div
-                      key={`${obj.type}-${obj.id}`}
+                      key={rowKey}
+                      onDragOver={(e) => {
+                        const source = rowDragRef.current;
+                        if (!source || !onReorderObject) return;
+                        if (source.id === obj.id || source.type !== obj.type) return;
+                        if ((source.groupId ?? null) !== (obj.groupId ?? null)) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        setDropTargetKey(rowKey);
+                      }}
+                      onDragLeave={() =>
+                        setDropTargetKey((prev) => (prev === rowKey ? null : prev))
+                      }
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const source = rowDragRef.current;
+                        rowDragRef.current = null;
+                        setDropTargetKey(null);
+                        if (!source || source.id === obj.id || source.type !== obj.type) return;
+                        if ((source.groupId ?? null) !== (obj.groupId ?? null)) return;
+                        onReorderObject?.(source.type, source.id, obj.id);
+                      }}
                       className={`flex w-full flex-col justify-center border-b border-slate-800 px-2 text-left transition-colors ${
                         selected ? 'bg-indigo-500/15 text-indigo-200' : 'hover:bg-slate-800/60'
-                      }`}
+                      } ${
+                        dropTargetKey === rowKey ? 'ring-1 ring-inset ring-indigo-400/80' : ''
+                      } ${indent ? 'pl-5' : ''}`}
                       style={{ height: LAYER_TRACK_HEIGHT }}
                     >
                       <button
@@ -689,6 +1147,29 @@ export function TimelinePanel({
                         <span className="truncate text-[9px] text-slate-500">{obj.name}</span>
                       </button>
                       <div className="mt-0.5 flex items-center gap-0.5">
+                        {onReorderObject && (
+                          <span
+                            draggable
+                            onDragStart={(e) => {
+                              rowDragRef.current = {
+                                type: obj.type,
+                                id: obj.id,
+                                groupId: obj.groupId ?? null,
+                              };
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', obj.id);
+                              e.stopPropagation();
+                            }}
+                            onDragEnd={() => {
+                              rowDragRef.current = null;
+                              setDropTargetKey(null);
+                            }}
+                            title="Tarik untuk mengurutkan objek"
+                            className="inline-flex h-4 w-4 cursor-grab items-center justify-center rounded text-slate-500 hover:bg-slate-700 hover:text-slate-200 active:cursor-grabbing"
+                          >
+                            <GripVertical className="h-3 w-3" />
+                          </span>
+                        )}
                         {(obj.type === 'layer' || obj.type === 'text' || obj.type === 'shape') && (() => {
                           const src: any = obj.type === 'layer' ? activeSceneForObjects?.layers?.find((l: any) => l.id === obj.id) : activeSceneForObjects?.textOverlays?.find((t: any) => t.id === obj.id);
                           const hidden = obj.type === 'layer' ? src?.visible === false : src?.enabled === false;
@@ -813,8 +1294,73 @@ export function TimelinePanel({
                   })()}
               </div>
 
+              {/* Marker lane: buat/geser patokan waktu */}
+              <div
+                onPointerDown={beginScrub}
+                onDoubleClick={(e) => {
+                  if (!onAddMarkerAtTime) return;
+                  e.preventDefault();
+                  const t = roundTime(
+                    clamp(getTimeFromClientX(e.clientX), 0, duration),
+                    0.05
+                  );
+                  onScrubLocal(t);
+                  onAddMarkerAtTime(t);
+                }}
+                className="relative border-b border-slate-800 bg-amber-500/[0.04]"
+                style={{ height: MARKER_LANE_HEIGHT }}
+                title="Klik untuk pindah waktu · klik dua kali untuk membuat patokan · geser untuk mengubah waktu · klik dua kali penanda untuk mengedit"
+              >
+                {markers.length === 0 && (
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-amber-200/40">
+                    Tekan M saat narasi berjalan untuk menandai momentum
+                  </span>
+                )}
+                {markers.map((marker) => (
+                  <button
+                    key={marker.id}
+                    type="button"
+                    data-marker-id={marker.id}
+                    style={{
+                      left: `${marker.timeSec * pxPerSec}px`,
+                      color: marker.color,
+                      borderLeftColor: marker.color,
+                    }}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      dragStartXRef.current = e.clientX;
+                      dragMovedRef.current = false;
+                      onScrubLocal(clamp(marker.timeSec, 0, duration));
+                      dragRef.current = { kind: 'marker', markerId: marker.id };
+                    }}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setMarkerEditor({
+                        id: marker.id,
+                        label: marker.label,
+                        timeSec: marker.timeSec,
+                        color: marker.color,
+                      });
+                    }}
+                    title={`${marker.label} · ${marker.timeSec.toFixed(2)}s`}
+                    className={`absolute top-1 z-10 flex h-[22px] max-w-[150px] touch-none items-center gap-1 overflow-hidden rounded-r border-l-2 bg-slate-900/90 pl-1.5 pr-1.5 text-left text-[9px] font-semibold hover:bg-slate-800 ${
+                      snapMarkerId === marker.id ? 'ring-1 ring-white/70' : ''
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: marker.color }}
+                    />
+                    <span className="truncate">{marker.label}</span>
+                  </button>
+                ))}
+              </div>
+
               {/* Object keyframe tracks */}
-              {trackObjects.length === 0 ? (
+              {timelineRows.length === 0 ? (
                 <div
                   className="relative cursor-ew-resize border-b border-slate-800 bg-slate-950/70"
                   style={{ height: LAYER_TRACK_HEIGHT }}
@@ -826,7 +1372,66 @@ export function TimelinePanel({
                   </span>
                 </div>
               ) : (
-                trackObjects.map((obj) => {
+                timelineRows.map((row) => {
+                  if (row.kind === 'group') {
+                    const group = row.group;
+                    const memberObjs = trackObjects.filter((o) => o.groupId === group.id);
+                    const groupKfTimes = Array.from(
+                      new Set(memberObjs.flatMap((o) => (o.keyframes || []).map((k: any) => k.time)))
+                    ).sort((a: number, b: number) => a - b);
+                    return (
+                      <div
+                        key={`group-${group.id}`}
+                        onPointerDown={beginScrub}
+                        onDoubleClick={(e) => {
+                          if (!onAddGroupKeyframeAtTime) return;
+                          e.preventDefault();
+                          const t = clamp(snapDragTime(getTimeFromClientX(e.clientX), false), 0, duration);
+                          onScrubLocal(t);
+                          onAddGroupKeyframeAtTime(group.id, t);
+                        }}
+                        className="relative cursor-ew-resize border-b border-slate-800 bg-slate-900/40"
+                        style={{ height: LAYER_TRACK_HEIGHT }}
+                        title="Klik untuk pindah waktu · klik dua kali untuk menambah keyframe grup"
+                      >
+                        {rulerLine}
+                        {groupKfTimes.map((t: number) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onSelectKeyframe({ id: `group-${group.id}-${t}`, time: t } as any);
+                              onScrubLocal(clamp(t, 0, duration));
+                              onSelectGroupId?.(group.id);
+                              onKeyframeSelect?.();
+                              if (onUpdateGroupKeyframeTime) {
+                                dragRef.current = {
+                                  kind: 'group-keyframe',
+                                  groupId: group.id,
+                                  time: t,
+                                  current: t,
+                                } as any;
+                              }
+                            }}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              if (groupKfTimes.length > 1) {
+                                onDeleteGroupKeyframeAtTime?.(group.id, t);
+                              }
+                            }}
+                            data-keyframe-id={`group-${group.id}-${t}`}
+                            style={{ left: `${t * pxPerSec}px` }}
+                            title={`Keyframe grup t=${t.toFixed(2)}s`}
+                            className="absolute top-1/2 z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 touch-none border border-indigo-300 bg-[#4F46E5] hover:scale-125"
+                          />
+                        ))}
+                      </div>
+                    );
+                  }
+                  const obj = row.obj;
                   const isKeyframeable =
                     obj.type === 'layer' || obj.type === 'text' || obj.type === 'shape';
                   const isSelected =
@@ -846,7 +1451,7 @@ export function TimelinePanel({
                       onDoubleClick={(e) => {
                         if (!isKeyframeable || !onAddKeyframeAtTime) return;
                         e.preventDefault();
-                        const t = clamp(getTimeFromClientX(e.clientX, 0.05), 0, duration);
+                        const t = clamp(snapDragTime(getTimeFromClientX(e.clientX), false), 0, duration);
                         onScrubLocal(t);
                         onAddKeyframeAtTime(obj.id, t);
                       }}
@@ -981,24 +1586,34 @@ export function TimelinePanel({
                               <button
                                 key={kf.id}
                                 type="button"
-                                onPointerDown={(e) => {
-                                  e.preventDefault();
+                                                                  onPointerDown={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    onSelectKeyframe(kf);
+                                    onScrubLocal(clamp(kf.time, 0, duration));
+                                    if (obj.type === 'layer') onSelectLayerId?.(obj.id);
+                                    if (obj.type === 'text') onSelectTextId?.(obj.id);
+                                    if (obj.type === 'shape') onSelectShapeId?.(obj.id);
+                                    onKeyframeSelect?.();
+                                    if (onUpdateKeyframeTime) {
+                                      dragRef.current = {
+                                        kind: 'keyframe',
+                                        layerId: obj.id,
+                                        keyframeId: kf.id,
+                                      };
+                                    }
+                                  }}
+                                onDoubleClick={(e) => {
                                   e.stopPropagation();
-                                  onSelectKeyframe(kf);
-                                  onScrubLocal(clamp(kf.time, 0, duration));
-                                  if (onUpdateKeyframeTime) {
-                                    dragRef.current = {
-                                      kind: 'keyframe',
-                                      layerId: obj.id,
-                                      keyframeId: kf.id,
-                                    };
+                                  e.preventDefault();
+                                  if ((obj.keyframes || []).length > 1) {
+                                    onDeleteKeyframe(kf.id);
                                   }
                                 }}
-                                onDoubleClick={(e) => e.stopPropagation()}
                                 data-keyframe-id={kf.id}
                                 style={{ left: `${kf.time * pxPerSec}px` }}
                                 title={`Keyframe t=${kf.time.toFixed(2)}s · X ${kf.x.toFixed(1)}% · Y ${kf.y.toFixed(1)}% · Skala ${kf.scale.toFixed(2)}x`}
-                                className={`absolute top-1/2 z-10 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rotate-45 touch-none border transition-transform ${
+                                className={`absolute top-1/2 z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 touch-none border transition-transform ${
                                   isKfSelected
                                     ? 'scale-125 border-white bg-indigo-400'
                                     : 'border-indigo-300 bg-[#4F46E5] hover:scale-125'
@@ -1019,7 +1634,7 @@ export function TimelinePanel({
                   if (!onUpdateSubtitleCues) return;
                   e.preventDefault();
                   openNewCueEditor(
-                    clamp(getTimeFromClientX(e.clientX, 0.05), 0, duration)
+                    clamp(snapDragTime(getTimeFromClientX(e.clientX), false), 0, duration)
                   );
                 }}
                 className="relative cursor-ew-resize bg-slate-950/70"
@@ -1108,6 +1723,20 @@ export function TimelinePanel({
                 )}
               </div>
 
+              {/* Garis vertikal patokan */}
+              {markers.map((marker) => (
+                <div
+                  key={`marker-line-${marker.id}`}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 bottom-0 z-[6] border-l border-dashed"
+                  style={{
+                    left: `${marker.timeSec * pxPerSec}px`,
+                    borderLeftColor: marker.color,
+                    opacity: snapMarkerId === marker.id ? 1 : 0.45,
+                  }}
+                />
+              ))}
+
               {/* Playhead */}
               <div
                 aria-hidden="true"
@@ -1126,35 +1755,203 @@ export function TimelinePanel({
             Klik/geser penggaris untuk playhead · tarik diamond untuk waktu objek ·{' '}
             <strong className="font-semibold text-slate-300">klik blok cue untuk popup edit</strong>{' '}
             (tambah/hapus di dalamnya) · tarik blok atau tepinya untuk timing · tahan{' '}
-            <kbd className="rounded border border-slate-700 px-1">Alt</kbd> untuk snap 0.01s.
+            <kbd className="rounded border border-slate-700 px-1">Alt</kbd> untuk snap 0.01s · tekan{' '}
+            <kbd className="rounded border border-slate-700 px-1">M</kbd> untuk menambah patokan di playhead.
           </span>
           <div className="flex items-center gap-2">
-            {selectedLayer && (
-              <>
-                <button
-                  type="button"
-                  onClick={onResetKeyframes}
-                  title="Reset semua keyframe layer ini ke posisi awal"
-                  className="inline-flex min-h-[28px] items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-slate-500 hover:text-slate-100"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Reset
-                </button>
-                {selectedKeyframeId && selectedLayer.keyframes.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteKeyframe(selectedKeyframeId)}
-                    aria-label="Hapus keyframe terpilih"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 text-slate-400 hover:border-red-500 hover:text-red-400"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </>
-            )}
+            {(() => {
+              const selectedTrack = trackObjects.find(
+                (o) =>
+                  (o.type === 'layer' && selectedLayer?.id === o.id) ||
+                  (o.type === 'text' && selectedTextId === o.id) ||
+                  (o.type === 'shape' && selectedShapeId === o.id)
+              );
+              const canReset = selectedTrack && (selectedTrack.type === 'layer' || selectedTrack.type === 'text' || selectedTrack.type === 'shape');
+              const canDeleteKf =
+                !!selectedTrack &&
+                !!selectedKeyframeId &&
+                (selectedTrack.type === 'layer' || selectedTrack.type === 'text' || selectedTrack.type === 'shape') &&
+                selectedTrack.keyframes.some((k: any) => k.id === selectedKeyframeId) &&
+                selectedTrack.keyframes.length > 1;
+              if (!canReset) return null;
+              return (
+                <>
+                  {selectedTrack.type === 'layer' && (
+                    <button
+                      type="button"
+                      onClick={onResetKeyframes}
+                      title="Reset semua keyframe objek ini ke posisi awal"
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-slate-500 hover:text-slate-100"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Reset
+                    </button>
+                  )}
+                  {selectedTrack.keyframes.length > 0 && onClearKeyframes && (
+                    <button
+                      type="button"
+                      onClick={onClearKeyframes}
+                      title="Ratakan animasi objek ini menjadi 1 keyframe di posisi saat ini"
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded border border-red-800 bg-red-950/40 px-2 py-0.5 text-[10px] font-medium text-red-300 hover:border-red-500 hover:text-red-200"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      1 Keyframe
+                    </button>
+                  )}
+                  {canDeleteKf && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteKeyframe(selectedKeyframeId!)}
+                      aria-label="Hapus keyframe terpilih"
+                      title="Hapus titik keyframe terpilih"
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-red-500 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Hapus Keyframe
+                    </button>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>
+      {markerEditor &&
+        createPortal(
+          <div
+            role="presentation"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setMarkerEditor(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Edit patokan waktu"
+              className="w-full max-w-xs rounded-lg border border-slate-700 bg-[#1E293B] p-4 text-slate-100 shadow-2xl"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold">Edit Patokan</p>
+                  <p className="mt-0.5 text-[10px] text-slate-400">
+                    {activeScene?.title ?? 'Adegan'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMarkerEditor(null)}
+                  aria-label="Tutup editor patokan"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <label htmlFor="marker-label" className="mb-1 block text-[10px] text-slate-400">
+                Nama patokan
+              </label>
+              <input
+                id="marker-label"
+                autoFocus
+                value={markerEditor.label}
+                maxLength={80}
+                onChange={(e) =>
+                  setMarkerEditor((ed) => (ed ? { ...ed, label: e.target.value } : ed))
+                }
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-amber-500/70"
+              />
+
+              <label htmlFor="marker-time" className="mb-1 mt-3 block text-[10px] text-slate-400">
+                Waktu (detik)
+              </label>
+              <input
+                id="marker-time"
+                type="number"
+                min={0}
+                max={duration}
+                step={0.01}
+                value={Number(markerEditor.timeSec.toFixed(2))}
+                onChange={(e) =>
+                  setMarkerEditor((ed) =>
+                    ed ? { ...ed, timeSec: Number(e.target.value) || 0 } : ed
+                  )
+                }
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs tabular-nums text-slate-100 outline-none focus:border-amber-500/70"
+              />
+
+              <span className="mb-1 mt-3 block text-[10px] text-slate-400">Warna</span>
+              <div className="flex items-center gap-1.5">
+                {MARKER_COLOR_OPTIONS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() =>
+                      setMarkerEditor((ed) => (ed ? { ...ed, color } : ed))
+                    }
+                    aria-label={`Warna ${color}`}
+                    className={`h-6 w-6 rounded-full border-2 ${
+                      markerEditor.color.toLowerCase() === color.toLowerCase()
+                        ? 'border-white'
+                        : 'border-transparent'
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={markerEditor.color}
+                  onChange={(e) =>
+                    setMarkerEditor((ed) => (ed ? { ...ed, color: e.target.value } : ed))
+                  }
+                  aria-label="Warna kustom"
+                  className="ml-auto h-6 w-8 cursor-pointer rounded border border-slate-700 bg-slate-900"
+                />
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteMarker?.(markerEditor.id);
+                    setMarkerEditor(null);
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-red-900/70 bg-red-950/40 px-2.5 text-[11px] font-semibold text-red-300 hover:bg-red-950/70"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Hapus
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMarkerEditor(null)}
+                    className="min-h-[32px] rounded border border-slate-700 px-3 text-[11px] text-slate-300 hover:bg-slate-800"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateMarker?.(markerEditor.id, {
+                        label: markerEditor.label.trim() || 'Patokan',
+                        timeSec:
+                          Math.round(
+                            Math.max(0, Math.min(duration, markerEditor.timeSec)) * 100
+                          ) / 100,
+                        color: markerEditor.color,
+                      });
+                      setMarkerEditor(null);
+                    }}
+                    className="min-h-[32px] rounded bg-[#4F46E5] px-3 text-[11px] font-semibold text-white hover:bg-[#3730A3]"
+                  >
+                    Simpan
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
       {cueEditor &&
         createPortal(
         <div
