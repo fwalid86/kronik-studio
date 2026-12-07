@@ -72,6 +72,7 @@ interface StageViewportProps {
   onSelectText: (textId: string) => void;
   onSelectShape?: (shapeId: string) => void;
   onSelectSubtitle?: () => void;
+  onClearSelection?: () => void;
   onDragLayerPosition: (layerId: string, xPct: number, yPct: number) => void;
   onDragTextPosition: (textId: string, xPct: number, yPct: number) => void;
   onDragShapePosition?: (shapeId: string, xPct: number, yPct: number) => void;
@@ -146,6 +147,7 @@ export function StageViewport({
   onSelectText,
   onSelectShape,
   onSelectSubtitle,
+  onClearSelection,
   onDragLayerPosition,
   onDragTextPosition,
   onDragShapePosition,
@@ -1946,6 +1948,9 @@ export function StageViewport({
     >
       <div
         ref={containerRef}
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget) onClearSelection?.();
+        }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerLeave}

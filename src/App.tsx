@@ -4465,6 +4465,14 @@ export default function App() {
                 setSelectedShapeId(null);
                             setActiveTab('subtitle');
               }}
+              onClearSelection={() => {
+                setMultiSelection([]);
+                setSelectedLayerId(null);
+                setSelectedTextId(null);
+                setSelectedAudioId(null);
+                setSelectedShapeId(null);
+                setSelectedGroupId(null);
+              }}
               onDragShapePosition={(shapeId, xPct, yPct) => {
                 const shape = (activeScene?.shapes || []).find((s) => s.id === shapeId);
                 if (shape?.keyframes && shape.keyframes.length > 0) {

@@ -206,21 +206,19 @@ export function TimelinePanel({
     return () => observer.disconnect();
   }, []);
 
-  // Jaga playhead tetap terlihat: saat playhead bergerak (putar/scrub) melewati
-  // batas viewport, gulir timeline otomatis; tidak mengganggu scroll manual
-  // karena hanya bereaksi terhadap perubahan waktu, bukan scroll.
+  // Jaga playhead tetap terlihat: gulir timeline otomatis saat playhead mendekati
+  // tepi kanan/kiri viewport (bukan hanya saat sudah di ujung paling akhir).
+  // Hanya bereaksi terhadap perubahan waktu, jadi scroll manual tidak dilawan.
   useEffect(() => {
     const container = containerRef.current;
     const content = scrollRef.current;
     if (!container || !content) return;
     const offset = content.offsetLeft;
     const playheadX = offset + localTimeRef.current * pxPerSec;
-    const padding = 90;
-    if (
-      playheadX < container.scrollLeft + padding ||
-      playheadX > container.scrollLeft + container.clientWidth - padding
-    ) {
-      container.scrollLeft = Math.max(0, playheadX - container.clientWidth / 2);
+    const leftBound = container.scrollLeft + 90;
+    const rightBound = container.scrollLeft + container.clientWidth * 0.72;
+    if (playheadX < leftBound || playheadX > rightBound) {
+      container.scrollLeft = Math.max(0, playheadX - container.clientWidth * 0.3);
     }
   }, [localTimeSec, pxPerSec]);
 
