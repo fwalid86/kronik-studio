@@ -55,6 +55,10 @@ interface SceneRailProps {
   onDeleteObjectTemplate?: (templateId: string) => void;
   onRenameObjectTemplate?: (templateId: string, name: string) => void;
   onUpdateSubtitleCues?: (sceneIdx: number, cues: Array<{ id: string; start: number; end: number; text: string }>) => void;
+  railTab?: 'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle';
+  onRailTabChange?: (tab: 'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle') => void;
+  onJumpToSubtitleCue?: (sceneIdx: number, startSec: number) => void;
+  onAddSubtitleCue?: (sceneIdx: number) => void;
   onSelectTitleCardInScene?: (sceneIdx: number) => void;
   onAddScene: () => void;
   onDuplicateScene: (idx: number) => void;
@@ -111,6 +115,10 @@ export function SceneRail({
   onDeleteObjectTemplate,
   onRenameObjectTemplate,
   onUpdateSubtitleCues,
+  railTab,
+  onRailTabChange,
+  onJumpToSubtitleCue,
+  onAddSubtitleCue,
   onSelectTitleCardInScene,
   onAddScene,
   onDuplicateScene,
@@ -137,7 +145,13 @@ export function SceneRail({
   const objectTargetSceneRef = useRef<number | null>(null);
   const audioFileRef = useRef<HTMLInputElement | null>(null);
   const audioTargetSceneRef = useRef<number | null>(null);
-  const [tab, setTab] = useState<'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle'>('scenes');
+  const [tab, setTab] = useState<'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle'>(railTab ?? 'scenes');
+  useEffect(() => {
+    if (railTab) setTab(railTab);
+  }, [railTab]);
+  useEffect(() => {
+    onRailTabChange?.(tab);
+  }, [tab, onRailTabChange]);
   const [expandedScenes, setExpandedScenes] = useState<Set<number>>(
     () => new Set([activeSceneIndex])
   );
@@ -1210,9 +1224,18 @@ export function SceneRail({
 
       {tab === 'subtitle' && (
         <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
-          <p className="text-[11px] text-slate-400">
-            Edit cue subtitle untuk adegan aktif. Klik cue untuk mengubah teks/waktu.
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-400">
+              Edit cue subtitle untuk adegan aktif.
+            </p>
+            <button
+              type="button"
+              onClick={() => onAddSubtitleCue?.(activeSceneIndex)}
+              className="rounded border border-indigo-700 bg-indigo-600/20 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-600/30"
+            >
+              + Tambah cue
+            </button>
+          </div>
           {(() => {
             const scene = scenes[activeSceneIndex];
             const cues = (scene?.subtitle?.cues || []) as Array<{ id: string; start: number; end: number; text: string }>;
@@ -1229,6 +1252,14 @@ export function SceneRail({
                         <span className="font-mono">{cue.start.toFixed(2)}s</span>
                         <span>–</span>
                         <span className="font-mono">{cue.end.toFixed(2)}s</span>
+                        <button
+                          type="button"
+                          onClick={() => onJumpToSubtitleCue?.(activeSceneIndex, cue.start)}
+                          className="ml-auto rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                          title="Lompat ke posisi cue"
+                        >
+                          Ke posisi
+                        </button>
                       </div>
                       <textarea
                         rows={2}

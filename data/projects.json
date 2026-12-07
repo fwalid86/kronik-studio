@@ -10,7 +10,7 @@
       "autoFitSceneDuration": true
     },
     "createdAt": "2026-12-06T07:00:00.000Z",
-    "updatedAt": "2026-12-07T07:17:46.051Z",
+    "updatedAt": "2026-12-07T07:29:58.933Z",
     "comicStylePrompt": "Dokumenter sejarah sinematik berkualitas tinggi, realistis, atmosfer misterius dan megah, fotografi dokumenter National Geographic, lanskap Papua yang autentik, pegunungan berkabut, hutan hujan tropis, artefak arkeologi, perkampungan tradisional, kapal penjelajah kuno, arsip sejarah, pencahayaan dramatis, detail tekstur tinggi, warna natural dengan grading teal gelap dan warm golden highlights, komposisi vertikal 9:16, subjek utama berada di area tengah dengan ruang aman untuk subtitle, tanpa teks, tanpa watermark, tanpa elemen kartun, tanpa ilustrasi fantasi.",
     "aiImageProvider": "placeholder",
     "scenes": [
@@ -99,14 +99,14 @@
             },
             {
               "id": "cue-1796624574942",
-              "start": 1.97,
-              "end": 3.25,
+              "start": 2.05,
+              "end": 3.13,
               "text": "dengan pegunungan tertinggi"
             },
             {
               "id": "cue-1796624579046",
-              "start": 3.48,
-              "end": 5.48,
+              "start": 3.23,
+              "end": 5.23,
               "text": "di kawasan tropis"
             },
             {

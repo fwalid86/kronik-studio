@@ -108,14 +108,14 @@ const CENTER_SPAN_CLASSES: Record<number, string> = {
 const PANEL_STORAGE_KEY = 'kronik-studio:panels';
 const LAYOUT_STORAGE_KEY = 'kronik-studio:layout';
 
-type StudioLayoutMode = 'default' | 'canvas-left';
+type StudioLayoutMode = 'default' | 'canvas-left' | 'subtitle';
 
 /** Baca pilihan layout aplikasi terakhir dari localStorage. */
 function readLayoutMode(): StudioLayoutMode {
   try {
-    return window.localStorage.getItem(LAYOUT_STORAGE_KEY) === 'canvas-left'
-      ? 'canvas-left'
-      : 'default';
+    const v = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (v === 'canvas-left' || v === 'subtitle') return v;
+    return 'default';
   } catch {
     return 'default';
   }
@@ -265,6 +265,7 @@ export default function App() {
 
   const [savedPanelState] = useState(readPanelState);
   const [leftCollapsed, setLeftCollapsed] = useState(savedPanelState.left);
+  const [sceneRailTab, setSceneRailTab] = useState<'scenes' | 'narration' | 'assets' | 'templates' | 'subtitle'>('scenes');
   const [rightCollapsed, setRightCollapsed] = useState(savedPanelState.right);
   const [saveFlash, setSaveFlash] = useState(false);
   const [dockHeight, setDockHeight] = useState(300);
@@ -272,6 +273,7 @@ export default function App() {
   const [timelineFullscreen, setTimelineFullscreen] = useState(false);
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [layoutMode, setLayoutMode] = useState<StudioLayoutMode>(readLayoutMode);
+  const [layoutBeforeSubtitle, setLayoutBeforeSubtitle] = useState<StudioLayoutMode>('default');
   const dockRef = useRef<HTMLDivElement | null>(null);
   const [projectModalSection, setProjectModalSection] = useState<'list' | 'create'>(
     'list'
@@ -297,6 +299,19 @@ export default function App() {
       /* localStorage bisa diblokir (mode privat) — layout tetap berfungsi. */
     }
   }, [layoutMode]);
+
+  const enterSubtitleWorkspace = useCallback(() => {
+    setLayoutBeforeSubtitle(layoutMode === 'subtitle' ? 'default' : layoutMode);
+    setLayoutMode('subtitle');
+    setActiveTab('subtitle');
+    setLeftCollapsed(false);
+    setRightCollapsed(false);
+    setSceneRailTab('subtitle');
+  }, [layoutMode]);
+
+  const exitSubtitleWorkspace = useCallback(() => {
+    setLayoutMode(layoutBeforeSubtitle === 'subtitle' ? 'default' : layoutBeforeSubtitle);
+  }, [layoutBeforeSubtitle]);
 
   // Kolom editor tengah melebar otomatis saat panel samping ditutup (grid 12 kolom).
   const leftSpan = leftCollapsed ? 0 : 3;
@@ -2795,6 +2810,44 @@ export default function App() {
     }));
   };
 
+  const handleJumpToSubtitleCue = useCallback(
+    (sceneIdx: number, startSec: number) => {
+      const sp = spans.find((s) => s.sceneIndex === sceneIdx);
+      if (!sp) return;
+      handleScrubGlobal(sp.startSec + Math.max(0, startSec));
+    },
+    [spans]
+  );
+
+  const handleAddSubtitleCue = useCallback(
+    (sceneIdx: number) => {
+      const sc = activeProject.scenes[sceneIdx];
+      if (!sc) return;
+      const span = spans.find((s) => s.sceneIndex === sceneIdx);
+      const base = span ? Math.max(0, globalTimeSec - span.startSec) : 0;
+      const start = Math.round(base * 10) / 10;
+      const newCue = { id: `cue-${Date.now()}`, start, end: start + 2, text: '' };
+      const cues = [...(sc.subtitle?.cues || []), newCue];
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((s, i) =>
+          i === sceneIdx
+            ? {
+                ...s,
+                subtitle: {
+                  ...s.subtitle,
+                  timelineMode: 'manual',
+                  cues,
+                },
+              }
+            : s
+        ),
+      }));
+      if (sceneIdx !== activeSceneIndex) setActiveSceneIndex(sceneIdx);
+    },
+    [activeProject, spans, globalTimeSec, activeSceneIndex]
+  );
+
   const handleApplySubtitleGlobal = () => {
     if (!activeScene) return;
     const src = activeScene.subtitle;
@@ -4200,6 +4253,10 @@ export default function App() {
               onDeleteObjectTemplate={handleDeleteObjectTemplate}
               onRenameObjectTemplate={handleRenameObjectTemplate}
               onUpdateSubtitleCues={handleUpdateSubtitleCuesInScene}
+              railTab={sceneRailTab}
+              onRailTabChange={setSceneRailTab}
+              onJumpToSubtitleCue={handleJumpToSubtitleCue}
+              onAddSubtitleCue={handleAddSubtitleCue}
               onAddGroupInScene={handleAddGroup}
               onToggleGroupCollapsed={(groupId) => {
                 const group = (activeProject.scenes[activeSceneIndex]?.groups || []).find(
@@ -4785,10 +4842,13 @@ export default function App() {
                 Tampilan
               </button>
               {openTopMenu === 'tampilan' && (
-                <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-52 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
+                <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-56 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
                   <button type="button" role="menuitem" onClick={() => { updateActiveProject((p) => ({ ...p, aspectRatio: p.aspectRatio === '9:16' ? '16:9' : '9:16' })); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">Rasio: {activeProject.aspectRatio}</button>
                   <button type="button" role="menuitem" onClick={() => { setLeftCollapsed((v) => !v); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">Panel Adegan</button>
-                  <button type="button" role="menuitem" onClick={() => { setLayoutMode((mode) => (mode === 'canvas-left' ? 'default' : 'canvas-left')); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">{layoutMode === 'canvas-left' ? 'Layout Default' : 'Layout 2 Kolom'}</button>
+                  <div className="my-1 border-t border-slate-800" />
+                  <button type="button" role="menuitem" onClick={() => { setLayoutMode('default'); setOpenTopMenu(null); }} className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-slate-800 ${layoutMode === 'default' ? 'text-indigo-300' : 'text-slate-200'}`}>Layout Default</button>
+                  <button type="button" role="menuitem" onClick={() => { setLayoutMode('canvas-left'); setOpenTopMenu(null); }} className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-slate-800 ${layoutMode === 'canvas-left' ? 'text-indigo-300' : 'text-slate-200'}`}>Layout 2 Kolom</button>
+                  <button type="button" role="menuitem" onClick={() => { if (layoutMode === 'subtitle') exitSubtitleWorkspace(); else enterSubtitleWorkspace(); setOpenTopMenu(null); }} className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-slate-800 ${layoutMode === 'subtitle' ? 'text-indigo-300' : 'text-slate-200'}`}>{layoutMode === 'subtitle' ? '✓ Workspace Subtitle (aktif)' : 'Workspace Subtitle'}</button>
                 </div>
               )}
             </div>
@@ -4853,25 +4913,20 @@ export default function App() {
             <div className="ml-2 flex shrink-0 items-center gap-1.5 border-l border-slate-800 pl-2">
               <button
                 type="button"
-                onClick={() =>
-                  setLayoutMode((mode) =>
-                    mode === 'canvas-left' ? 'default' : 'canvas-left'
-                  )
-                }
-                aria-pressed={layoutMode === 'canvas-left'}
-                title={
-                  layoutMode === 'canvas-left'
-                    ? 'Kembali ke layout default (3 kolom + timeline bawah)'
-                    : 'Layout 2 kolom: canvas kiri penuh, panel lain di kanan'
-                }
+                onClick={() => {
+                  if (layoutMode === 'subtitle') exitSubtitleWorkspace();
+                  else enterSubtitleWorkspace();
+                }}
+                aria-pressed={layoutMode === 'subtitle'}
+                title={layoutMode === 'subtitle' ? 'Keluar dari workspace subtitle' : 'Buka workspace editing subtitle'}
                 className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[11px] font-semibold transition-colors ${
-                  layoutMode === 'canvas-left'
+                  layoutMode === 'subtitle'
                     ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20'
                     : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-indigo-300'
                 }`}
               >
-                <PanelLeftOpen className="h-3.5 w-3.5" />
-                <span>{layoutMode === 'canvas-left' ? '2 Kolom' : 'Layout'}</span>
+                <FileText className="h-3.5 w-3.5" />
+                <span>{layoutMode === 'subtitle' ? 'Subtitle' : 'Subtitle'}</span>
               </button>
               <button
                 type="button"
@@ -4993,7 +5048,7 @@ export default function App() {
       {/* Main 3-Column Motion-Comic Maker Workspace */}
       <main
         className={
-          layoutMode === 'canvas-left'
+          (layoutMode === 'canvas-left' || layoutMode === 'subtitle')
             ? 'relative flex w-full min-h-0 flex-1 flex-col gap-3 px-3 py-2 lg:flex-row'
             : 'relative flex w-full min-h-0 flex-1 flex-col px-4 py-4 sm:px-6'
         }
@@ -5009,7 +5064,7 @@ export default function App() {
             <PanelLeftOpen className="h-4 w-4" />
           </button>
         )}
-        {layoutMode === 'canvas-left' ? (
+        {(layoutMode === 'canvas-left' || layoutMode === 'subtitle') ? (
             <>
               <div
                 className={`flex min-h-0 min-w-0 flex-1 flex-col p-2 lg:h-full lg:flex-none lg:max-w-[calc(100%-360px)] ${
