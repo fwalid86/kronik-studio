@@ -523,7 +523,14 @@ export function TimelinePanel({
   const fitToWidth = () => {
     if (viewportWidth <= 0) return;
     userZoomedRef.current = false;
-    setPxPerSec(clamp(viewportWidth / duration, MIN_PX_PER_SEC, MAX_PX_PER_SEC));
+    const next = clamp(viewportWidth / duration, MIN_PX_PER_SEC, MAX_PX_PER_SEC);
+    setPxPerSec(next);
+    const container = containerRef.current;
+    const content = scrollRef.current;
+    if (container && content) {
+      const playheadX = content.offsetLeft + localTimeRef.current * next;
+      container.scrollLeft = Math.max(0, playheadX - container.clientWidth * 0.3);
+    }
   };
 
   const rulerLine = (
