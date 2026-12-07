@@ -1,0 +1,477 @@
+import type {
+  AtmosphereType,
+  ComicProject,
+  ComicScene,
+  LayerMotionPreset,
+  SceneMarker,
+  SceneShotPlan,
+  SceneTransitionMode,
+  SubtitleConfig,
+} from './comicTypes.ts';
+
+/** Warna patokan mengikuti siklus yang dipakai timeline. */
+export const BLUEPRINT_MARKER_COLORS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA'];
+
+const FALLBACK_SCENE_DURATION_SEC = 7;
+const MIN_CUE_DURATION_SEC = 0.1;
+
+export interface BlueprintSubtitleLine {
+  text?: string;
+  start?: string | number;
+  end?: string | number;
+}
+
+export interface BlueprintShot {
+  shot_id?: string | number;
+  start?: string | number;
+  end?: string | number;
+  duration?: number;
+  narration?: string;
+  visual_description?: string;
+  visual_type?: string;
+  camera_movement?: string;
+  transition_out?: string;
+  subtitles?: BlueprintSubtitleLine[];
+}
+
+export interface BlueprintScene {
+  scene_id?: string | number;
+  scene_title?: string;
+  start?: string | number;
+  end?: string | number;
+  duration?: number;
+  purpose?: string;
+  shots?: BlueprintShot[];
+}
+
+export interface BlueprintSubtitleSettings {
+  max_words_per_segment?: number;
+  max_lines?: number;
+  font_style?: string;
+  font_size?: string;
+  text_alignment?: string;
+  text_color?: string;
+  background?: string;
+}
+
+export interface StoryBlueprint {
+  project?: {
+    title?: string;
+    category?: string;
+    language?: string;
+    aspect_ratio?: string;
+    visual_style?: string;
+    narration_style?: string;
+    total_duration_seconds?: number;
+  };
+  subtitle_settings?: BlueprintSubtitleSettings;
+  scenes?: BlueprintScene[];
+}
+
+interface DraftCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+const VISUAL_TYPE_LABELS: Record<string, string> = {
+  animated_map: 'Peta animasi',
+  historical_map: 'Peta sejarah',
+  historical_map_animation: 'Peta sejarah animasi',
+  animated_historical_map: 'Peta sejarah animasi',
+  historical_illustration_and_map: 'Ilustrasi & peta',
+  historical_illustration: 'Ilustrasi sejarah',
+  archival_photography: 'Foto arsip',
+  archival_photography_or_reconstruction: 'Arsip / rekonstruksi',
+  archival_documentary: 'Arsip dokumenter',
+  historical_reconstruction: 'Rekonstruksi sejarah',
+  documentary_photography: 'Foto dokumenter',
+  cinematic_photography: 'Sinematik',
+  cinematic_documentary: 'Dokumenter sinematik',
+};
+
+/**
+ * Naskah produksi dikenali dari `scenes[].shots` dan tidak memiliki `layers`
+ * (proyek hasil ekspor selalu punya `layers`, walau kosong).
+ */
+export function isStoryBlueprint(value: unknown): value is StoryBlueprint {
+  if (!value || typeof value !== 'object') return false;
+  const scenes = (value as { scenes?: unknown }).scenes;
+  if (!Array.isArray(scenes) || scenes.length === 0) return false;
+  let hasShots = false;
+  let looksLikeProject = false;
+  for (const scene of scenes) {
+    if (!scene || typeof scene !== 'object') continue;
+    const record = scene as Record<string, unknown>;
+    if (Array.isArray(record.shots) && record.shots.length > 0) hasShots = true;
+    if (Array.isArray(record.layers)) looksLikeProject = true;
+  }
+  return hasShots && !looksLikeProject;
+}
+
+/** Menerima angka detik atau string "mm:ss", "mm:ss.s", "hh:mm:ss". */
+export function parseTimecode(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+  const raw = value.trim().replace(',', '.');
+  if (!raw) return null;
+  const parts = raw.split(':');
+  if (parts.length === 0 || parts.length > 3) return null;
+  let total = 0;
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
+    total = total * 60 + Number(trimmed);
+  }
+  return total;
+}
+
+/**
+ * Mengubah naskah produksi menjadi proyek Kronik Studio:
+ * satu adegan per scene, satu marker per pergantian shot, satu cue per frasa subtitle.
+ */
+export function blueprintToProject(blueprint: StoryBlueprint): ComicProject {
+  const scenesIn = (Array.isArray(blueprint.scenes) ? blueprint.scenes : []).filter(
+    (scene): scene is BlueprintScene => Boolean(scene) && typeof scene === 'object'
+  );
+  if (scenesIn.length === 0) {
+    throw new Error('Naskah tidak memiliki adegan. Pastikan ada array "scenes" berisi "shots".');
+  }
+
+  const settings = blueprint.subtitle_settings ?? {};
+  const maxWords = clampInt(settings.max_words_per_segment, 1, 40, 6);
+  const now = new Date().toISOString();
+  const projectMeta = blueprint.project ?? {};
+
+  let cursor = 0;
+  const scenes: ComicScene[] = scenesIn.map((rawScene, index) => {
+    const explicitStart = parseTimecode(rawScene.start);
+    const explicitEnd = parseTimecode(rawScene.end);
+    const declaredDuration = positiveNumber(rawScene.duration);
+    const start = explicitStart ?? cursor;
+
+    let duration = explicitEnd !== null ? explicitEnd - start : declaredDuration ?? 0;
+    if (!(duration > 0)) {
+      const shotEnds = (Array.isArray(rawScene.shots) ? rawScene.shots : []).reduce((max, shot) => {
+        const shotEnd = shot ? parseTimecode(shot.end) : null;
+        return shotEnd !== null ? Math.max(max, shotEnd) : max;
+      }, start);
+      duration = shotEnds > start ? shotEnds - start : FALLBACK_SCENE_DURATION_SEC;
+    }
+    duration = round2(Math.max(0.5, duration));
+
+    const scene = buildScene(rawScene, index, start, duration, settings, maxWords);
+    cursor = start + duration;
+    return scene;
+  });
+
+  const narrationStyle = String(projectMeta.narration_style ?? '');
+
+  return {
+    id: `proj-naskah-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: cleanText(projectMeta.title) || 'Naskah Impor',
+    subtitle:
+      [cleanText(projectMeta.category), cleanText(projectMeta.visual_style)].filter(Boolean).join(' · ') ||
+      'Naskah impor',
+    aspectRatio: projectMeta.aspect_ratio === '16:9' ? '16:9' : '9:16',
+    globalSubtitleEnabled: true,
+    ttsProvider: 'edge-tts',
+    ttsVoice: /male|pria|deep/i.test(narrationStyle) ? 'id-ID-ArdiNeural' : 'id-ID-GadisNeural',
+    aiImageProvider: 'pollinations-flux',
+    comicStylePrompt:
+      cleanText(projectMeta.visual_style) || 'Cinematic documentary illustration, no text, no speech bubbles',
+    audioSettings: {
+      narrationMode: 'per-scene-gapless',
+      autoFitSceneDuration: true,
+      masterVoSrc: null,
+      masterVoName: null,
+      masterVoDurationSec: 0,
+      masterVoVolume: 1,
+      bgmSrc: null,
+      bgmName: null,
+      bgmVolume: 0.22,
+      bgmLoop: true,
+      bgmFadeInSec: 1.5,
+      bgmFadeOutSec: 2,
+    },
+    scenes,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function buildScene(
+  rawScene: BlueprintScene,
+  index: number,
+  sceneStart: number,
+  duration: number,
+  settings: BlueprintSubtitleSettings,
+  maxWords: number
+): ComicScene {
+  const shotsRaw = (Array.isArray(rawScene.shots) ? rawScene.shots : []).filter(
+    (shot): shot is BlueprintShot => Boolean(shot) && typeof shot === 'object'
+  );
+  const markers: SceneMarker[] = [];
+  const plans: SceneShotPlan[] = [];
+  const draftCues: DraftCue[] = [];
+  const defaultSpan = shotsRaw.length > 0 ? Math.max(0.5, duration / shotsRaw.length) : duration;
+  let cursor = 0;
+
+  shotsRaw.forEach((rawShot, i) => {
+    const shotStartRaw = parseTimecode(rawShot.start);
+    const shotEndRaw = parseTimecode(rawShot.end);
+    const shotDuration = positiveNumber(rawShot.duration);
+    const localStart = clamp(shotStartRaw !== null ? shotStartRaw - sceneStart : cursor, 0, duration);
+    let localEnd = clamp(
+      shotEndRaw !== null ? shotEndRaw - sceneStart : localStart + (shotDuration ?? defaultSpan),
+      localStart,
+      duration
+    );
+    if (localEnd - localStart < 0.05) localEnd = Math.min(duration, localStart + 0.05);
+    cursor = localEnd;
+
+    const shotNo =
+      rawShot.shot_id != null && String(rawShot.shot_id).trim()
+        ? String(rawShot.shot_id).trim()
+        : String(i + 1).padStart(2, '0');
+    const visualLabel = visualTypeLabel(rawShot.visual_type);
+
+    plans.push({
+      id: `shot-${index + 1}-${i + 1}`,
+      label: shotNo,
+      startSec: round2(localStart),
+      endSec: round2(localEnd),
+      narration: cleanText(rawShot.narration),
+      visualDescription: cleanText(rawShot.visual_description),
+      visualType: cleanText(rawShot.visual_type) || undefined,
+      cameraMovement: cleanText(rawShot.camera_movement) || undefined,
+      transitionOut: cleanText(rawShot.transition_out) || undefined,
+    });
+
+    // Shot pembuka mulai di detik 0, jadi tidak perlu garis patokan.
+    if (localStart > 0.02 && localStart < duration - 0.02) {
+      markers.push({
+        id: `marker-${index + 1}-${markers.length + 1}`,
+        timeSec: round2(localStart),
+        label: `Shot ${shotNo}${visualLabel ? ` · ${visualLabel}` : ''}`.slice(0, 80),
+        color: BLUEPRINT_MARKER_COLORS[markers.length % BLUEPRINT_MARKER_COLORS.length],
+      });
+    }
+
+    const lines = Array.isArray(rawShot.subtitles) ? rawShot.subtitles : [];
+    for (const line of lines) {
+      const text = cleanText(line?.text);
+      const lineStart = parseTimecode(line?.start);
+      const lineEnd = parseTimecode(line?.end);
+      if (!text || lineStart === null || lineEnd === null) continue;
+      pushDraftCue(draftCues, lineStart - sceneStart, lineEnd - sceneStart, text, duration);
+    }
+  });
+
+  // Tanpa frasa subtitle eksplisit: potong narasi jadi cue pendek per shot.
+  if (draftCues.length === 0) {
+    for (const plan of plans) {
+      if (!plan.narration) continue;
+      const words = plan.narration.split(/\s+/).filter(Boolean);
+      if (words.length === 0) continue;
+      const chunks = chunkWords(words, maxWords);
+      const span = Math.max(MIN_CUE_DURATION_SEC, plan.endSec - plan.startSec);
+      let time = plan.startSec;
+      for (const chunk of chunks) {
+        const share = chunk.length / words.length;
+        const cueSpan = Math.max(MIN_CUE_DURATION_SEC, span * share);
+        pushDraftCue(draftCues, time, time + cueSpan, chunk.join(' '), duration);
+        time += cueSpan;
+      }
+    }
+  }
+
+  draftCues.sort((a, b) => a.start - b.start);
+  const cues = draftCues.map((cue, i) => ({
+    id: `cue-${index + 1}-${i + 1}`,
+    start: round2(cue.start),
+    end: round2(cue.end),
+    text: cue.text,
+  }));
+
+  const narrationText = plans
+    .map((plan) => plan.narration)
+    .filter(Boolean)
+    .join(' ');
+  const firstShot = shotsRaw[0];
+  const lastPlan = plans[plans.length - 1];
+
+  return {
+    id: `scene-naskah-${Date.now()}-${index + 1}-${Math.random().toString(36).slice(2, 6)}`,
+    title: cleanText(rawScene.scene_title) || `Adegan ${index + 1}`,
+    yearLocation: '',
+    durationSec: duration,
+    narrationText,
+    atmosphere: atmosphereFor(firstShot?.visual_type),
+    transition: transitionFor(lastPlan?.transitionOut),
+    vignetteIntensity: 0.45,
+    colorGrading: { brightness: 1, contrast: 1, saturation: 1, temperature: 0, tint: 0 },
+    camera: { panX: 0, panY: 0, zoom: 1, tilt: 0 },
+    cameraSweepX: 0,
+    cameraSweepY: 0,
+    cameraMotionPreset: motionPresetFor(firstShot?.camera_movement),
+    cameraMotionIntensity: 1,
+    layers: [],
+    groups: [],
+    markers,
+    shots: plans,
+    audioObjects: [],
+    subtitle: buildSubtitle(settings, cues, maxWords),
+    audio: { src: null, durationSec: 0, volume: 1, sourceType: 'none' },
+  };
+}
+
+function buildSubtitle(
+  settings: BlueprintSubtitleSettings,
+  cues: Array<{ id: string; start: number; end: number; text: string }>,
+  maxWords: number
+): SubtitleConfig {
+  const fontStyle = cleanText(settings.font_style).toLowerCase();
+  const fontSize =
+    settings.font_size === 'small' ? 18 : settings.font_size === 'large' ? 28 : 24;
+  const bgOpacity = /transparent|subtle/i.test(String(settings.background ?? '')) ? 0.45 : 0.6;
+
+  return {
+    enabled: cues.length > 0,
+    text: cues.map((cue) => cue.text).join(' '),
+    titleTag: '',
+    showTitleTag: false,
+    xPct: 50,
+    yPct: 83,
+    widthPct: 0,
+    heightPct: 0,
+    fontSize,
+    titleFontSize: 18,
+    titleFontFamily: 'sans',
+    wordByWord: false,
+    maxWordsPerLine: maxWords,
+    timelineMode: 'manual',
+    cues,
+    fontFamily: fontStyle.includes('serif') ? 'serif' : fontStyle.includes('mono') ? 'mono' : 'sans',
+    textAlign:
+      settings.text_alignment === 'left'
+        ? 'left'
+        : settings.text_alignment === 'right'
+          ? 'right'
+          : 'center',
+    textColor: hexOr(settings.text_color, '#FFFFFF'),
+    bold: fontStyle ? fontStyle.includes('bold') : true,
+    bgColor: '#000000',
+    bgOpacity,
+    borderColor: '#FFFFFF',
+    borderEnabled: false,
+    borderWidth: 0,
+    borderOpacity: 0,
+    borderRadius: 6,
+  };
+}
+
+function pushDraftCue(cues: DraftCue[], startSec: number, endSec: number, text: string, duration: number) {
+  let start = clamp(startSec, 0, duration);
+  let end = clamp(Math.max(endSec, startSec + MIN_CUE_DURATION_SEC), 0, duration);
+  if (end - start < MIN_CUE_DURATION_SEC) {
+    if (start + MIN_CUE_DURATION_SEC <= duration) {
+      end = start + MIN_CUE_DURATION_SEC;
+    } else {
+      start = Math.max(0, duration - MIN_CUE_DURATION_SEC);
+      end = duration;
+    }
+  }
+  if (end <= start) return;
+  cues.push({ start, end, text });
+}
+
+function visualTypeLabel(type: unknown): string {
+  const key = cleanText(type).toLowerCase();
+  return VISUAL_TYPE_LABELS[key] ?? '';
+}
+
+function atmosphereFor(type: unknown): AtmosphereType {
+  const value = cleanText(type).toLowerCase();
+  if (value.includes('map')) return 'none';
+  if (value.includes('cinematic')) return 'sunbeams';
+  if (value.includes('archival')) return 'dust';
+  return 'dust';
+}
+
+function motionPresetFor(movement: unknown): LayerMotionPreset {
+  const value = cleanText(movement).toLowerCase();
+  if (!value) return 'none';
+  if (value.includes('zoom_out')) return 'ken-zoom-out';
+  if (value.includes('pan_to_map') || value.includes('pan_left')) return 'pan-left';
+  if (
+    value.includes('pan_right') ||
+    value.includes('tracking') ||
+    value.includes('slow_pan') ||
+    value.includes('archival_pan')
+  ) {
+    return 'pan-right';
+  }
+  if (value.includes('pan_up')) return 'pan-up';
+  if (
+    value.includes('zoom') ||
+    value.includes('push') ||
+    value.includes('aerial') ||
+    value.includes('montage') ||
+    value.includes('map_highlight') ||
+    value.includes('map_fade')
+  ) {
+    return 'ken-zoom-in';
+  }
+  return 'none';
+}
+
+function transitionFor(transitionOut: unknown): { mode: SceneTransitionMode; durationSec: number } {
+  const value = cleanText(transitionOut).toLowerCase();
+  if (!value || value === 'end') return { mode: 'none', durationSec: 0 };
+  if (value.includes('fade') || value.includes('dissolve') || value.includes('document_transition')) {
+    if (value === 'cross_dissolve') return { mode: 'dissolve', durationSec: 0.6 };
+    return { mode: 'fade-black', durationSec: 0.6 };
+  }
+  if (value.includes('zoom') || value.includes('morph') || value.includes('map_transition')) {
+    return { mode: 'zoom', durationSec: 0.5 };
+  }
+  if (value.includes('cut')) return { mode: 'dissolve', durationSec: 0.35 };
+  return { mode: 'dissolve', durationSec: 0.5 };
+}
+
+function chunkWords(words: string[], maxWords: number): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < words.length; i += maxWords) {
+    chunks.push(words.slice(i, i + maxWords));
+  }
+  return chunks;
+}
+
+function cleanText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+}
+
+function hexOr(value: unknown, fallback: string): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return /^#[0-9a-f]{6}$/i.test(raw) ? raw.toUpperCase() : fallback;
+}
+
+function positiveNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}

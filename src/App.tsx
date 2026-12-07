@@ -46,6 +46,7 @@ import type {
 } from './shared/comicTypes';
 import { isVideoSrc } from './shared/layerMedia';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
+import { blueprintToProject, isStoryBlueprint } from './shared/storyBlueprint';
 import {
   createBlankProject,
   createBlankScene,
@@ -604,8 +605,10 @@ export default function App() {
     async (text: string) => {
       try {
         const parsed = JSON.parse(text);
-        if (parsed && typeof parsed === 'object' && Array.isArray((parsed as any).scenes)) {
-          const imported = parsed as ComicProject;
+        // Naskah produksi (scenes[].shots) diubah dulu jadi proyek Kronik Studio.
+        const source = isStoryBlueprint(parsed) ? blueprintToProject(parsed) : parsed;
+        if (source && typeof source === 'object' && Array.isArray((source as any).scenes)) {
+          const imported = source as ComicProject;
           // Normalisasi ringan untuk proyek lama agar tab Subtitle/Title Card tidak crash.
           const asNum = (v: unknown, fb: number) => {
             const n = typeof v === 'number' ? v : typeof v === 'string' ? parseFloat(v) : NaN;
@@ -6049,7 +6052,8 @@ export default function App() {
               </button>
             </div>
             <p className="mb-2 text-xs text-slate-400">
-              Tempel JSON proyek di bawah, atau pilih file .json.
+              Tempel JSON proyek di bawah, atau pilih file .json. Naskah produksi
+              ("scenes" berisi "shots") otomatis diubah menjadi adegan, subtitle, dan patokan waktu.
             </p>
             <textarea
               value={importText}

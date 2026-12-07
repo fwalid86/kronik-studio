@@ -161,6 +161,21 @@ export interface SceneMarker {
   color: string;
 }
 
+/** Rencana shot dari naskah produksi, disimpan agar deskripsi visual tidak hilang. */
+export interface SceneShotPlan {
+  id: string;
+  /** Nomor shot dari naskah, mis. "03". */
+  label: string;
+  /** Waktu lokal adegan (detik). */
+  startSec: number;
+  endSec: number;
+  narration: string;
+  visualDescription: string;
+  visualType?: string;
+  cameraMovement?: string;
+  transitionOut?: string;
+}
+
 export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
 
 /** Bentuk dekoratif (kotak, elips, segitiga, garis) di atas layer adegan. */
@@ -291,6 +306,8 @@ export interface ComicScene {
   groups?: SceneGroup[];
   /** Patokan waktu untuk momentum pergantian objek dan snap. */
   markers?: SceneMarker[];
+  /** Rencana shot asal naskah produksi (opsional). */
+  shots?: SceneShotPlan[];
   /** Objek audio pada adegan (narasi, SFX, musik, ambience). */
   audioObjects?: SceneAudioObject[];
   subtitle: SubtitleConfig;

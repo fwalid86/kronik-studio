@@ -377,6 +377,26 @@ function normalizeProject(p: ComicProject): ComicProject {
           color: typeof m.color === 'string' && /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#F59E0B',
         }))
         .sort((a: any, b: any) => a.timeSec - b.timeSec),
+      ...(Array.isArray(sc.shots)
+        ? {
+            shots: sc.shots
+              .filter((s: any) => s && typeof s === 'object')
+              .map((s: any, i: number) => {
+                const startSec = Math.max(0, asNum(s.startSec, 0));
+                return {
+                  id: typeof s.id === 'string' && s.id.trim() ? s.id : `shot-${sceneIndex + 1}-${i + 1}`,
+                  label: typeof s.label === 'string' && s.label.trim() ? s.label.slice(0, 40) : String(i + 1),
+                  startSec,
+                  endSec: Math.max(startSec, asNum(s.endSec, startSec)),
+                  narration: typeof s.narration === 'string' ? s.narration : '',
+                  visualDescription: typeof s.visualDescription === 'string' ? s.visualDescription : '',
+                  visualType: typeof s.visualType === 'string' ? s.visualType : undefined,
+                  cameraMovement: typeof s.cameraMovement === 'string' ? s.cameraMovement : undefined,
+                  transitionOut: typeof s.transitionOut === 'string' ? s.transitionOut : undefined,
+                };
+              }),
+          }
+        : {}),
       subtitle: normalizeSubtitle(sc.subtitle, sceneIndex),
       colorGrading: sc.colorGrading ?? {
         brightness: 1,
