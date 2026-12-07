@@ -1949,7 +1949,7 @@ export function StageViewport({
       <div
         ref={containerRef}
         onPointerDown={(e) => {
-          if (e.target === e.currentTarget) onClearSelection?.();
+          onClearSelection?.();
         }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

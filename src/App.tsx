@@ -4472,6 +4472,7 @@ export default function App() {
                 setSelectedAudioId(null);
                 setSelectedShapeId(null);
                 setSelectedGroupId(null);
+                setActiveTab((prev) => (prev === 'subtitle' ? 'layers' : prev));
               }}
               onDragShapePosition={(shapeId, xPct, yPct) => {
                 const shape = (activeScene?.shapes || []).find((s) => s.id === shapeId);
