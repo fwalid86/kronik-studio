@@ -11,6 +11,8 @@ menjadi patokan waktu (marker), dan setiap `subtitles[]` menjadi cue subtitle ma
 3. Klik **Import dari Teks**. Kronik Studio mendeteksi `scenes[].shots` dan mengubahnya otomatis;
    JSON proyek hasil ekspor tetap diimpor seperti biasa.
 
+Contoh siap tempel: [`docs/contoh-naskah.json`](./contoh-naskah.json).
+
 Naskah tidak langsung membuat gambar atau TTS. Setelah impor, gunakan tombol generate yang sudah
 ada per adegan; deskripsi visual tetap tersimpan di data shot.
 

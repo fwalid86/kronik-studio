@@ -1,0 +1,84 @@
+{
+  "project": {
+    "title": "Contoh Naskah Kronik",
+    "category": "Dokumenter Sejarah",
+    "language": "Indonesian",
+    "aspect_ratio": "9:16",
+    "visual_style": "Cinematic Historical Documentary",
+    "narration_style": "Male, warm, deep, documentary"
+  },
+  "subtitle_settings": {
+    "max_words_per_segment": 6,
+    "max_lines": 2,
+    "font_style": "bold_clean_sans_serif",
+    "font_size": "medium_large",
+    "text_alignment": "center",
+    "text_color": "#FFFFFF",
+    "background": "subtle_dark_transparent"
+  },
+  "scenes": [
+    {
+      "scene_id": 1,
+      "scene_title": "Pembuka",
+      "start": "00:00",
+      "end": "00:08",
+      "shots": [
+        {
+          "shot_id": "01",
+          "start": "00:00",
+          "end": "00:04",
+          "narration": "Jauh di ujung timur Nusantara, sebuah tanah menyimpan sejarah besar.",
+          "visual_description": "Peta Indonesia, kamera mendekat ke Pulau Papua.",
+          "visual_type": "animated_map",
+          "camera_movement": "zoom_in",
+          "transition_out": "smooth_zoom",
+          "subtitles": [
+            { "text": "Jauh di ujung timur", "start": "00:00", "end": "00:02" },
+            { "text": "Nusantara...", "start": "00:02", "end": "00:04" }
+          ]
+        },
+        {
+          "shot_id": "02",
+          "start": "00:04",
+          "end": "00:08",
+          "narration": "Namanya Papua.",
+          "visual_description": "Panorama pegunungan dan hutan tropis Papua.",
+          "visual_type": "cinematic_photography",
+          "camera_movement": "aerial_push_in",
+          "transition_out": "cinematic_fade",
+          "subtitles": [
+            { "text": "Namanya PAPUA.", "start": "00:04", "end": "00:08" }
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": 2,
+      "scene_title": "Penutup",
+      "start": "00:08",
+      "end": "00:16",
+      "shots": [
+        {
+          "shot_id": "03",
+          "start": "00:08",
+          "end": "00:12",
+          "narration": "Papua bukan sekadar wilayah di peta.",
+          "visual_description": "Panorama alam Papua dengan cahaya sinematik.",
+          "visual_type": "cinematic_photography",
+          "camera_movement": "slow_push_in",
+          "transition_out": "soft_cut"
+        },
+        {
+          "shot_id": "04",
+          "start": "00:12",
+          "end": "00:16",
+          "narration": "Ia adalah tanah dengan peradaban dan sejarah panjang.",
+          "visual_description": "Potret masyarakat Papua, diakhiri teks SEJARAH PAPUA.",
+          "visual_type": "cinematic_documentary",
+          "camera_movement": "slow_push_in_fade_out",
+          "transition_out": "end"
+        }
+      ]
+    }
+  ]
+}
