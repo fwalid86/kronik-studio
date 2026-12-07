@@ -765,7 +765,7 @@ export default function App() {
     event.preventDefault();
     const startY = event.clientY;
     const startHeight = dockRef.current?.getBoundingClientRect().height ?? dockHeight;
-    const maxHeight = Math.max(220, window.innerHeight * 0.75);
+    const maxHeight = Math.max(220, window.innerHeight - 80);
     const clampHeight = (value: number) =>
       Math.max(160, Math.min(maxHeight, value));
 
@@ -790,7 +790,7 @@ export default function App() {
   // Jaga agar dock tetap masuk akal ketika jendela diperkecil.
   useEffect(() => {
     const handleResize = () => {
-      setDockHeight((h) => Math.min(h, Math.max(200, window.innerHeight * 0.75)));
+      setDockHeight((h) => Math.min(h, Math.max(200, window.innerHeight - 80)));
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
@@ -4649,7 +4649,7 @@ export default function App() {
               aria-label="Ubah tinggi dock pemutar dan timeline"
               title={timelineFullscreen ? 'Mode layar penuh timeline' : 'Tarik untuk mengubah tinggi dock · klik dua kali untuk ukuran awal'}
               onPointerDown={timelineFullscreen ? undefined : beginDockResize}
-              onDoubleClick={timelineFullscreen ? undefined : () => setDockHeight(300)}
+              onDoubleClick={timelineFullscreen ? undefined : () => setTimelineFullscreen(true)}
               className={`group relative flex h-6 w-full shrink-0 touch-none select-none items-center justify-center border-b border-slate-800/80 bg-slate-900/40 ${timelineFullscreen ? '' : 'cursor-row-resize'}`}
             >
               <span className="h-1 w-16 rounded-full bg-slate-600 transition-colors group-hover:bg-indigo-500/80" />
