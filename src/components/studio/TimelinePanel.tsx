@@ -199,7 +199,12 @@ export function TimelinePanel({
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const update = () => setViewportWidth(el.clientWidth);
+    const update = () => {
+      // Kurangi lebar kolom label kiri (sticky) agar "Fit" pas dengan area timeline.
+      const labelCol = el.firstElementChild as HTMLElement | null;
+      const labelWidth = labelCol ? labelCol.getBoundingClientRect().width : 96;
+      setViewportWidth(Math.max(0, el.clientWidth - labelWidth));
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
@@ -223,10 +228,6 @@ export function TimelinePanel({
   }, [localTimeSec, pxPerSec]);
 
   const userZoomedRef = useRef(false);
-  useEffect(() => {
-    if (userZoomedRef.current || viewportWidth <= 0) return;
-    setPxPerSec(clamp(viewportWidth / duration, MIN_PX_PER_SEC, MAX_PX_PER_SEC));
-  }, [duration, viewportWidth]);
 
   const contentWidth = Math.max(320, duration * pxPerSec);
 
