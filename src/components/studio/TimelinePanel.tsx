@@ -197,7 +197,7 @@ export function TimelinePanel({
   }, [cues]);
 
   useLayoutEffect(() => {
-    const el = scrollRef.current;
+    const el = containerRef.current;
     if (!el) return;
     const update = () => setViewportWidth(el.clientWidth);
     update();
