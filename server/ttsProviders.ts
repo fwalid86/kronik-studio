@@ -2,7 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
-import type { ProviderStatus, TtsProviderId } from '../src/shared/comicTypes.ts';
+import type {
+  NarrationStyleId,
+  ProviderStatus,
+  TtsProviderId,
+} from '../src/shared/comicTypes.ts';
+import { getNarrationStyle, NARRATION_STYLES } from '../src/shared/narrationStyles.ts';
+import { getFreeImageProviderCatalog } from './freeImageProviders.ts';
+import { getNewsProviderCatalog } from './newsProviders.ts';
 import { getProjectMediaDir, probeAudioDurationSec } from './storage.ts';
 import { getApiKeys, withKeyRotation } from './apiKeyPool.ts';
 import {
@@ -117,7 +124,8 @@ interface EdgeWordTiming {
 
 async function synthesizeEdgeTtsChunk(
   text: string,
-  voice: string
+  voice: string,
+  prosody?: { rate?: string; pitch?: string; volume?: string }
 ): Promise<{ buffer: Buffer; words: EdgeWordTiming[] }> {
   const tts = new MsEdgeTTS({
     connectionTimeoutMs: EDGE_TTS_CONNECTION_TIMEOUT_MS,
@@ -131,7 +139,7 @@ async function synthesizeEdgeTtsChunk(
       { wordBoundaryEnabled: true }
     );
 
-    const { audioStream, metadataStream } = tts.toStream(escapeSsmlText(text));
+    const { audioStream, metadataStream } = tts.toStream(escapeSsmlText(text), prosody);
     const buffers: Buffer[] = [];
     const words: EdgeWordTiming[] = [];
 
@@ -206,13 +214,14 @@ async function synthesizeEdgeTtsChunk(
 
 async function synthesizeEdgeTtsChunkWithRetry(
   text: string,
-  voice: string
+  voice: string,
+  prosody?: { rate?: string; pitch?: string; volume?: string }
 ): Promise<{ buffer: Buffer; words: { word: string; start: number; end: number }[] }> {
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= EDGE_TTS_MAX_ATTEMPTS; attempt++) {
     try {
-      return await synthesizeEdgeTtsChunk(text, voice);
+      return await synthesizeEdgeTtsChunk(text, voice, prosody);
     } catch (error) {
       lastError = error;
       if (!isRetryableEdgeTtsError(error) || attempt === EDGE_TTS_MAX_ATTEMPTS) {
@@ -246,6 +255,15 @@ export function getProviderCatalog(): ProviderStatus {
   const hasGemini = getApiKeys('GEMINI_API_KEY').length > 0;
   const hasOpenAi = getApiKeys('OPENAI_API_KEY').length > 0;
   const hasElevenLabs = getApiKeys('ELEVENLABS_API_KEY').length > 0;
+  const hasPollinationsKey = getApiKeys('POLLINATIONS_API_KEY').length > 0;
+  const hasCloudflare =
+    Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
+    getApiKeys('CLOUDFLARE_API_TOKEN').length > 0;
+  const hasHf = getApiKeys('HF_TOKEN').length > 0;
+  const hasTogether = getApiKeys('TOGETHER_API_KEY').length > 0;
+  const hasSiliconFlow = getApiKeys('SILICONFLOW_API_KEY').length > 0;
+  const hasSegmind = getApiKeys('SEGMIND_API_KEY').length > 0;
+  const hasNvidia = getApiKeys('NVIDIA_API_KEY').length > 0;
 
   return {
     tts: [
@@ -307,16 +325,140 @@ export function getProviderCatalog(): ProviderStatus {
     aiImage: [
       {
         id: 'pollinations-flux',
-        label: 'Flux Comic Generator (Gratis · Tanpa Kuota)',
+        label: 'Pollinations · Flux (Gratis · Tanpa Key)',
         free: true,
         configured: true,
+        requiresKey: false,
+        quotaLabel: 'Gratis · ~1 req/45d per IP',
         keyCount: 0,
+      },
+      {
+        id: 'pollinations-sana',
+        label: 'Pollinations · Sana Fast (Gratis · Tanpa Key)',
+        free: true,
+        configured: true,
+        requiresKey: false,
+        quotaLabel: 'Gratis · Cepat Tanpa Key',
+        keyCount: 0,
+      },
+      {
+        id: 'aihorde',
+        label: 'AI Horde / Stable Horde (Gratis · Tanpa Key)',
+        free: true,
+        configured: true,
+        requiresKey: false,
+        quotaLabel: 'Gratis · Antrean Komunitas',
+        envVar: 'AI_HORDE_API_KEY',
+        keyCount: getApiKeys('AI_HORDE_API_KEY').length,
+      },
+      {
+        id: 'pollinations-zimage',
+        label: 'Pollinations · Z-Image Turbo (Kuota Harian)',
+        free: true,
+        configured: hasPollinationsKey,
+        requiresKey: true,
+        envVar: 'POLLINATIONS_API_KEY',
+        quotaLabel: 'Kuota Pollen Harian Gratis',
+        keyCount: getApiKeys('POLLINATIONS_API_KEY').length,
+      },
+      {
+        id: 'pollinations-klein',
+        label: 'Pollinations · Flux.2 Klein 4B (Kuota Harian)',
+        free: true,
+        configured: hasPollinationsKey,
+        requiresKey: true,
+        envVar: 'POLLINATIONS_API_KEY',
+        quotaLabel: 'Kuota Pollen Harian Gratis',
+        keyCount: getApiKeys('POLLINATIONS_API_KEY').length,
+      },
+      {
+        id: 'pollinations-mai',
+        label: 'Pollinations · MAI Image 2.7 (Kuota Harian)',
+        free: true,
+        configured: hasPollinationsKey,
+        requiresKey: true,
+        envVar: 'POLLINATIONS_API_KEY',
+        quotaLabel: 'Kuota Pollen Harian Gratis',
+        keyCount: getApiKeys('POLLINATIONS_API_KEY').length,
+      },
+      {
+        id: 'cloudflare-flux',
+        label: 'Cloudflare Workers AI · Flux-1 Schnell',
+        free: true,
+        configured: hasCloudflare,
+        requiresKey: true,
+        envVar: 'CLOUDFLARE_API_TOKEN',
+        quotaLabel: 'Gratis · 10.000 Neurons/Hari',
+        keyCount: getApiKeys('CLOUDFLARE_API_TOKEN').length,
+      },
+      {
+        id: 'huggingface-flux',
+        label: 'Hugging Face · FLUX.1 Schnell',
+        free: true,
+        configured: hasHf,
+        requiresKey: true,
+        envVar: 'HF_TOKEN',
+        quotaLabel: 'Kuota Harian / Bulanan Gratis',
+        keyCount: getApiKeys('HF_TOKEN').length,
+      },
+      {
+        id: 'huggingface-sdxl',
+        label: 'Hugging Face · SDXL Base 1.0',
+        free: true,
+        configured: hasHf,
+        requiresKey: true,
+        envVar: 'HF_TOKEN',
+        quotaLabel: 'Kuota Harian / Bulanan Gratis',
+        keyCount: getApiKeys('HF_TOKEN').length,
+      },
+      {
+        id: 'together-flux',
+        label: 'Together AI · FLUX.1-schnell-Free',
+        free: true,
+        configured: hasTogether,
+        requiresKey: true,
+        envVar: 'TOGETHER_API_KEY',
+        quotaLabel: 'Gratis · Rate-Limited Tier',
+        keyCount: getApiKeys('TOGETHER_API_KEY').length,
+      },
+      {
+        id: 'siliconflow-flux',
+        label: 'SiliconFlow · FLUX.1 Schnell',
+        free: true,
+        configured: hasSiliconFlow,
+        requiresKey: true,
+        envVar: 'SILICONFLOW_API_KEY',
+        quotaLabel: 'Kredit & Kuota Gratis',
+        keyCount: getApiKeys('SILICONFLOW_API_KEY').length,
+      },
+      {
+        id: 'segmind-sdxl',
+        label: 'Segmind · SDXL 1.0 Fast',
+        free: true,
+        configured: hasSegmind,
+        requiresKey: true,
+        envVar: 'SEGMIND_API_KEY',
+        quotaLabel: 'Kuota Harian Gratis',
+        keyCount: getApiKeys('SEGMIND_API_KEY').length,
+      },
+      {
+        id: 'nvidia-flux',
+        label: 'NVIDIA NIM · FLUX.1 Schnell',
+        free: true,
+        configured: hasNvidia,
+        requiresKey: true,
+        envVar: 'NVIDIA_API_KEY',
+        quotaLabel: 'Kredit Developer Gratis',
+        keyCount: getApiKeys('NVIDIA_API_KEY').length,
       },
       {
         id: 'gemini-image',
         label: 'Gemini Image (gemini-3.1-flash-lite-image)',
         free: false,
         configured: hasGemini,
+        requiresKey: true,
+        envVar: 'GEMINI_API_KEY',
+        quotaLabel: 'Kuota Harian / Billing Gemini',
         keyCount: getApiKeys('GEMINI_API_KEY').length,
       },
       {
@@ -324,9 +466,20 @@ export function getProviderCatalog(): ProviderStatus {
         label: 'OpenAI DALL-E 3',
         free: false,
         configured: hasOpenAi,
+        requiresKey: true,
+        envVar: 'OPENAI_API_KEY',
+        quotaLabel: 'Berbayar (API Key)',
         keyCount: getApiKeys('OPENAI_API_KEY').length,
       },
     ],
+    freeImage: getFreeImageProviderCatalog(),
+    news: getNewsProviderCatalog(),
+    narrationStyles: NARRATION_STYLES.map(({ id, label, shortDesc, badge }) => ({
+      id,
+      label,
+      shortDesc,
+      badge,
+    })),
     aiWriterConfigured: hasGemini,
     geminiKeyCount: getApiKeys('GEMINI_API_KEY').length,
   };
@@ -338,6 +491,7 @@ export interface GenerateTtsParams {
   text: string;
   provider: TtsProviderId;
   voice: string;
+  style?: NarrationStyleId;
   stylePrompt?: string;
 }
 
@@ -374,6 +528,7 @@ async function generateTtsAudioUncached(
 
   if (params.provider === 'edge-tts') {
     const voice = params.voice || 'id-ID-GadisNeural';
+    const styleDef = getNarrationStyle(params.style);
     const normalizedText = normalizeNarrationText(cleanText);
 
     if (normalizedText.length > EDGE_TTS_MAX_TOTAL_CHARS) {
@@ -392,7 +547,7 @@ async function generateTtsAudioUncached(
     let timeOffset = 0;
 
     for (const chunk of textChunks) {
-      const result = await synthesizeEdgeTtsChunkWithRetry(chunk, voice);
+      const result = await synthesizeEdgeTtsChunkWithRetry(chunk, voice, styleDef.edgeProsody);
       audioParts.push(result.buffer);
       // probe this chunk's duration to offset subsequent word timings
       const tempName = `tts-chunk-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`;
@@ -454,9 +609,11 @@ async function generateTtsAudioUncached(
               {
                 text: cleanText,
                 speechMetadata: {
-                  style:
-                    params.stylePrompt ||
-                    'Dramatic historical documentary narrator in Indonesian, warm and clear',
+                  style: (() => {
+                    const styleDef = getNarrationStyle(params.style);
+                    const custom = params.stylePrompt?.trim();
+                    return custom ? `${styleDef.geminiStylePrompt} ${custom}` : styleDef.geminiStylePrompt;
+                  })(),
                 },
               },
             ],
@@ -594,11 +751,15 @@ export async function generateTtsAudio(
     throw new Error('Teks narasi tidak boleh kosong.');
   }
 
+  const styleDef = getNarrationStyle(params.style);
+  const customStylePrompt = String(params.stylePrompt || '').trim();
+  const effectiveCacheStyle = `${styleDef.id}${customStylePrompt ? `|${customStylePrompt}` : ''}`;
+
   const identity = {
     provider: params.provider,
     voice: params.voice || DEFAULT_TTS_VOICES[params.provider] || 'id-ID-GadisNeural',
     text: cleanText,
-    stylePrompt: params.stylePrompt,
+    stylePrompt: effectiveCacheStyle,
   };
 
   const cached = findTtsCacheEntry(identity);

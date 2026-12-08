@@ -203,12 +203,19 @@ export function evaluateLayerAtTime(
   // "diam lalu bergerak" yang terlihat kaku/terputus.
   const smooth = 0.5 * progress + 0.25 * (1 - Math.cos(Math.PI * progress));
   // Preset gerak per-layer lebih spesifik: kalau layer punya preset sendiri,
-  // pakai itu; kalau tidak, pakai preset kamera level adegan.
+  // pakai itu. Khusus layer background, fallback ke preset kamera adegan;
+  // layer objek melayang ('object' / 'contain') tidak ikut mewarisi gerak kamera
+  // agar keyframe dan bentuk bingkai tetap sinkron.
   const layerPreset = (layer as any).motionPreset;
+  const isFloatingObj =
+    layer.layerRole === 'object' ||
+    (layer.layerRole === undefined && layer.fitMode === 'contain');
   const rawPreset =
     layerPreset && layerPreset !== 'none'
       ? String(layerPreset)
-      : String(scene.cameraMotionPreset ?? 'none');
+      : isFloatingObj
+        ? 'none'
+        : String(scene.cameraMotionPreset ?? 'none');
   // Alias nama preset lama agar proyek lama tetap bergerak.
   const scenePreset = (() => {
     switch (rawPreset) {

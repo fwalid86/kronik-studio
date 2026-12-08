@@ -4,7 +4,9 @@ import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentResponse } from '
 import type {
   AiImageProviderId,
   AspectRatioMode,
+  NarrationStyleId,
 } from '../src/shared/comicTypes.ts';
+import { getNarrationStyle } from '../src/shared/narrationStyles.ts';
 import { getProjectMediaDir } from './storage.ts';
 import {
   getApiKeys,
@@ -157,12 +159,45 @@ async function fetchPollinationsImage(url: string): Promise<Buffer> {
   );
 }
 
+const VALID_AI_IMAGE_PROVIDERS = new Set<AiImageProviderId>([
+  'pollinations-flux',
+  'pollinations-sana',
+  'aihorde',
+  'pollinations-zimage',
+  'pollinations-klein',
+  'pollinations-mai',
+  'cloudflare-flux',
+  'huggingface-flux',
+  'huggingface-sdxl',
+  'together-flux',
+  'siliconflow-flux',
+  'segmind-sdxl',
+  'nvidia-flux',
+  'gemini-image',
+  'openai-image',
+]);
+
 function normalizeImageProvider(provider: string | undefined): AiImageProviderId {
-  if (provider === 'gemini-image' || provider === 'openai-image' || provider === 'pollinations-flux') {
-    return provider;
+  if (provider && VALID_AI_IMAGE_PROVIDERS.has(provider as AiImageProviderId)) {
+    return provider as AiImageProviderId;
   }
-  // Nilai lama/tidak dikenal (mis. "auto", kosong) jatuh ke provider gratis default.
   return 'pollinations-flux';
+}
+
+function saveGeneratedImageBuffer(
+  buf: Buffer,
+  contentType: string,
+  projectId: string,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): string {
+  const lower = contentType.toLowerCase();
+  const ext = lower.includes('png') ? 'png' : lower.includes('webp') ? 'webp' : 'jpg';
+  const filename = `ai-${safeScene}-${stamp}.${ext}`;
+  const filePath = path.resolve(mediaDir, filename);
+  fs.writeFileSync(filePath, buf);
+  return `/api/media/${encodeURIComponent(projectId)}/${encodeURIComponent(filename)}`;
 }
 
 async function generateWithPollinations(
@@ -170,23 +205,408 @@ async function generateWithPollinations(
   params: GenerateComicImageParams,
   mediaDir: string,
   safeScene: string,
-  stamp: number
+  stamp: number,
+  model: 'flux' | 'sana' = 'flux'
 ): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
-  const width = params.aspectRatio === '9:16' ? 768 : 1344;
-  const height = params.aspectRatio === '9:16' ? 1344 : 768;
+  const width = params.aspectRatio === '9:16' ? (model === 'sana' ? 576 : 768) : (model === 'sana' ? 1024 : 1344);
+  const height = params.aspectRatio === '9:16' ? (model === 'sana' ? 1024 : 1344) : (model === 'sana' ? 576 : 768);
   const seed = Math.floor(Math.random() * 999999);
   const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
     fullPrompt
-  )}?width=${width}&height=${height}&nologo=true&seed=${seed}&model=flux`;
+  )}?width=${width}&height=${height}&nologo=true&seed=${seed}&model=${model}`;
 
   const buf = await fetchPollinationsImage(url);
-  const filename = `ai-${safeScene}-${stamp}.jpg`;
-  const filePath = path.resolve(mediaDir, filename);
-  fs.writeFileSync(filePath, buf);
+  const providerId: AiImageProviderId = model === 'sana' ? 'pollinations-sana' : 'pollinations-flux';
+  return {
+    imageUrl: saveGeneratedImageBuffer(buf, 'image/jpeg', params.projectId, mediaDir, safeScene, stamp),
+    provider: providerId,
+  };
+}
+
+async function generateWithPollinationsGenApi(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number,
+  model: 'zimage' | 'flux-klein' | 'mai-image-2.7',
+  providerId: AiImageProviderId
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  if (getApiKeys('POLLINATIONS_API_KEY').length === 0) {
+    throw new Error(
+      'POLLINATIONS_API_KEY belum diisi di Secrets server (dapatkan gratis dengan kuota Pollen harian di enter.pollinations.ai).'
+    );
+  }
+  const width = params.aspectRatio === '9:16' ? 768 : 1344;
+  const height = params.aspectRatio === '9:16' ? 1344 : 768;
+  const seed = Math.floor(Math.random() * 999999);
+  const { buf, contentType } = await withKeyRotation('POLLINATIONS_API_KEY', async (apiKey) => {
+    const url = `https://gen.pollinations.ai/image/${encodeURIComponent(
+      fullPrompt
+    )}?model=${encodeURIComponent(model)}&width=${width}&height=${height}&nologo=true&seed=${seed}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      const err = new Error(`Pollinations Pollen API gagal (${res.status}): ${txt.slice(0, 160)}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    return {
+      buf: Buffer.from(await res.arrayBuffer()),
+      contentType: res.headers.get('content-type') || 'image/jpeg',
+    };
+  });
+  return {
+    imageUrl: saveGeneratedImageBuffer(buf, contentType, params.projectId, mediaDir, safeScene, stamp),
+    provider: providerId,
+  };
+}
+
+async function generateWithAiHorde(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  const keys = getApiKeys('AI_HORDE_API_KEY');
+  const apiKey = keys[0] || '0000000000';
+  // Kelipatan 64 sesuai batas Stable Horde anonim (<= 1024px)
+  const width = params.aspectRatio === '9:16' ? 512 : 896;
+  const height = params.aspectRatio === '9:16' ? 896 : 512;
+
+  const submitRes = await fetch('https://stablehorde.net/api/v2/generate/async', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: apiKey,
+      'Client-Agent': 'KronikStudio:1.0:kronik.studio',
+    },
+    body: JSON.stringify({
+      prompt: fullPrompt,
+      params: {
+        width,
+        height,
+        steps: 22,
+        n: 1,
+        sampler_name: 'k_euler_a',
+      },
+      nsfw: false,
+      censor_nsfw: true,
+      r2: true,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!submitRes.ok) {
+    const txt = await submitRes.text().catch(() => '');
+    throw new Error(`AI Horde menolak permintaan (${submitRes.status}): ${txt.slice(0, 160)}`);
+  }
+  const submitted = (await submitRes.json()) as { id?: string };
+  if (!submitted.id) {
+    throw new Error('AI Horde tidak mengembalikan ID antrean.');
+  }
+
+  const startedAt = Date.now();
+  const maxWaitMs = 55_000;
+  while (Date.now() - startedAt < maxWaitMs) {
+    await sleep(2500);
+    const checkRes = await fetch(
+      `https://stablehorde.net/api/v2/generate/check/${encodeURIComponent(submitted.id)}`,
+      { headers: { 'Client-Agent': 'KronikStudio:1.0:kronik.studio' }, signal: AbortSignal.timeout(10_000) }
+    );
+    if (!checkRes.ok) continue;
+    const check = (await checkRes.json()) as { done?: boolean; faulted?: boolean };
+    if (check.faulted) {
+      throw new Error('AI Horde mengalami kegagalan saat memproses antrean gambar.');
+    }
+    if (check.done) break;
+  }
+
+  const statusRes = await fetch(
+    `https://stablehorde.net/api/v2/generate/status/${encodeURIComponent(submitted.id)}`,
+    { headers: { 'Client-Agent': 'KronikStudio:1.0:kronik.studio' }, signal: AbortSignal.timeout(15_000) }
+  );
+  if (!statusRes.ok) {
+    throw new Error(`AI Horde gagal membaca hasil (${statusRes.status}).`);
+  }
+  const statusJson = (await statusRes.json()) as {
+    done?: boolean;
+    generations?: Array<{ img?: string }>;
+  };
+  const imgData = statusJson.generations?.[0]?.img;
+  if (!statusJson.done || !imgData) {
+    throw new Error('Antrean AI Horde sedang penuh (batas waktu tercapai). Coba lagi atau pilih provider lain.');
+  }
+
+  let buf: Buffer;
+  let contentType = 'image/webp';
+  if (imgData.startsWith('http')) {
+    const dl = await fetch(imgData, { signal: AbortSignal.timeout(15_000) });
+    if (!dl.ok) throw new Error(`Gagal mengunduh gambar dari AI Horde (${dl.status}).`);
+    contentType = dl.headers.get('content-type') || 'image/webp';
+    buf = Buffer.from(await dl.arrayBuffer());
+  } else {
+    buf = Buffer.from(imgData, 'base64');
+  }
 
   return {
-    imageUrl: `/api/media/${encodeURIComponent(params.projectId)}/${encodeURIComponent(filename)}`,
-    provider: 'pollinations-flux',
+    imageUrl: saveGeneratedImageBuffer(buf, contentType, params.projectId, mediaDir, safeScene, stamp),
+    provider: 'aihorde',
+  };
+}
+
+async function generateWithCloudflareFlux(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  if (!accountId || getApiKeys('CLOUDFLARE_API_TOKEN').length === 0) {
+    throw new Error(
+      'CLOUDFLARE_ACCOUNT_ID dan CLOUDFLARE_API_TOKEN belum diisi di Secrets server (kuota gratis 10.000 Neurons/hari).'
+    );
+  }
+  const { buf, contentType } = await withKeyRotation('CLOUDFLARE_API_TOKEN', async (token) => {
+    const res = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ prompt: fullPrompt, num_steps: 6 }),
+        signal: AbortSignal.timeout(45_000),
+      }
+    );
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      const err = new Error(`Cloudflare AI gagal (${res.status}): ${txt.slice(0, 160)}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    const ctype = res.headers.get('content-type') || '';
+    if (ctype.includes('application/json')) {
+      const json = (await res.json()) as { result?: { image?: string } };
+      const b64 = json?.result?.image;
+      if (!b64) throw new Error('Cloudflare AI tidak mengembalikan gambar.');
+      return { buf: Buffer.from(b64, 'base64'), contentType: 'image/jpeg' };
+    }
+    return { buf: Buffer.from(await res.arrayBuffer()), contentType: ctype || 'image/png' };
+  });
+  return {
+    imageUrl: saveGeneratedImageBuffer(buf, contentType, params.projectId, mediaDir, safeScene, stamp),
+    provider: 'cloudflare-flux',
+  };
+}
+
+async function generateWithHuggingFace(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number,
+  modelId: 'black-forest-labs/FLUX.1-schnell' | 'stabilityai/stable-diffusion-xl-base-1.0',
+  providerId: AiImageProviderId
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  if (getApiKeys('HF_TOKEN').length === 0) {
+    throw new Error(
+      'HF_TOKEN belum diisi di Secrets server (dapatkan gratis di huggingface.co/settings/tokens).'
+    );
+  }
+  const width = params.aspectRatio === '9:16' ? 768 : 1024;
+  const height = params.aspectRatio === '9:16' ? 1024 : 768;
+  const { buf, contentType } = await withKeyRotation('HF_TOKEN', async (token) => {
+    const res = await fetch(`https://router.huggingface.co/hf-inference/models/${modelId}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        inputs: fullPrompt,
+        parameters: { width, height },
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      const err = new Error(`Hugging Face gagal (${res.status}): ${txt.slice(0, 160)}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    return {
+      buf: Buffer.from(await res.arrayBuffer()),
+      contentType: res.headers.get('content-type') || 'image/jpeg',
+    };
+  });
+  return {
+    imageUrl: saveGeneratedImageBuffer(buf, contentType, params.projectId, mediaDir, safeScene, stamp),
+    provider: providerId,
+  };
+}
+
+async function generateWithOpenAiCompatibleImage(
+  endpoint: string,
+  envKey: 'TOGETHER_API_KEY' | 'SILICONFLOW_API_KEY',
+  model: string,
+  providerId: AiImageProviderId,
+  providerName: string,
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  if (getApiKeys(envKey).length === 0) {
+    throw new Error(`${envKey} belum diisi di Secrets server untuk ${providerName}.`);
+  }
+  const width = params.aspectRatio === '9:16' ? 768 : 1024;
+  const height = params.aspectRatio === '9:16' ? 1024 : 768;
+  const { buf, contentType } = await withKeyRotation(envKey, async (apiKey) => {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        prompt: fullPrompt,
+        width,
+        height,
+        ...(envKey === 'SILICONFLOW_API_KEY' ? { image_size: `${width}x${height}` } : {}),
+        n: 1,
+        response_format: 'b64_json',
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      const err = new Error(`${providerName} gagal (${res.status}): ${txt.slice(0, 160)}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    const json = (await res.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
+    const first = json?.data?.[0];
+    if (first?.b64_json) {
+      return { buf: Buffer.from(first.b64_json, 'base64'), contentType: 'image/png' };
+    }
+    if (first?.url) {
+      const dl = await fetch(first.url, { signal: AbortSignal.timeout(15_000) });
+      if (!dl.ok) throw new Error(`Gagal mengunduh hasil ${providerName}.`);
+      return {
+        buf: Buffer.from(await dl.arrayBuffer()),
+        contentType: dl.headers.get('content-type') || 'image/jpeg',
+      };
+    }
+    throw new Error(`${providerName} tidak mengembalikan gambar.`);
+  });
+  return {
+    imageUrl: saveGeneratedImageBuffer(buf, contentType, params.projectId, mediaDir, safeScene, stamp),
+    provider: providerId,
+  };
+}
+
+async function generateWithSegmindSdxl(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  if (getApiKeys('SEGMIND_API_KEY').length === 0) {
+    throw new Error('SEGMIND_API_KEY belum diisi di Secrets server (kuota harian gratis di segmind.com).');
+  }
+  const imgWidth = params.aspectRatio === '9:16' ? 768 : 1024;
+  const imgHeight = params.aspectRatio === '9:16' ? 1024 : 768;
+  const { buf, contentType } = await withKeyRotation('SEGMIND_API_KEY', async (apiKey) => {
+    const res = await fetch('https://api.segmind.com/v1/sdxl1.0-txt2img', {
+      method: 'POST',
+      headers: {
+        'x-api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        prompt: fullPrompt,
+        negative_prompt: 'text, watermark, signature, blurry, low quality, speech bubble',
+        samples: 1,
+        scheduler: 'UniPC',
+        num_inference_steps: 25,
+        guidance_scale: 7.5,
+        img_width: imgWidth,
+        img_height: imgHeight,
+        base64: false,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      const err = new Error(`Segmind gagal (${res.status}): ${txt.slice(0, 160)}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    return {
+      buf: Buffer.from(await res.arrayBuffer()),
+      contentType: res.headers.get('content-type') || 'image/jpeg',
+    };
+  });
+  return {
+    imageUrl: saveGeneratedImageBuffer(buf, contentType, params.projectId, mediaDir, safeScene, stamp),
+    provider: 'segmind-sdxl',
+  };
+}
+
+async function generateWithNvidiaFlux(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  if (getApiKeys('NVIDIA_API_KEY').length === 0) {
+    throw new Error('NVIDIA_API_KEY belum diisi di Secrets server (kredit gratis build.nvidia.com).');
+  }
+  const width = params.aspectRatio === '9:16' ? 768 : 1024;
+  const height = params.aspectRatio === '9:16' ? 1024 : 768;
+  const buf = await withKeyRotation('NVIDIA_API_KEY', async (apiKey) => {
+    const res = await fetch('https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        prompt: fullPrompt,
+        width,
+        height,
+        steps: 4,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      const err = new Error(`NVIDIA NIM gagal (${res.status}): ${txt.slice(0, 160)}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    const json = (await res.json()) as {
+      artifacts?: Array<{ base64?: string }>;
+      image?: string;
+    };
+    const b64 = json?.artifacts?.[0]?.base64 || json?.image;
+    if (!b64) throw new Error('NVIDIA NIM tidak mengembalikan data gambar.');
+    return Buffer.from(b64, 'base64');
+  });
+  return {
+    imageUrl: saveGeneratedImageBuffer(buf, 'image/jpeg', params.projectId, mediaDir, safeScene, stamp),
+    provider: 'nvidia-flux',
   };
 }
 
@@ -199,7 +619,7 @@ async function generateWithGeminiImage(
 ): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
   if (getApiKeys('GEMINI_API_KEY').length === 0) {
     throw new Error(
-      'GEMINI_API_KEY belum dikonfigurasi di Secrets. Gunakan Flux Comic Generator (Gratis) atau atur GEMINI_API_KEY.'
+      'GEMINI_API_KEY belum dikonfigurasi di Secrets. Gunakan provider gratis Pollinations/AI Horde atau atur GEMINI_API_KEY.'
     );
   }
 
@@ -237,13 +657,15 @@ async function generateWithGeminiImage(
     }
   );
 
-  const ext = foundMime.includes('jpeg') || foundMime.includes('jpg') ? 'jpg' : 'png';
-  const filename = `ai-${safeScene}-${stamp}.${ext}`;
-  const filePath = path.resolve(mediaDir, filename);
-  fs.writeFileSync(filePath, Buffer.from(foundBase64, 'base64'));
-
   return {
-    imageUrl: `/api/media/${encodeURIComponent(params.projectId)}/${encodeURIComponent(filename)}`,
+    imageUrl: saveGeneratedImageBuffer(
+      Buffer.from(foundBase64, 'base64'),
+      foundMime,
+      params.projectId,
+      mediaDir,
+      safeScene,
+      stamp
+    ),
     provider: 'gemini-image',
   };
 }
@@ -265,7 +687,7 @@ export async function generateComicImage(
 
   if (provider === 'pollinations-flux') {
     try {
-      return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp);
+      return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp, 'flux');
     } catch (pollinationsErr) {
       if (getApiKeys('GEMINI_API_KEY').length > 0) {
         try {
@@ -278,12 +700,83 @@ export async function generateComicImage(
     }
   }
 
+  if (provider === 'pollinations-sana') {
+    try {
+      return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp, 'sana');
+    } catch (sanaErr) {
+      if (getApiKeys('GEMINI_API_KEY').length > 0) {
+        try {
+          return await generateWithGeminiImage(fullPrompt, params, mediaDir, safeScene, stamp + 1);
+        } catch {
+          // ignore
+        }
+      }
+      throw sanaErr;
+    }
+  }
+
+  if (provider === 'aihorde') {
+    return generateWithAiHorde(fullPrompt, params, mediaDir, safeScene, stamp);
+  }
+  if (provider === 'pollinations-zimage') {
+    return generateWithPollinationsGenApi(fullPrompt, params, mediaDir, safeScene, stamp, 'zimage', 'pollinations-zimage');
+  }
+  if (provider === 'pollinations-klein') {
+    return generateWithPollinationsGenApi(fullPrompt, params, mediaDir, safeScene, stamp, 'flux-klein', 'pollinations-klein');
+  }
+  if (provider === 'pollinations-mai') {
+    return generateWithPollinationsGenApi(fullPrompt, params, mediaDir, safeScene, stamp, 'mai-image-2.7', 'pollinations-mai');
+  }
+  if (provider === 'cloudflare-flux') {
+    return generateWithCloudflareFlux(fullPrompt, params, mediaDir, safeScene, stamp);
+  }
+  if (provider === 'huggingface-flux') {
+    return generateWithHuggingFace(fullPrompt, params, mediaDir, safeScene, stamp, 'black-forest-labs/FLUX.1-schnell', 'huggingface-flux');
+  }
+  if (provider === 'huggingface-sdxl') {
+    return generateWithHuggingFace(fullPrompt, params, mediaDir, safeScene, stamp, 'stabilityai/stable-diffusion-xl-base-1.0', 'huggingface-sdxl');
+  }
+  if (provider === 'together-flux') {
+    return generateWithOpenAiCompatibleImage(
+      'https://api.together.xyz/v1/images/generations',
+      'TOGETHER_API_KEY',
+      'black-forest-labs/FLUX.1-schnell-Free',
+      'together-flux',
+      'Together AI',
+      fullPrompt,
+      params,
+      mediaDir,
+      safeScene,
+      stamp
+    );
+  }
+  if (provider === 'siliconflow-flux') {
+    return generateWithOpenAiCompatibleImage(
+      'https://api.siliconflow.cn/v1/images/generations',
+      'SILICONFLOW_API_KEY',
+      'black-forest-labs/FLUX.1-schnell',
+      'siliconflow-flux',
+      'SiliconFlow',
+      fullPrompt,
+      params,
+      mediaDir,
+      safeScene,
+      stamp
+    );
+  }
+  if (provider === 'segmind-sdxl') {
+    return generateWithSegmindSdxl(fullPrompt, params, mediaDir, safeScene, stamp);
+  }
+  if (provider === 'nvidia-flux') {
+    return generateWithNvidiaFlux(fullPrompt, params, mediaDir, safeScene, stamp);
+  }
+
   if (provider === 'gemini-image') {
     try {
       return await generateWithGeminiImage(fullPrompt, params, mediaDir, safeScene, stamp);
     } catch (geminiErr) {
       try {
-        return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp + 1);
+        return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp + 1, 'flux');
       } catch {
         // Lempar error awal jika cadangan juga gagal
       }
@@ -779,22 +1272,35 @@ MODEL DATA & KEMAMPUAN LENGKAP KRONIK STUDIO:
 - textOverlays[]: kartu tanggal kronologi, badge bukti, angka statistik/data, lower-third narasumber (id,text,kicker,cueId?,xPct,yPct,widthPct,fontSize,fontFamily,textAlign,textColor,accentColor,bgColor,bgOpacity,borderColor,borderWidth,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
 - shapes[]: bentuk dekoratif (rectangle|ellipse|triangle|line) untuk garis timeline, kotak/lingkaran sorotan merah pada foto bukti, panel scrim data (id,shape,cueId?,xPct,yPct,widthPct,heightPct,rotationDeg,scale,fillColor,fillOpacity,strokeColor,strokeWidth,strokeOpacity,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
 
-ATURAN KREATIVITAS, POSISI LAYAR, UKURAN, KEYFRAME & FOTO NYATA:
-- ZONA AMAN KANVAS (wajib patuhi aspectRatio proyek: 9:16 potret 1080×1920 atau 16:9 lanskap 1920×1080):
-  * Subtitle berada di zona bawah layar (yPct: 74..96). DILARANG menaruh textOverlays, shapes, atau titik pusat object di yPct > 68!
-  * Posisi aman textOverlays & kartu info: yPct: 14..26 (atas) atau yPct: 54..66 (tengah-bawah di atas subtitle); xPct: 24..76; widthPct: 56..82 untuk 9:16 atau 36..58 untuk 16:9.
-- SKALA FONT & SHAPE YANG PROPORSIONAL:
-  * textOverlays[].fontSize dirender 2× di kanvas 1080p! Pakai fontSize: 18..24 untuk badge/kartu fakta/angka dan 26..34 untuk headline. Jangan pernah > 38 agar tidak memakan layar!
-  * shapes[]: pada kanvas 9:16, jika ingin ellipse bulat jangan isi widthPct === heightPct, pakai heightPct ≈ widthPct * 9 / 16 (mis. widthPct: 36, heightPct: 20). Pada 16:9, pakai heightPct ≈ widthPct * 16 / 9. Untuk line, heightPct: 0.8..1.8.
+ATURAN KREATIVITAS, KOORDINAT LAYAR (ANTI-TUMPANG TINDIH) & SINKRONISASI BINGKAI:
+- SISTEM KOORDINAT & TINGGI NYATA OBJEK (${'wajib patuhi aspectRatio proyek: 9:16 potret 1080×1920 atau 16:9 lanskap 1920×1080'}):
+  * xPct/yPct adalah TITIK PUSAT objek (0..100%).
+  * Subtitle berada di zona bawah (yPct: 74..96). DILARANG menaruh textOverlays, shapes, atau titik pusat foto melayang di yPct > 68!
+  * Zona bebas overlay HANYA di yPct 8..68.
+  * ESTIMASI TINGGI NYATA:
+    - textOverlays[].fontSize dirender 2× di kanvas 1080p! Satu kartu teks dengan kicker + 2 baris (fontSize 20..24) memakan tinggi ~12..15% layar (dan judul fontSize 30 memakan ~17% tinggi layar!).
+    - Foto melayang (overlayObjects / layerRole:'object', fitMode:'contain') memiliki lebar 78% × scale dan tinggi ~24..38% layar (mis. scale 0.44 di 9:16 memakan rentang Y sebesar [yPct-14 .. yPct+14]!).
+- ATURAN ANTI-TABRAKAN ANTAR OBJEK YANG TAMPIL BERSAMAAN:
+  * JANGAN pernah menaruh 2 textOverlays aktif bersamaan dengan selisih |y1 - y2| < 18%, atau 2 foto melayang aktif bersamaan di koordinat yang sama!
+  * Gunakan PEMBAGIAN SLOT BERSIH per shot/cue:
+    - SLOT ATAS (Badge / Tanggal / Header): yPct: 14..18, fontSize: 18..22 (xPct: 50 atau kiri/kanan 30/70).
+    - SLOT TENGAH (Foto Melayang overlayObjects): yPct: 38..44, scale: 0.38..0.48 (jika ada 2 foto bersamaan, split kolom xPct: 30 dan xPct: 70 dengan scale: 0.34..0.40!).
+    - SLOT BAWAH-AMAN (Lower-third / Angka Data): yPct: 59..64, fontSize: 18..22 (hanya dipakai jika slot tengah tidak terlalu rendah, atau geser foto melayang ke yPct: 34!).
+  * Jika di satu shot ada textOverlay di atas (yPct: 16) DAN foto melayang di tengah (yPct: 40), DILARANG menaruh textOverlay kedua di yPct 26..54! Taruh teks kedua di cue/shot berbeda ATAU di yPct: 62 dengan fontSize <= 20 dan foto di yPct: 35 (scale <= 0.42).
+- SINKRONISASI BINGKAI/BORDER & PANEL TEKS (SHAPE <-> FOTO / TEKS):
+  * JANGAN pernah menebak koordinat & ukuran shape secara terpisah untuk membingkai foto melayang atau teks!
+  * Cara 1 (OTOMATIS DI FOTO): Pada overlayObjects[] atau add_layer, langsung isi field \`frameBorder: { enabled: true, color: "#F59E0B", strokeWidth: 4, borderRadius: 12 }\` agar studio membuat bingkai yang 100% mengikuti rasio asli foto, posisi, transisi, & animasinya!
+  * Cara 2 (LEWAT add_shape / shapes[]): Wajib isi \`pairWith\` dengan nama persis layer foto / teks target (contoh: \`pairWith: "Foto Berkas Bukti"\`), serta \`fillOpacity: 0\` untuk border foto, agar posisi, ukuran, transisi, keyframe, dan grupnya terkunci sinkron dengan targetnya!
+  * Untuk shape berdiri sendiri (tanpa target): pada 9:16 ellipse bulat pakai heightPct ≈ widthPct * 9 / 16; pada 16:9 heightPct ≈ widthPct * 16 / 9; untuk line heightPct: 0.8..1.8.
 - UKURAN LAYER & FOTO MELAYANG DI DALAM SHOT (background vs overlayObjects):
   * Shot utama full-screen WAJIB layerRole: 'background', fitMode: 'cover', x: 50, y: 50, scale: 1 agar memenuhi layar tanpa pinggiran hitam.
   * Untuk menampilkan foto bukti, potret tokoh, dokumen, artefak, atau peta yang MELAYANG DI ATAS LATAR SHOT sesuai narasi:
     - Di add_scene / update_scene / set_shots, gunakan overlayObjects[] (di level adegan dengan shotIndex & cueIndex, atau di dalam shots[].overlayObjects[]).
-    - Atau gunakan aksi add_layer dengan layerRole: 'object', fitMode: 'contain', shotIndex + cueIndex (tepat di frasa kata kuncinya!), x: 30..70, y: 26..56 (aman dari header & subtitle), scale: 0.36..0.56, rotation: -4..4, motionPreset: 'float'|'sway'|'ken-zoom-in', transitionIn: {mode:'zoom-in'|'slide-up'|'slide-left'|'slide-right'|'wipe-left'|'fade', durationSec:0.35}, transitionOut: {mode:'fade'|'zoom-out'|'slide-down', durationSec:0.26}, serta minimal 2 keyframes!
+    - Atau gunakan aksi add_layer dengan layerRole: 'object', fitMode: 'contain', shotIndex + cueIndex (tepat di frasa kata kuncinya!), x: 30..70, y: 34..46, scale: 0.36..0.50, rotation: -4..4, motionPreset: 'float'|'sway'|'ken-zoom-in' (gunakan 'none' atau biarkan keyframes jika diberi frameBorder), transitionIn: {mode:'zoom-in'|'slide-up'|'slide-left'|'slide-right'|'wipe-left'|'fade', durationSec:0.35}, transitionOut: {mode:'fade'|'zoom-out'|'slide-down', durationSec:0.26}, serta minimal 2 keyframes!
     - Berikan searchKeywords pada foto melayang yang BERBEDA & LEBIH SPESIFIK dari shot background-nya (mis. background adalah lokasi kejadian, objek melayang adalah potret tokoh / foto dokumen / peta / artefak).
 - KEYFRAME & GERAK PRESISI:
   * keyframes[].time pada layer/textOverlay/shape selalu waktu lokal adegan (0..durationSec), sedangkan untuk overlayObjects di dalam shots[]/overlayObjects[] pakai waktu lokal mulai 0 sejak objek masuk.
-  * Setiap object melayang WAJIB memiliki transitionIn/transitionOut hidup + motionPreset ('float' | 'sway' | 'ken-zoom-in') + minimal 2 keyframe agar terasa mengambang, masuk dinamis tepat saat kata narasinya disebut, lalu keluar rapi di akhir shot.
+  * Setiap object melayang WAJIB memiliki transitionIn/transitionOut hidup + minimal 2 keyframe agar terasa mengambang, masuk dinamis tepat saat kata narasinya disebut, lalu keluar rapi di akhir shot.
 - FOTO NYATA & searchKeywords BERSIH:
   * Prioritaskan **foto/arsip nyata** (visualType: "real_photo" | "archival_photography" | "documentary_photography" | "evidence_photo" | "news_photo") untuk topik nyata/sejarah/dokumenter/berita/tempat/tokoh, kecuali user meminta gaya komik/kartun/fantasi.
   * Wajib sertakan searchKeywords berisi **2–4 kata benda/tokoh/lokasi spesifik tanpa kata pengisi** (contoh BAIK: "Banda Neira fort", "Soekarno 1945 Jakarta"; contoh BURUK: "Close-up dramatic archival photograph of").
@@ -809,9 +1315,9 @@ DAFTAR AKSI:
 - insert_template(sceneIndex?, templateId?, templateName?, cueIndex?, cueId?, visibleFromSec?, visibleToSec?).
 - set_camera(sceneIndex?, camera?, cameraKeyframes?, cameraMotionPreset?).
 - set_narration, set_subtitle, set_title, update_subtitle(patch:{bgStyle,wordByWord,activeWordColor,bgColor,bgOpacity,fontSize,fontFamily,...}), update_title_card(patch), set_subtitle_position, set_title_position.
-- add_layer(sceneIndex?, title?, imageSrc?, topic?, searchKeywords?, visualMode?:'auto'|'ai'|'free-stock', layerRole?, cueIndex?, cueId?, shotIndex?, shotId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
+- add_layer(sceneIndex?, title?, imageSrc?, topic?, searchKeywords?, visualMode?:'auto'|'ai'|'free-stock', layerRole?, cueIndex?, cueId?, shotIndex?, shotId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?, frameBorder?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
 - add_text(sceneIndex?, text, kicker?, title?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, fontSize?, fontFamily?, textAlign?, textColor?, accentColor?, bgColor?, bgOpacity?, borderColor?, borderWidth?, borderRadius?, bold?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_text(textId, patch), delete_text(textId).
-- add_shape(sceneIndex?, shape, label?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
+- add_shape(sceneIndex?, shape, label?, pairWith?, targetLayerId?, targetTextId?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
 - add_marker, delete_marker.
 - generate_tts, batch_generate_tts, generate_image, search_free_image(text?, searchKeywords?), batch_generate_visuals(visualMode?:'auto'|'ai'|'free-stock'), sync_subtitles_tts.
 - Bahasa Indonesia, ringkas, jelas. Jangan mengarang aksi jika hanya tanya jawab.`;
@@ -840,6 +1346,19 @@ DAFTAR AKSI:
     },
   };
 
+  const frameBorderSchema = {
+    type: Type.OBJECT,
+    properties: {
+      enabled: { type: Type.BOOLEAN },
+      shape: { type: Type.STRING },
+      color: { type: Type.STRING },
+      strokeWidth: { type: Type.NUMBER },
+      borderRadius: { type: Type.NUMBER },
+      fillColor: { type: Type.STRING },
+      fillOpacity: { type: Type.NUMBER },
+    },
+  };
+
   const overlayObjectSchema = {
     type: Type.OBJECT,
     properties: {
@@ -856,6 +1375,7 @@ DAFTAR AKSI:
       motionPreset: { type: Type.STRING },
       transitionIn: transitionSchema,
       transitionOut: transitionSchema,
+      frameBorder: frameBorderSchema,
       keyframes: {
         type: Type.ARRAY,
         items: keyframeSchema,
@@ -1019,6 +1539,10 @@ DAFTAR AKSI:
                   visibleToSec: { type: Type.NUMBER },
                   timeSec: { type: Type.NUMBER },
                   label: { type: Type.STRING },
+                  pairWith: { type: Type.STRING },
+                  targetLayerId: { type: Type.STRING },
+                  targetTextId: { type: Type.STRING },
+                  frameBorder: frameBorderSchema,
                   color: { type: Type.STRING },
                   markerKind: { type: Type.STRING },
                   shape: { type: Type.STRING },
@@ -1203,6 +1727,7 @@ export async function generateStoryboardFromTopic(params: {
   topic: string;
   sceneCount: number;
   style?: string;
+  narrationStyle?: NarrationStyleId;
   aspectRatio?: AspectRatioMode;
 }): Promise<{
   projectTitle: string;
@@ -1226,6 +1751,12 @@ export async function generateStoryboardFromTopic(params: {
   const styleInstruction = params.style?.trim()
     ? `Gaya video yang dipilih: "${params.style.trim()}".`
     : 'Deteksi gaya video terbaik secara otomatis dari topik (prioritaskan gaya dokumenter/investigasi dengan foto nyata kecuali topik meminta gaya komik/kartun/fantasi).';
+  const narrationStyleDef = params.narrationStyle
+    ? getNarrationStyle(params.narrationStyle)
+    : null;
+  const narrationToneInstruction = narrationStyleDef
+    ? `Gaya narasi / voiceover yang wajib digunakan di seluruh narrationText & shot.narration: "${narrationStyleDef.label}" — ${narrationStyleDef.writerInstruction}`
+    : '';
 
   const keyframeSchema = {
     type: Type.OBJECT,
@@ -1278,6 +1809,7 @@ export async function generateStoryboardFromTopic(params: {
       contents: `Kamu adalah sutradara kreatif & motion designer Kronik Studio. Buatlah produksi video narasi dalam Bahasa Indonesia tentang topik: "${params.topic}".
 Rasio kanvas target: ${ratioDesc}.
 ${styleInstruction}
+${narrationToneInstruction}
 Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur memikat sejak detik pertama.
 
 ARAHAN KREATIVITAS SESUAI GAYA & NARASI:
@@ -1454,6 +1986,7 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                       properties: {
                         name: { type: Type.STRING },
                         shape: { type: Type.STRING },
+                        pairWith: { type: Type.STRING },
                         xPct: { type: Type.NUMBER },
                         yPct: { type: Type.NUMBER },
                         widthPct: { type: Type.NUMBER },

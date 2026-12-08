@@ -173,6 +173,40 @@
             "visibleToSec": 3.15
           },
           {
+            "id": "layer-shot-1-1",
+            "name": "Shot 01 · scene1-1796616923102",
+            "imageSrc": "/api/assets/scene1-1796616923102.jpeg",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "cover",
+            "motionPreset": "ken-zoom-in",
+            "motionIntensity": 1,
+            "blendMode": "normal",
+            "keyframes": [
+              {
+                "id": "layer-shot-1-1-kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ],
+            "mediaType": "image",
+            "visibleFromSec": 0,
+            "visibleToSec": 2.15,
+            "transitionIn": {
+              "mode": "none",
+              "durationSec": 0
+            },
+            "transitionOut": {
+              "mode": "zoom-in",
+              "durationSec": 0.35
+            }
+          },
+          {
             "id": "layer-shot-1-2",
             "name": "Shot 02 · Sinematik",
             "imageSrc": "/api/media/proj-naskah-1796667134743-5gjt/pexels-kevin-yung-2152346613-378-1796675945785.jpg",
@@ -183,12 +217,12 @@
             "motionPreset": "none",
             "motionIntensity": 1,
             "blendMode": "normal",
-            "visibleFromSec": 2.47,
+            "visibleFromSec": 2.15,
             "visibleToSec": null,
             "keyframes": [
               {
                 "id": "kf-1796674306576-ksv",
-                "time": 2.55,
+                "time": 2.23,
                 "x": 53.5,
                 "y": 48.9,
                 "scale": 0.15,
@@ -206,7 +240,7 @@
               },
               {
                 "id": "kf-1796676597589-ciz",
-                "time": 3.1,
+                "time": 2.81,
                 "x": 52,
                 "y": 50.3,
                 "scale": 3.28,
@@ -224,7 +258,7 @@
               },
               {
                 "id": "kf-1796676642589-rs3",
-                "time": 7.7,
+                "time": 7.64,
                 "x": 15.7,
                 "y": 50,
                 "scale": 3.28,
@@ -240,7 +274,8 @@
                   1
                 ]
               }
-            ]
+            ],
+            "shotId": "shot-1-2"
           },
           {
             "id": "ai-layer-1796729900855-5ey",
@@ -357,16 +392,25 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
-            ]
+            ],
+            "mediaType": "image",
+            "visibleFromSec": 0,
+            "visibleToSec": null
           }
         ],
         "groups": [],
         "markers": [
           {
             "id": "marker-shot-scene-naskah-1796667134742-1-2a53-2",
-            "timeSec": 2.47,
+            "timeSec": 2.15,
             "label": "Shot 02",
             "color": "#38BDF8",
             "kind": "shot"
@@ -398,7 +442,7 @@
             "id": "shot-1-1",
             "label": "01",
             "startSec": 0,
-            "endSec": 2.47,
+            "endSec": 2.15,
             "narration": "Jauh di ujung timur Nusantara...",
             "visualDescription": "Peta geografis Indonesia yang akurat. Tampilkan seluruh kepulauan Indonesia, kemudian fokuskan kamera menuju Pulau Papua di bagian timur.",
             "visualType": "animated_map",
@@ -409,7 +453,7 @@
           {
             "id": "shot-1-2",
             "label": "02",
-            "startSec": 2.47,
+            "startSec": 2.15,
             "endSec": 9,
             "narration": "Terdapat sebuah tanah yang menyimpan sejarah luar biasa. Namanya Papua.",
             "visualDescription": "Panorama sinematik pegunungan, hutan tropis, dan lembah Papua. Tampilkan judul PAPUA secara dramatis.",
@@ -445,7 +489,7 @@
             {
               "id": "cue-sync-scene-naskah-1796667134742-1-2a53-1",
               "start": 0.1,
-              "end": 2.17,
+              "end": 2.15,
               "text": "Jauh di ujung timur Nusantara"
             },
             {
@@ -457,22 +501,24 @@
             {
               "id": "cue-sync-scene-naskah-1796667134742-1-2a53-3",
               "start": 4.89,
-              "end": 5.86,
+              "end": 5.84,
               "text": "luar biasa"
             },
             {
               "id": "cue-sync-scene-naskah-1796667134742-1-2a53-4",
               "start": 6.58,
-              "end": 7.81,
+              "end": 7.84,
               "text": "Namanya Papua"
             }
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
-          "src": "/api/media/proj-naskah-1796667134743-5gjt/tts-scene-naskah-1796667134742-1-2a53-1796729649588.mp3",
+          "src": "/api/media/proj-naskah-1796667134743-5gjt/tts-scene-naskah-1796667134742-1-2a53-1796764019723.mp3",
           "durationSec": 8.54,
           "volume": 1,
           "sourceType": "tts",
@@ -731,7 +777,7 @@
           {
             "id": "layer-shot-2-1",
             "name": "Shot 03 · Rekonstruksi sejarah",
-            "imageSrc": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22900%22%20height%3D%221600%22%20viewBox%3D%220%200%20900%201600%22%20font-family%3D%22Helvetica%2C%20Arial%2C%20sans-serif%22%20text-anchor%3D%22middle%22%3E%0A%3Cdefs%3E%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%230F172A%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231E293B%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%0A%3Crect%20width%3D%22900%22%20height%3D%221600%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%3Crect%20x%3D%2236%22%20y%3D%2236%22%20width%3D%22828%22%20height%3D%221528%22%20rx%3D%2228%22%20fill%3D%22none%22%20stroke%3D%22%23F59E0B%22%20stroke-opacity%3D%220.8%22%20stroke-width%3D%224%22%20stroke-dasharray%3D%2220%2014%22%2F%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22150%22%20fill%3D%22%23F59E0B%22%20font-size%3D%2226%22%20letter-spacing%3D%226%22%3EPLACEHOLDER%20OBJEK%20GAMBAR%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22660%22%20fill%3D%22%23F8FAFC%22%20font-size%3D%22170%22%20font-weight%3D%22700%22%3ESHOT%2003%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22746%22%20fill%3D%22%23CBD5E1%22%20font-size%3D%2244%22%3ERekonstruksi%20sejarah%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22842%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3ERekonstruksi%20kehidupan%20manusia%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22896%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Emasa%20lampau%20di%20kawasan%20Papua.%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22950%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3ETampilkan%20lingkungan%20hutan%2C%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%221004%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Esungai%2C%20dan%20aktivitas%20berburu%20atau%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%221058%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Emengumpulkan%20makanan.%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%221490%22%20fill%3D%22%2364748B%22%20font-size%3D%2228%22%3EPlaceholder%20%C2%B7%20ganti%20lewat%20panel%20Layer%3C%2Ftext%3E%0A%3C%2Fsvg%3E",
+            "imageSrc": "/api/media/proj-naskah-1796667134743-5gjt/free-scene-naskah-1796667134743-2-9hda-1796764595721.jpg",
             "mediaType": "image",
             "visible": true,
             "layerRole": "object",
@@ -763,7 +809,7 @@
           {
             "id": "layer-shot-2-2",
             "name": "Shot 04 · Rekonstruksi sejarah",
-            "imageSrc": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22900%22%20height%3D%221600%22%20viewBox%3D%220%200%20900%201600%22%20font-family%3D%22Helvetica%2C%20Arial%2C%20sans-serif%22%20text-anchor%3D%22middle%22%3E%0A%3Cdefs%3E%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%230F172A%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231E293B%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%0A%3Crect%20width%3D%22900%22%20height%3D%221600%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%3Crect%20x%3D%2236%22%20y%3D%2236%22%20width%3D%22828%22%20height%3D%221528%22%20rx%3D%2228%22%20fill%3D%22none%22%20stroke%3D%22%2338BDF8%22%20stroke-opacity%3D%220.8%22%20stroke-width%3D%224%22%20stroke-dasharray%3D%2220%2014%22%2F%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22150%22%20fill%3D%22%2338BDF8%22%20font-size%3D%2226%22%20letter-spacing%3D%226%22%3EPLACEHOLDER%20OBJEK%20GAMBAR%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22660%22%20fill%3D%22%23F8FAFC%22%20font-size%3D%22170%22%20font-weight%3D%22700%22%3ESHOT%2004%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22746%22%20fill%3D%22%23CBD5E1%22%20font-size%3D%2244%22%3ERekonstruksi%20sejarah%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22842%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3EPermukiman%20tradisional%20Papua%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22896%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Edengan%20rumah%20tradisional%2C%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22950%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Elingkungan%20alami%2C%20dan%20aktivitas%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%221004%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Emasyarakat%20sehari-hari.%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%221490%22%20fill%3D%22%2364748B%22%20font-size%3D%2228%22%3EPlaceholder%20%C2%B7%20ganti%20lewat%20panel%20Layer%3C%2Ftext%3E%0A%3C%2Fsvg%3E",
+            "imageSrc": "/api/media/proj-naskah-1796667134743-5gjt/free-scene-naskah-1796667134743-2-9hda-1796764563295.jpg",
             "mediaType": "image",
             "visible": true,
             "layerRole": "object",
@@ -795,7 +841,7 @@
           {
             "id": "layer-shot-2-3",
             "name": "Shot 05 · Foto dokumenter",
-            "imageSrc": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22900%22%20height%3D%221600%22%20viewBox%3D%220%200%20900%201600%22%20font-family%3D%22Helvetica%2C%20Arial%2C%20sans-serif%22%20text-anchor%3D%22middle%22%3E%0A%3Cdefs%3E%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%230F172A%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231E293B%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%0A%3Crect%20width%3D%22900%22%20height%3D%221600%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%3Crect%20x%3D%2236%22%20y%3D%2236%22%20width%3D%22828%22%20height%3D%221528%22%20rx%3D%2228%22%20fill%3D%22none%22%20stroke%3D%22%2334D399%22%20stroke-opacity%3D%220.8%22%20stroke-width%3D%224%22%20stroke-dasharray%3D%2220%2014%22%2F%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22150%22%20fill%3D%22%2334D399%22%20font-size%3D%2226%22%20letter-spacing%3D%226%22%3EPLACEHOLDER%20OBJEK%20GAMBAR%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22660%22%20fill%3D%22%23F8FAFC%22%20font-size%3D%22170%22%20font-weight%3D%22700%22%3ESHOT%2005%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22746%22%20fill%3D%22%23CBD5E1%22%20font-size%3D%2244%22%3EFoto%20dokumenter%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22842%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3EMontase%20potret%20masyarakat%20dari%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22896%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Eberbagai%20kelompok%20budaya%20Papua.%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22950%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3ETampilkan%20keragaman%20pakaian%2C%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%221004%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Eaksesori%2C%20dan%20identitas%20budaya%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%221058%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Esecara%20autentik.%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%221490%22%20fill%3D%22%2364748B%22%20font-size%3D%2228%22%3EPlaceholder%20%C2%B7%20ganti%20lewat%20panel%20Layer%3C%2Ftext%3E%0A%3C%2Fsvg%3E",
+            "imageSrc": "/api/media/proj-naskah-1796667134743-5gjt/free-scene-naskah-1796667134743-2-9hda-1796764615108.jpg",
             "mediaType": "image",
             "visible": true,
             "layerRole": "object",
@@ -827,11 +873,11 @@
           {
             "id": "layer-shot-2-4",
             "name": "Shot 06 · Foto dokumenter",
-            "imageSrc": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22900%22%20height%3D%221600%22%20viewBox%3D%220%200%20900%201600%22%20font-family%3D%22Helvetica%2C%20Arial%2C%20sans-serif%22%20text-anchor%3D%22middle%22%3E%0A%3Cdefs%3E%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%230F172A%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231E293B%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%0A%3Crect%20width%3D%22900%22%20height%3D%221600%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%3Crect%20x%3D%2236%22%20y%3D%2236%22%20width%3D%22828%22%20height%3D%221528%22%20rx%3D%2228%22%20fill%3D%22none%22%20stroke%3D%22%23FB7185%22%20stroke-opacity%3D%220.8%22%20stroke-width%3D%224%22%20stroke-dasharray%3D%2220%2014%22%2F%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22150%22%20fill%3D%22%23FB7185%22%20font-size%3D%2226%22%20letter-spacing%3D%226%22%3EPLACEHOLDER%20OBJEK%20GAMBAR%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22660%22%20fill%3D%22%23F8FAFC%22%20font-size%3D%22170%22%20font-weight%3D%22700%22%3ESHOT%2006%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22746%22%20fill%3D%22%23CBD5E1%22%20font-size%3D%2244%22%3EFoto%20dokumenter%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%22842%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3EAktivitas%20budaya%20masyarakat%20Papua%2C%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22896%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Ekerajinan%20tangan%2C%20interaksi%3C%2Ftext%3E%3Ctext%20x%3D%22450%22%20y%3D%22950%22%20fill%3D%22%2394A3B8%22%20font-size%3D%2234%22%3Ekeluarga%2C%20dan%20kegiatan%20komunal.%3C%2Ftext%3E%0A%3Ctext%20x%3D%22450%22%20y%3D%221490%22%20fill%3D%22%2364748B%22%20font-size%3D%2228%22%3EPlaceholder%20%C2%B7%20ganti%20lewat%20panel%20Layer%3C%2Ftext%3E%0A%3C%2Fsvg%3E",
+            "imageSrc": "/api/media/proj-naskah-1796667134743-5gjt/free-scene-naskah-1796667134743-2-9hda-1796764622504.jpg",
             "mediaType": "image",
             "visible": true,
             "layerRole": "object",
-            "fitMode": "contain",
+            "fitMode": "cover",
             "motionPreset": "none",
             "motionIntensity": 1,
             "blendMode": "normal",
@@ -844,6 +890,24 @@
                 "x": 50,
                 "y": 50,
                 "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              },
+              {
+                "id": "kf-1796764647866-sbf",
+                "time": 13.8,
+                "x": 60.2,
+                "y": 86.8,
+                "scale": 1.22,
+                "scaleX": 1,
+                "scaleY": 1,
                 "rotation": 0,
                 "opacity": 1,
                 "easing": "easeInOut",
@@ -1011,7 +1075,9 @@
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/proj-naskah-1796667134743-5gjt/tts-scene-naskah-1796667134743-2-9hda-1796678013985.mp3",
@@ -1541,7 +1607,9 @@
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -1974,7 +2042,9 @@
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -2287,7 +2357,9 @@
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -2663,7 +2735,9 @@
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -3108,7 +3182,9 @@
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -3427,7 +3503,9 @@
           ],
           "timelineMode": "manual",
           "wordByWord": false,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -3561,7 +3639,7 @@
       }
     ],
     "createdAt": "2026-12-07T18:12:14.742Z",
-    "updatedAt": "2026-12-08T11:49:11.859Z"
+    "updatedAt": "2026-12-08T21:18:37.289Z"
   },
   {
     "id": "kronik-papua-sejarah-tersembunyi",
@@ -4332,7 +4410,11 @@
           "timelineMode": "manual",
           "cues": [],
           "bold": false,
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -4974,7 +5056,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -5325,7 +5411,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -5582,7 +5672,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -5839,7 +5933,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -6096,7 +6194,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -6353,7 +6455,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -6610,7 +6716,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -6867,7 +6977,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -7124,7 +7238,11 @@
               "end": 6.1,
               "text": "selama puluhan ribu tahun"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -7376,7 +7494,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.65
+          "backgroundOpacity": 0.65,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -7622,7 +7744,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.65
+          "backgroundOpacity": 0.65,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -7868,7 +7994,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.65
+          "backgroundOpacity": 0.65,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -8114,7 +8244,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.65
+          "backgroundOpacity": 0.65,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -8360,7 +8494,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.65
+          "backgroundOpacity": 0.65,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -8606,7 +8744,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.65
+          "backgroundOpacity": 0.65,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -8852,7 +8994,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.7
+          "backgroundOpacity": 0.7,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -9098,7 +9244,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.7
+          "backgroundOpacity": 0.7,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -9344,7 +9494,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.7
+          "backgroundOpacity": 0.7,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -9590,7 +9744,11 @@
           "position": "bottom",
           "color": "#FFFFFF",
           "backgroundColor": "#000000",
-          "backgroundOpacity": 0.65
+          "backgroundOpacity": 0.65,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -9870,7 +10028,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -10408,7 +10570,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -10641,7 +10807,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -10874,7 +11044,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -11107,7 +11281,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -11340,7 +11518,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -11573,7 +11755,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -11806,7 +11992,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -12039,7 +12229,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -12272,7 +12466,11 @@
           "borderRadius": 8,
           "cues": [],
           "timelineMode": "auto",
-          "borderEnabled": false
+          "borderEnabled": false,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -12652,7 +12850,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-00-1796505405651.mp3",
@@ -13100,7 +13302,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-01-1796505413189.mp3",
@@ -13519,7 +13725,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-02-1796505417069.mp3",
@@ -13976,7 +14186,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-03-1796505422743.mp3",
@@ -14391,7 +14605,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-04-1796505427487.mp3",
@@ -14760,7 +14978,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-05-1796505435412.mp3",
@@ -15180,7 +15402,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-06-1796505443075.mp3",
@@ -15604,7 +15830,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-07-1796505453137.mp3",
@@ -16015,7 +16245,11 @@
               "end": 19.2,
               "text": "memperebutkannya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pala-banda-2026/tts-pala-08-1796529241476.mp3",
@@ -16449,7 +16683,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -16633,7 +16871,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -16817,7 +17059,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -17212,7 +17458,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -17560,7 +17810,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -18011,7 +18265,11 @@
               "text": "BAGAIMANA JIKA KELUARGA KORBAN TAK PERNAH MEMPERTANYAKANNYA?"
             }
           ],
-          "timelineMode": "auto"
+          "timelineMode": "auto",
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -18596,7 +18854,11 @@
               "text": "BAGAIMANA JIKA KELUARGA KORBAN TAK PERNAH MEMPERTANYAKANNYA?"
             }
           ],
-          "timelineMode": "auto"
+          "timelineMode": "auto",
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -19189,7 +19451,11 @@
               "text": "BAGAIMANA JIKA KELUARGA KORBAN TAK PERNAH MEMPERTANYAKANNYA?"
             }
           ],
-          "timelineMode": "auto"
+          "timelineMode": "auto",
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -19807,7 +20073,11 @@
               "text": "BAGAIMANA JIKA KELUARGA KORBAN TAK PERNAH MEMPERTANYAKANNYA?"
             }
           ],
-          "timelineMode": "auto"
+          "timelineMode": "auto",
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "titleCard": {
           "enabled": false,
@@ -20799,7 +21069,9 @@
               "end": 14.3,
               "text": "di bawah mantelnya"
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pencurian-mona-lisa-1911/tts-scene-ml-01-1796412301366.mp3",
@@ -21335,7 +21607,9 @@
               "end": 11.4,
               "text": "Alarm pun berbunyi."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pencurian-mona-lisa-1911/tts-scene-ml-02-1796412302323.mp3",
@@ -21906,7 +22180,9 @@
               "end": 12,
               "text": "pernah muncul di arsip."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pencurian-mona-lisa-1911/tts-scene-ml-03-1796412303079.mp3",
@@ -22449,7 +22725,9 @@
               "end": 12,
               "text": "ke tanah airnya."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pencurian-mona-lisa-1911/tts-scene-ml-04-1796412303928.mp3",
@@ -22987,7 +23265,9 @@
               "end": 12,
               "text": "menjadi ikon dunia."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/pencurian-mona-lisa-1911/tts-scene-ml-05-1796412304679.mp3",
@@ -23470,7 +23750,9 @@
               "end": 11.6,
               "text": "Satu-satunya cahaya: menara suar tua di ujung tanjung."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/menara-suar-terakhir-badai/tts-mst-01-1796409255417.mp3",
@@ -24040,7 +24322,9 @@
               "end": 11.6,
               "text": "Lensa berputar: satu putaran, delapan detik."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/menara-suar-terakhir-badai/tts-mst-02-1796409264463.mp3",
@@ -24638,7 +24922,9 @@
               "end": 12.6,
               "text": "Lima putaran lagi, dan daratan akan terlihat."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/menara-suar-terakhir-badai/tts-mst-03-1796409272678.mp3",
@@ -25167,7 +25453,9 @@
               "end": 12.8,
               "text": "Ia menghitung nelayan yang kembali dengan namanya."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/menara-suar-terakhir-badai/tts-mst-04-1796409281101.mp3",
@@ -25570,7 +25858,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/sangkuriang-tangkuban-perahu/tts-sg-01-1796407547176.mp3",
@@ -25954,7 +26246,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/sangkuriang-tangkuban-perahu/tts-sg-02-1796407554502.mp3",
@@ -26308,7 +26604,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/sangkuriang-tangkuban-perahu/tts-sg-03-1796407559086.mp3",
@@ -26692,7 +26992,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/sangkuriang-tangkuban-perahu/tts-sg-04-1796407563153.mp3",
@@ -27237,7 +27541,9 @@
               "end": 21.3,
               "text": "Namun, kapal itu berlayar tanpa arah, terombang-ambing seperti kapal hantu."
             }
-          ]
+          ],
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/proj-1796384114968-ltzf/tts-scene-1796384114968-maub-1796384770948.mp3",
@@ -27670,7 +27976,9 @@
           "borderOpacity": 0.16,
           "borderRadius": 6,
           "wordByWord": true,
-          "maxWordsPerLine": 6
+          "maxWordsPerLine": 6,
+          "bgStyle": "box",
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/proj-1796384114968-ltzf/tts-scene-1796384872531-nnlz-1796385012524.mp3",
@@ -28052,7 +28360,10 @@
           "borderWidth": 1,
           "borderOpacity": 0.16,
           "borderRadius": 6,
-          "wordByWord": true
+          "wordByWord": true,
+          "bgStyle": "box",
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/proj-1796384114968-ltzf/tts-scene-1796385118730-rwc4-1796385228284.mp3",
@@ -28273,7 +28584,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": "/api/media/proj-1796384114968-ltzf/tts-scene-1796385232634-3dyx-1796385397653.mp3",
@@ -28620,7 +28935,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -28835,7 +29154,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -29066,7 +29389,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -29297,7 +29624,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -29512,7 +29843,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -29743,7 +30078,11 @@
           "borderColor": "#F7F4EE",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -29986,7 +30325,11 @@
           "borderColor": "#F1F5F9",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -30199,7 +30542,11 @@
           "borderColor": "#F1F5F9",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -30412,7 +30759,11 @@
           "borderColor": "#F1F5F9",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -30625,7 +30976,11 @@
           "borderColor": "#F1F5F9",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -30838,7 +31193,11 @@
           "borderColor": "#F1F5F9",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,
@@ -31051,7 +31410,11 @@
           "borderColor": "#F1F5F9",
           "borderWidth": 1,
           "borderOpacity": 0.16,
-          "borderRadius": 6
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
         },
         "audio": {
           "src": null,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bookmark, Copy, FileText, FolderOpen, Loader2, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
-import type { AspectRatioMode, ComicProject, ProviderStatus } from '../../shared/comicTypes';
+import type { AspectRatioMode, ComicProject, NarrationStyleId, ProviderStatus } from '../../shared/comicTypes';
+import { NARRATION_STYLES } from '../../shared/narrationStyles';
 import {
   deleteTemplateOnServer,
   fetchTemplateProject,
@@ -35,13 +36,15 @@ interface ProjectModalProps {
     topic: string,
     sceneCount: number,
     aspectRatio: AspectRatioMode,
-    style?: string
+    style?: string,
+    narrationStyle?: NarrationStyleId
   ) => Promise<void>;
   onCreateFromPlainNarration?: (opts: {
     title: string;
     rawText: string;
     aspectRatio: AspectRatioMode;
     autoGenerateTts?: boolean;
+    narrationStyle?: NarrationStyleId;
   }) => Promise<void>;
   onDuplicateProject: (project: ComicProject) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
@@ -72,7 +75,9 @@ export function ProjectModal({
   const [aiTopic, setAiTopic] = useState('');
   const [aiSceneCount, setAiSceneCount] = useState(4);
   const [aiStyle, setAiStyle] = useState('');
+  const [aiNarrationStyle, setAiNarrationStyle] = useState<NarrationStyleId>('serius');
   const [narrationText, setNarrationText] = useState('');
+  const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>('serius');
   const [narrationAutoTts, setNarrationAutoTts] = useState(true);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [busyPercent, setBusyPercent] = useState<number | null>(null);
@@ -196,7 +201,7 @@ export function ProjectModal({
     setErrorMsg(null);
     setBusyMsg('Menulis naskah adegan & membuat proyek...');
     try {
-      await onCreateAiProject(aiTopic.trim(), aiSceneCount, newRatio, aiStyle || undefined);
+      await onCreateAiProject(aiTopic.trim(), aiSceneCount, newRatio, aiStyle || undefined, aiNarrationStyle);
       setAiTopic('');
       onClose();
     } catch (err) {
@@ -224,6 +229,7 @@ export function ProjectModal({
         rawText: narrationText.trim(),
         aspectRatio: newRatio,
         autoGenerateTts: narrationAutoTts,
+        narrationStyle,
       });
       setNarrationText('');
       setNewTitle('');
@@ -635,6 +641,23 @@ export function ProjectModal({
                   placeholder="Tempel teks narasi polos di sini (pisahkan paragraf dengan baris kosong untuk tiap adegan)..."
                   className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500"
                 />
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] text-slate-400 whitespace-nowrap">
+                    Gaya Voiceover:
+                  </label>
+                  <select
+                    value={narrationStyle}
+                    onChange={(e) => setNarrationStyle(e.target.value as NarrationStyleId)}
+                    className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                    aria-label="Gaya Voiceover Narasi Polos"
+                  >
+                    {NARRATION_STYLES.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.label} ({st.badge})
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <label className="flex items-center gap-2 text-[11px] text-slate-300">
                   <input
                     type="checkbox"
@@ -705,6 +728,23 @@ export function ProjectModal({
                   <option value="explainer_data">Edukasi & Infografik Data</option>
                   <option value="comic_drama">Komik & Cerita Dramatis</option>
                 </select>
+                <div className="flex items-center gap-2 sm:col-span-2">
+                  <label className="text-xs text-slate-400 whitespace-nowrap">
+                    Gaya Narasi / VO:
+                  </label>
+                  <select
+                    value={aiNarrationStyle}
+                    onChange={(e) => setAiNarrationStyle(e.target.value as NarrationStyleId)}
+                    className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                    aria-label="Gaya Narasi AI"
+                  >
+                    {NARRATION_STYLES.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.label} — {st.shortDesc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <button

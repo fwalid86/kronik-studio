@@ -12,12 +12,14 @@ import {
   Loader2,
   Mic,
   Music,
+  Newspaper,
   Palette,
   PanelRightClose,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Search,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -37,9 +39,11 @@ import type {
   ColorGrading,
   ComicProject,
   ComicScene,
+  FreeImageProviderId,
   KeyframeEasing,
   LayerKeyframe,
   LayerMotionPreset,
+  NarrationStyleId,
   ObjectTransitionConfig,
   ObjectTransitionMode,
   ProviderStatus,
@@ -51,6 +55,7 @@ import type {
   SubtitleConfig,
   TitleConfig,
 } from '../../shared/comicTypes';
+import { getNarrationStyle, NARRATION_STYLES } from '../../shared/narrationStyles';
 import { resolveLayerMediaType } from '../../shared/layerMedia';
 import { evaluateCameraAtTime, evaluateKeyframesAtTime } from '../../shared/motionEngine';
 import {
@@ -310,6 +315,15 @@ interface InspectorPanelProps {
     transitionOut?: ObjectTransitionConfig
   ) => void;
   onGenerateVisualForLayer?: (layerId: string, mode?: 'ai' | 'free-stock') => void;
+  onOpenVisualSearchGen?: (opts?: {
+    sceneId?: string;
+    layerId?: string;
+    shotId?: string;
+    defaultTab?: 'search' | 'news' | 'generate';
+    initialQuery?: string;
+    initialPrompt?: string;
+    targetLabel?: string;
+  }) => void;
   onSyncSceneWithTts?: (sceneId?: string) => void;
   onGenerateSceneTts: () => void;
   onGenerateTtsForScene?: (sceneId: string) => void;
@@ -433,6 +447,7 @@ export function InspectorPanel({
   onApplyLayerMotionToAll,
   onApplyObjectTransitionsToAll,
   onGenerateVisualForLayer,
+  onOpenVisualSearchGen,
   onSyncSceneWithTts,
   onGenerateSceneTts,
   onAddAudioObject,
@@ -1067,6 +1082,26 @@ export function InspectorPanel({
                   </div>
                 }
               >
+                <div className="mb-2 flex items-center gap-2">
+                  <label className="text-[11px] text-slate-400 whitespace-nowrap">
+                    Gaya VO:
+                  </label>
+                  <select
+                    value={project.ttsStyle || 'serius'}
+                    onChange={(e) =>
+                      onUpdateProject({ ttsStyle: e.target.value as NarrationStyleId })
+                    }
+                    title={getNarrationStyle(project.ttsStyle).shortDesc}
+                    aria-label="Gaya Narasi Voiceover"
+                    className="min-w-0 flex-1 rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[11px] text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                  >
+                    {NARRATION_STYLES.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.label} ({st.badge})
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <textarea
                   ref={narrationRef}
                   rows={3}
@@ -1108,29 +1143,56 @@ export function InspectorPanel({
                 <div className="space-y-2 border-t border-[#242938] pt-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-medium text-slate-300">
-                      Generator Gambar Komik AI
+                      Generator Gambar AI &amp; Cari Foto
                     </span>
                     <span className="font-mono text-[10px] text-slate-500">
                       {project.aspectRatio}
                     </span>
                   </div>
-                  <select
-                    value={project.aiImageProvider}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        aiImageProvider: e.target.value as AiImageProviderId,
-                      })
-                    }
-                    aria-label="Provider Gambar AI"
-                    className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
-                  >
-                    {(providers?.aiImage ?? []).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                        {!p.configured ? ' (Perlu Key di Secrets)' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">
+                      Provider AI Pembuat Gambar
+                    </label>
+                    <select
+                      value={project.aiImageProvider}
+                      onChange={(e) =>
+                        onUpdateProject({
+                          aiImageProvider: e.target.value as AiImageProviderId,
+                        })
+                      }
+                      aria-label="Provider Gambar AI"
+                      className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                    >
+                      {(providers?.aiImage ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                          {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-slate-400">
+                      Sumber Pencarian Foto Gratis
+                    </label>
+                    <select
+                      value={project.freeImageProvider || 'auto'}
+                      onChange={(e) =>
+                        onUpdateProject({
+                          freeImageProvider: e.target.value as FreeImageProviderId,
+                        })
+                      }
+                      aria-label="Provider Foto Gratis"
+                      className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                    >
+                      {(providers?.freeImage ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                          {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <input
                     type="text"
                     value={customAiPrompt}
@@ -1138,15 +1200,53 @@ export function InspectorPanel({
                     placeholder="Opsional: detail visual (kosong = ikuti narasi)"
                     className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-[#6366F1] focus:outline-none"
                   />
-                  <button
-                    type="button"
-                    disabled={Boolean(busyMessage)}
-                    onClick={() => onGenerateAiImage(customAiPrompt)}
-                    className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3] disabled:opacity-50"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>Buat Gambar Sesuai Narasi</span>
-                  </button>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMessage)}
+                      onClick={() => onGenerateAiImage(customAiPrompt)}
+                      className="flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded bg-[#4F46E5] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3] disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>Generate AI</span>
+                    </button>
+                    {onOpenVisualSearchGen && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenVisualSearchGen({
+                              sceneId: scene.id,
+                              defaultTab: 'search',
+                              initialQuery: customAiPrompt.trim() || scene.title,
+                              initialPrompt: customAiPrompt.trim() || scene.narrationText,
+                              targetLabel: 'Latar / Layer Baru Adegan',
+                            })
+                          }
+                          className="flex min-h-[34px] items-center justify-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
+                        >
+                          <Search className="h-3.5 w-3.5 text-indigo-300" />
+                          <span>Cari Gambar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenVisualSearchGen({
+                              sceneId: scene.id,
+                              defaultTab: 'news',
+                              initialQuery: customAiPrompt.trim() || scene.title,
+                              initialPrompt: customAiPrompt.trim() || scene.narrationText,
+                              targetLabel: 'Latar / Layer Baru Adegan',
+                            })
+                          }
+                          className="flex min-h-[34px] items-center justify-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
+                        >
+                          <Newspaper className="h-3.5 w-3.5 text-indigo-300" />
+                          <span>Berita</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex gap-2 border-t border-[#242938] pt-2.5">
@@ -1936,6 +2036,48 @@ export function InspectorPanel({
                               />
                             </label>
                           </div>
+                          {onOpenVisualSearchGen && (
+                            <div className="mt-1.5 flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenVisualSearchGen({
+                                    sceneId: scene.id,
+                                    layerId: selectedLayer.id,
+                                    defaultTab: 'search',
+                                    initialQuery:
+                                      selectedLayer.searchKeywords ||
+                                      selectedLayer.visualDescription ||
+                                      selectedLayer.name,
+                                    initialPrompt:
+                                      selectedLayer.visualDescription || scene.narrationText,
+                                    targetLabel: `Layer: ${selectedLayer.name}`,
+                                  })
+                                }
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 py-1 text-[10px] font-medium text-slate-200 hover:border-[#6366F1]/60"
+                              >
+                                <Search className="h-3 w-3 text-indigo-300" />
+                                <span>Cari Gambar Gratis</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenVisualSearchGen({
+                                    sceneId: scene.id,
+                                    layerId: selectedLayer.id,
+                                    defaultTab: 'generate',
+                                    initialPrompt:
+                                      selectedLayer.visualDescription || scene.narrationText,
+                                    targetLabel: `Layer: ${selectedLayer.name}`,
+                                  })
+                                }
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-[#6366F1]/40 bg-[#6366F1]/15 px-2 py-1 text-[10px] font-medium text-indigo-200 hover:bg-[#6366F1]/25"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>Generate AI Layer</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <GroupAssignment
                           groups={scene.groups || []}

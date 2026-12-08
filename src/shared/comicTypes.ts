@@ -231,10 +231,18 @@ export interface SceneShotPlan {
 
 export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
 
+export type SceneShapePurpose =
+  | 'photo_frame'
+  | 'text_backdrop'
+  | 'timeline_divider'
+  | 'focus_callout';
+
 /** Bentuk dekoratif (kotak, elips, segitiga, garis) di atas layer adegan. */
 export interface SceneShapeOverlay {
   id: string;
   name?: string;
+  /** Tujuan fungsional bentuk agar AI tidak membuat shape dekoratif acak tanpa fungsi. */
+  purpose?: SceneShapePurpose;
   /** Grup objek adegan tempat bentuk ini bergabung (opsional). */
   groupId?: string | null;
   shape: SceneShapeKind;
@@ -267,6 +275,10 @@ export interface SceneShapeOverlay {
   shotId?: string | null;
   transitionIn?: ObjectTransitionConfig;
   transitionOut?: ObjectTransitionConfig;
+  /** ID layer foto melayang yang dibingkai bentuk ini agar ukuran, posisi & animasi selalu sinkron. */
+  linkedLayerId?: string | null;
+  /** ID textOverlay yang menjadi jangkar backdrop bentuk ini (opsional). */
+  linkedTextId?: string | null;
 }
 
 export interface SubtitleConfig {
@@ -311,6 +323,9 @@ export interface SceneAudioWordTiming {
   end: number;
 }
 
+import type { NarrationStyleId } from './narrationStyles.ts';
+export type { NarrationStyleId } from './narrationStyles.ts';
+
 export interface SceneAudio {
   src: string | null;
   durationSec: number;
@@ -318,6 +333,7 @@ export interface SceneAudio {
   sourceType: 'none' | 'tts' | 'uploaded';
   provider?: string;
   voice?: string;
+  style?: NarrationStyleId;
   wordTimings?: SceneAudioWordTiming[];
 }
 
@@ -407,8 +423,89 @@ export type TtsProviderId =
 
 export type AiImageProviderId =
   | 'pollinations-flux'
+  | 'pollinations-sana'
+  | 'aihorde'
+  | 'pollinations-zimage'
+  | 'pollinations-klein'
+  | 'pollinations-mai'
+  | 'cloudflare-flux'
+  | 'huggingface-flux'
+  | 'huggingface-sdxl'
+  | 'together-flux'
+  | 'siliconflow-flux'
+  | 'segmind-sdxl'
+  | 'nvidia-flux'
   | 'gemini-image'
   | 'openai-image';
+
+export type FreeImageProviderId =
+  | 'auto'
+  | 'wikipedia-en'
+  | 'wikipedia-id'
+  | 'wikimedia-commons'
+  | 'openverse'
+  | 'nasa-images'
+  | 'artic'
+  | 'cleveland'
+  | 'vam'
+  | 'archive'
+  | 'inaturalist'
+  | 'wallhaven'
+  | 'pexels'
+  | 'unsplash'
+  | 'pixabay'
+  | 'smithsonian'
+  | 'harvard'
+  | 'europeana';
+
+export type NewsRegion = 'all' | 'id' | 'global';
+
+export type NewsCategory =
+  | 'all'
+  | 'general'
+  | 'national'
+  | 'world'
+  | 'business'
+  | 'tech'
+  | 'science'
+  | 'law';
+
+export type NewsProviderId =
+  | 'auto'
+  | 'antara'
+  | 'cnn-id'
+  | 'cnbc-id'
+  | 'republika'
+  | 'tempo'
+  | 'bbc-id'
+  | 'gnews-rss-id'
+  | 'gdelt'
+  | 'bbc-world'
+  | 'aljazeera'
+  | 'guardian'
+  | 'dw'
+  | 'npr'
+  | 'spaceflight'
+  | 'gnews-rss-global'
+  | 'gnews-api'
+  | 'newsdata'
+  | 'thenewsapi'
+  | 'newsapi';
+
+export interface NewsArticleItem {
+  id: string;
+  title: string;
+  summary: string;
+  url: string;
+  imageUrl: string | null;
+  images: string[];
+  source: Exclude<NewsProviderId, 'auto'>;
+  sourceLabel: string;
+  region: 'id' | 'global';
+  language: 'id' | 'en' | string;
+  publishedAt: string | null;
+  category?: string;
+}
 
 export interface ComicProject {
   id: string;
@@ -418,7 +515,9 @@ export interface ComicProject {
   globalSubtitleEnabled?: boolean;
   ttsProvider: TtsProviderId;
   ttsVoice: string;
+  ttsStyle?: NarrationStyleId;
   aiImageProvider: AiImageProviderId;
+  freeImageProvider?: FreeImageProviderId;
   comicStylePrompt: string;
   audioSettings: ProjectAudioSettings;
   scenes: ComicScene[];
@@ -440,7 +539,39 @@ export interface ProviderStatus {
     label: string;
     free: boolean;
     configured: boolean;
+    requiresKey?: boolean;
+    quotaLabel?: string;
+    envVar?: string;
     keyCount?: number;
+  }>;
+  freeImage: Array<{
+    id: FreeImageProviderId;
+    label: string;
+    category: 'auto' | 'gratis' | 'kunci-gratis';
+    free: boolean;
+    configured: boolean;
+    requiresKey: boolean;
+    quotaLabel?: string;
+    envVar?: string;
+    keyCount?: number;
+  }>;
+  news?: Array<{
+    id: NewsProviderId;
+    label: string;
+    region: 'auto' | 'id' | 'global';
+    category: 'auto' | 'gratis' | 'kunci-gratis';
+    free: boolean;
+    configured: boolean;
+    requiresKey: boolean;
+    quotaLabel?: string;
+    envVar?: string;
+    keyCount?: number;
+  }>;
+  narrationStyles: Array<{
+    id: NarrationStyleId;
+    label: string;
+    shortDesc: string;
+    badge: string;
   }>;
   aiWriterConfigured: boolean;
   geminiKeyCount: number;

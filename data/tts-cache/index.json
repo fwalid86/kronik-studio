@@ -2,6 +2,148 @@
   "version": 1,
   "entries": [
     {
+      "key": "39815a12b4524656892527c066655f108f0d116a",
+      "file": "39815a12b4524656892527c066655f108f0d116a.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Halo teman-teman, hari ini kita bahas sejarah luar angkasa dengan santai.",
+      "stylePrompt": "serius",
+      "durationSec": 4.94,
+      "bytes": 29664,
+      "createdAt": "2026-12-08T21:18:37.644Z",
+      "lastUsedAt": "2026-12-08T21:18:37.644Z",
+      "projectId": "verify-test",
+      "sceneId": "sc-1",
+      "wordTimings": [
+        {
+          "word": "Halo",
+          "start": 0.101041,
+          "end": 0.335416
+        },
+        {
+          "word": "teman-teman",
+          "start": 0.335416,
+          "end": 1.012499
+        },
+        {
+          "word": "hari",
+          "start": 1.312,
+          "end": 1.533333
+        },
+        {
+          "word": "ini",
+          "start": 1.533333,
+          "end": 1.767708
+        },
+        {
+          "word": "kita",
+          "start": 1.767708,
+          "end": 1.976041
+        },
+        {
+          "word": "bahas",
+          "start": 1.976041,
+          "end": 2.223457
+        },
+        {
+          "word": "sejarah",
+          "start": 2.223458,
+          "end": 2.561999
+        },
+        {
+          "word": "luar",
+          "start": 2.562,
+          "end": 2.757291
+        },
+        {
+          "word": "angkasa",
+          "start": 2.757291,
+          "end": 3.199999
+        },
+        {
+          "word": "dengan",
+          "start": 3.2,
+          "end": 3.434375
+        },
+        {
+          "word": "santai",
+          "start": 3.434375,
+          "end": 4.059375
+        }
+      ]
+    },
+    {
+      "key": "e6f011f1395dc9837e40a34a319b6a1b2afd1da0",
+      "file": "e6f011f1395dc9837e40a34a319b6a1b2afd1da0.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Halo teman-teman, hari ini kita bahas sejarah luar angkasa dengan santai.",
+      "stylePrompt": "santai",
+      "durationSec": 4.51,
+      "bytes": 27072,
+      "createdAt": "2026-12-08T21:18:32.621Z",
+      "lastUsedAt": "2026-12-08T21:18:32.621Z",
+      "projectId": "verify-test",
+      "sceneId": "sc-1",
+      "wordTimings": [
+        {
+          "word": "Halo",
+          "start": 0.098791,
+          "end": 0.313082
+        },
+        {
+          "word": "teman-teman",
+          "start": 0.313083,
+          "end": 0.932124
+        },
+        {
+          "word": "hari",
+          "start": 1.205958,
+          "end": 1.408333
+        },
+        {
+          "word": "ini",
+          "start": 1.408333,
+          "end": 1.622624
+        },
+        {
+          "word": "kita",
+          "start": 1.622625,
+          "end": 1.813083
+        },
+        {
+          "word": "bahas",
+          "start": 1.813083,
+          "end": 2.039291
+        },
+        {
+          "word": "sejarah",
+          "start": 2.039291,
+          "end": 2.348791
+        },
+        {
+          "word": "luar",
+          "start": 2.348791,
+          "end": 2.527374
+        },
+        {
+          "word": "angkasa",
+          "start": 2.527375,
+          "end": 2.932125
+        },
+        {
+          "word": "dengan",
+          "start": 2.932125,
+          "end": 3.1464160000000003
+        },
+        {
+          "word": "santai",
+          "start": 3.146416,
+          "end": 3.717832
+        }
+      ]
+    },
+    {
       "key": "a26755d0d2c69602386880011ab6d19f62a588b5",
       "file": "a26755d0d2c69602386880011ab6d19f62a588b5.mp3",
       "provider": "edge-tts",
@@ -177,7 +319,7 @@
       "durationSec": 8.54,
       "bytes": 51264,
       "createdAt": "2026-12-07T18:34:52.570Z",
-      "lastUsedAt": "2026-12-07T18:34:52.570Z",
+      "lastUsedAt": "2026-12-08T21:06:59.726Z",
       "projectId": "proj-naskah-1796667134743-5gjt",
       "sceneId": "scene-naskah-1796667134742-1-2a53",
       "wordTimings": [

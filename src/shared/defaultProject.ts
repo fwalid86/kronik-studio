@@ -182,7 +182,9 @@ export function createLeningradSeedProject(): ComicProject {
     globalSubtitleEnabled: false,
     ttsProvider: 'edge-tts',
     ttsVoice: 'id-ID-GadisNeural',
+    ttsStyle: 'dokumenter',
     aiImageProvider: 'pollinations-flux',
+    freeImageProvider: 'auto',
     comicStylePrompt:
       'Sophisticated European graphic novel ink-and-gouache illustration, crisp architectural linework, chiaroscuro lighting, muted archival palette, no text, no speech bubbles',
     audioSettings: {
@@ -374,7 +376,9 @@ export function createBlankProject(
     aspectRatio,
     ttsProvider: 'edge-tts',
     ttsVoice: 'id-ID-GadisNeural',
+    ttsStyle: 'serius',
     aiImageProvider: 'pollinations-flux',
+    freeImageProvider: 'auto',
     comicStylePrompt:
       'Sophisticated graphic novel illustration, expressive ink linework, cinematic lighting, rich atmospheric colors, no text, no speech bubbles',
     audioSettings: {

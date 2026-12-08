@@ -8,7 +8,8 @@ import {
   uploadAssetToLibrary,
   type AssetLibraryItem,
 } from '../../utils/studioApi';
-import type { AspectRatioMode, ComicProject, ComicScene, ProviderStatus, TtsProviderId } from '../../shared/comicTypes';
+import type { AspectRatioMode, ComicProject, ComicScene, NarrationStyleId, ProviderStatus, TtsProviderId } from '../../shared/comicTypes';
+import { getNarrationStyle, NARRATION_STYLES } from '../../shared/narrationStyles';
 import { getEffectiveSceneDuration } from '../../shared/motionEngine';
 import { isVideoSrc } from '../../shared/layerMedia';
 import { countShotPlaceholders } from '../../shared/narrationHelpers';
@@ -1458,6 +1459,28 @@ export function SceneRail({
                   <option value="">Belum ada karakter suara</option>
                 ) : null}
               </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">
+                Gaya Narasi / Voiceover
+              </label>
+              <select
+                value={project.ttsStyle || 'serius'}
+                onChange={(e) =>
+                  onUpdateProject({ ttsStyle: e.target.value as NarrationStyleId })
+                }
+                aria-label="Gaya Narasi Voiceover"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+              >
+                {NARRATION_STYLES.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.label} ({st.badge})
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[10px] text-slate-500">
+                {getNarrationStyle(project.ttsStyle).shortDesc}
+              </p>
             </div>
           </div>
 

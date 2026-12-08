@@ -13,11 +13,19 @@ import type {
   SceneMarker,
   SceneShapeKind,
   SceneShapeOverlay,
+  SceneShapePurpose,
   SceneShotPlan,
   SceneTextOverlay,
   SceneTransitionMode,
   SubtitleConfig,
 } from './comicTypes.ts';
+import { isNarrationStyleId } from './narrationStyles.ts';
+import {
+  buildSyncedBorderShapeForLayer,
+  resolveSceneLayoutCollisions,
+  type FrameBorderSpec,
+  type PairingHint,
+} from './sceneLayoutSolver.ts';
 
 /** Warna patokan mengikuti siklus yang dipakai timeline. */
 export const BLUEPRINT_MARKER_COLORS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA'];
@@ -102,6 +110,7 @@ export interface BlueprintTextOverlayInput {
 
 export interface BlueprintShapeInput {
   name?: string;
+  purpose?: SceneShapePurpose | string;
   shape?: SceneShapeKind;
   xPct?: number;
   yPct?: number;
@@ -135,6 +144,12 @@ export interface BlueprintShapeInput {
   transition_in?: string | { mode?: string; durationSec?: number; duration_sec?: number };
   transition_out?: string | { mode?: string; durationSec?: number; duration_sec?: number };
   keyframes?: BlueprintKeyframeInput[];
+  pairWith?: string;
+  pair_with?: string;
+  targetLayerId?: string;
+  target_layer_id?: string;
+  targetTextId?: string;
+  target_text_id?: string;
 }
 
 export interface BlueprintOverlayLayerInput {
@@ -161,6 +176,15 @@ export interface BlueprintOverlayLayerInput {
   transition_in?: string | { mode?: string; durationSec?: number; duration_sec?: number };
   transition_out?: string | { mode?: string; durationSec?: number; duration_sec?: number };
   keyframes?: BlueprintKeyframeInput[];
+  frameBorder?: FrameBorderSpec;
+  frame_border?: FrameBorderSpec & {
+    stroke_width?: number;
+    stroke_opacity?: number;
+    border_radius?: number;
+    fill_color?: string;
+    fill_opacity?: number;
+    padding_pct?: number;
+  };
 }
 
 export interface BlueprintShot {
@@ -174,6 +198,7 @@ export interface BlueprintShot {
   camera_movement?: string;
   motion_preset?: string;
   motion_intensity?: number;
+  layer_role?: 'background' | 'object';
   fit_mode?: 'cover' | 'contain';
   blend_mode?: 'normal' | 'multiply' | 'screen' | 'overlay';
   transition_in?: string | { mode?: string; durationSec?: number; duration_sec?: number };
@@ -451,6 +476,29 @@ export function blueprintToProject(blueprint: StoryBlueprint): ComicProject {
   });
 
   const narrationStyle = String(projectMeta.narration_style ?? '');
+  const resolvedTtsStyle = isNarrationStyleId(projectMeta.narration_style)
+    ? projectMeta.narration_style
+    : /santai|kasual|casual/i.test(narrationStyle)
+      ? 'santai'
+      : /explain|eduk/i.test(narrationStyle)
+        ? 'explainer'
+        : /investig/i.test(narrationStyle)
+          ? 'investigatif'
+          : /mister|gelap|dark/i.test(narrationStyle)
+            ? 'misteri'
+            : /drama|sinemat/i.test(narrationStyle)
+              ? 'dramatis'
+              : /berita|news|jurnal/i.test(narrationStyle)
+                ? 'berita'
+                : /enerj|cepat|antusias/i.test(narrationStyle)
+                  ? 'enerjik'
+                  : /puit/i.test(narrationStyle)
+                    ? 'puitis'
+                    : /cerita|story/i.test(narrationStyle)
+                      ? 'bercerita'
+                      : /dokumenter|history|sejarah/i.test(narrationStyle)
+                        ? 'dokumenter'
+                        : 'serius';
 
   return {
     id: `proj-naskah-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -463,7 +511,9 @@ export function blueprintToProject(blueprint: StoryBlueprint): ComicProject {
     globalSubtitleEnabled: true,
     ttsProvider: 'edge-tts',
     ttsVoice: /male|pria|deep/i.test(narrationStyle) ? 'id-ID-ArdiNeural' : 'id-ID-GadisNeural',
+    ttsStyle: resolvedTtsStyle,
     aiImageProvider: 'pollinations-flux',
+    freeImageProvider: 'auto',
     comicStylePrompt:
       cleanText(projectMeta.visual_style) || 'Cinematic documentary illustration, no text, no speech bubbles',
     audioSettings: {
@@ -522,6 +572,8 @@ export function ensureShotPlaceholders(project: ComicProject): ComicProject {
           sceneDurationSec: scene.durationSec,
           transitionIn: i > 0 ? { mode: 'fade', durationSec: 0.25 } : { mode: 'none', durationSec: 0 },
           transitionOut: i < shots.length - 1 ? tr : { mode: 'none', durationSec: 0 },
+          layerRole: 'background',
+          fitMode: 'cover',
         })
       );
       usedIds.add(id);
@@ -1025,9 +1077,19 @@ function buildShapeFromBlueprint(
     duration
   );
 
+  const rawPurpose = cleanText(raw.purpose) as SceneShapePurpose | '';
+  const validPurpose: SceneShapePurpose | undefined =
+    rawPurpose === 'photo_frame' ||
+    rawPurpose === 'text_backdrop' ||
+    rawPurpose === 'timeline_divider' ||
+    rawPurpose === 'focus_callout'
+      ? rawPurpose
+      : undefined;
+
   return {
     id,
     name: cleanText(raw.name) || 'Penanda Visual',
+    ...(validPurpose ? { purpose: validPurpose } : {}),
     shape:
       raw.shape === 'ellipse' || raw.shape === 'triangle' || raw.shape === 'line'
         ? raw.shape
@@ -1049,7 +1111,68 @@ function buildShapeFromBlueprint(
     ...(timing.cueId ? { cueId: timing.cueId } : {}),
     ...(raw.transition_in ? { transitionIn: objectTransitionForShot(raw.transition_in) } : {}),
     ...(raw.transition_out ? { transitionOut: objectTransitionForShot(raw.transition_out) } : {}),
+    ...(cleanText(raw.targetLayerId ?? raw.target_layer_id)
+      ? { linkedLayerId: cleanText(raw.targetLayerId ?? raw.target_layer_id) }
+      : {}),
+    ...(cleanText(raw.targetTextId ?? raw.target_text_id)
+      ? { linkedTextId: cleanText(raw.targetTextId ?? raw.target_text_id) }
+      : {}),
     ...(kfs.length > 0 ? { keyframes: kfs } : {}),
+  };
+}
+
+function normalizeBlueprintFrameBorderSpec(
+  raw: BlueprintOverlayLayerInput['frame_border'] | BlueprintOverlayLayerInput['frameBorder'] | undefined
+): FrameBorderSpec | null {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!raw.enabled) return null;
+  const anyRaw = raw as Record<string, unknown>;
+  const strokeWidth =
+    typeof anyRaw.strokeWidth === 'number'
+      ? anyRaw.strokeWidth
+      : typeof anyRaw.stroke_width === 'number'
+        ? anyRaw.stroke_width
+        : undefined;
+  const strokeOpacity =
+    typeof anyRaw.strokeOpacity === 'number'
+      ? anyRaw.strokeOpacity
+      : typeof anyRaw.stroke_opacity === 'number'
+        ? anyRaw.stroke_opacity
+        : undefined;
+  const borderRadius =
+    typeof anyRaw.borderRadius === 'number'
+      ? anyRaw.borderRadius
+      : typeof anyRaw.border_radius === 'number'
+        ? anyRaw.border_radius
+        : undefined;
+  const fillColor =
+    typeof anyRaw.fillColor === 'string'
+      ? anyRaw.fillColor
+      : typeof anyRaw.fill_color === 'string'
+        ? anyRaw.fill_color
+        : undefined;
+  const fillOpacity =
+    typeof anyRaw.fillOpacity === 'number'
+      ? anyRaw.fillOpacity
+      : typeof anyRaw.fill_opacity === 'number'
+        ? anyRaw.fill_opacity
+        : undefined;
+  const paddingPct =
+    typeof anyRaw.paddingPct === 'number'
+      ? anyRaw.paddingPct
+      : typeof anyRaw.padding_pct === 'number'
+        ? anyRaw.padding_pct
+        : undefined;
+  return {
+    enabled: true,
+    ...(anyRaw.shape === 'ellipse' || anyRaw.shape === 'rectangle' ? { shape: anyRaw.shape } : {}),
+    ...(typeof anyRaw.color === 'string' ? { color: anyRaw.color } : {}),
+    ...(typeof strokeWidth === 'number' ? { strokeWidth } : {}),
+    ...(typeof strokeOpacity === 'number' ? { strokeOpacity } : {}),
+    ...(typeof borderRadius === 'number' ? { borderRadius } : {}),
+    ...(typeof fillColor === 'string' ? { fillColor } : {}),
+    ...(typeof fillOpacity === 'number' ? { fillOpacity } : {}),
+    ...(typeof paddingPct === 'number' ? { paddingPct } : {}),
   };
 }
 
@@ -1141,6 +1264,11 @@ function buildScene(
         ? 'none'
         : motionPresetFor(rawShot.camera_movement);
 
+    const shotRole: 'background' | 'object' =
+      rawShot.layer_role === 'object' ? 'object' : 'background';
+    const shotFit: 'cover' | 'contain' =
+      rawShot.fit_mode ?? (shotRole === 'background' ? 'cover' : 'contain');
+
     // Setiap shot mendapat slot objek gambar sendiri, tampil hanya selama shot itu.
     shotLayers.push(
       shotPlaceholderLayer({
@@ -1157,7 +1285,8 @@ function buildScene(
         transitionOut: trOut,
         motionPreset: shotMotion,
         motionIntensity: rawShot.motion_intensity,
-        fitMode: rawShot.fit_mode ?? 'contain',
+        layerRole: shotRole,
+        fitMode: shotFit,
         blendMode: rawShot.blend_mode ?? 'normal',
         keyframes: shotKeyframes.length > 0 ? shotKeyframes : undefined,
       })
@@ -1302,18 +1431,47 @@ function buildScene(
     );
   });
 
-  // Bangun shapes dekoratif (gabungan level adegan + level shot)
+  // Bangun shapes yang jelas tujuannya (gabungan level adegan + level shot)
   const shapes: SceneShapeOverlay[] = [];
+  const pairingHints: PairingHint[] = [];
+  const isPurposefulBlueprintShape = (shRaw: BlueprintShapeInput): boolean => {
+    if (cleanText(shRaw.purpose)) return true;
+    if (cleanText(shRaw.pairWith ?? shRaw.pair_with)) return true;
+    if (cleanText(shRaw.targetLayerId ?? shRaw.target_layer_id)) return true;
+    if (cleanText(shRaw.targetTextId ?? shRaw.target_text_id)) return true;
+    if (shRaw.shape === 'line') return true;
+    const nm = cleanText(shRaw.name).toLowerCase();
+    return /(border|bingkai|frame|panel|backdrop|scrim|timeline|divider|garis|sorot|highlight|callout|fokus)/i.test(
+      nm
+    );
+  };
+  const registerBlueprintShape = (shRaw: BlueprintShapeInput, built: SceneShapeOverlay) => {
+    if (!isPurposefulBlueprintShape(shRaw)) return;
+    shapes.push(built);
+    const targetName = cleanText(shRaw.pairWith ?? shRaw.pair_with);
+    const targetLayerId = cleanText(shRaw.targetLayerId ?? shRaw.target_layer_id);
+    const targetTextId = cleanText(shRaw.targetTextId ?? shRaw.target_text_id);
+    if (targetName || targetLayerId || targetTextId) {
+      pairingHints.push({
+        shapeId: built.id,
+        ...(targetName ? { targetName } : {}),
+        ...(targetLayerId ? { targetLayerId } : {}),
+        ...(targetTextId ? { targetTextId } : {}),
+      });
+    }
+  };
   (Array.isArray(rawScene.shapes) ? rawScene.shapes : []).forEach((sh, si) => {
     if (!sh || typeof sh !== 'object') return;
     const timing = resolveOverlayTiming(sh, sceneStart, duration, plans, cues);
-    shapes.push(
+    registerBlueprintShape(
+      sh,
       buildShapeFromBlueprint(sh, `shape-bp-${index + 1}-${si + 1}`, timing, sceneStart, duration)
     );
   });
   pendingShotShapes.forEach((entry, si) => {
     const timing = resolveOverlayTiming(entry.raw, sceneStart, duration, plans, cues, entry.span);
-    shapes.push(
+    registerBlueprintShape(
+      entry.raw,
       buildShapeFromBlueprint(
         entry.raw,
         `shape-bp-s-${index + 1}-${si + 1}`,
@@ -1385,6 +1543,19 @@ function buildScene(
     }
     if (timing.cueId) layer.cueId = timing.cueId;
     extraOverlayLayers.push(layer);
+
+    const fbSpec = normalizeBlueprintFrameBorderSpec(raw.frame_border ?? raw.frameBorder);
+    if (fbSpec && role === 'object') {
+      const borderShape = buildSyncedBorderShapeForLayer({
+        layer,
+        aspectRatio,
+        sceneDurationSec: duration,
+        spec: fbSpec,
+        shapeId: `shape-frame-${id}`,
+      });
+      shapes.push(borderShape);
+      pairingHints.push({ shapeId: borderShape.id, targetLayerId: layer.id });
+    }
   });
 
   const narrationText = plans
@@ -1437,7 +1608,7 @@ function buildScene(
     tint: typeof rawGrading.tint === 'number' ? clamp(rawGrading.tint, -1, 1) : 0,
   };
 
-  return {
+  const builtScene: ComicScene = {
     id: `scene-naskah-${Date.now()}-${index + 1}-${Math.random().toString(36).slice(2, 6)}`,
     title: cleanText(rawScene.scene_title) || `Adegan ${index + 1}`,
     yearLocation: cleanText(rawScene.year_location),
@@ -1473,6 +1644,7 @@ function buildScene(
     subtitle: buildSubtitle(settings, cues, maxWords),
     audio: { src: null, durationSec: 0, volume: 1, sourceType: 'none' },
   };
+  return resolveSceneLayoutCollisions(builtScene, aspectRatio, pairingHints);
 }
 
 function buildSubtitle(

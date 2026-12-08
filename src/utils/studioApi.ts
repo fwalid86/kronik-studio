@@ -2,6 +2,12 @@ import type {
   AiImageProviderId,
   AspectRatioMode,
   ComicProject,
+  FreeImageProviderId,
+  NarrationStyleId,
+  NewsArticleItem,
+  NewsCategory,
+  NewsProviderId,
+  NewsRegion,
   ProviderStatus,
   TtsProviderId,
 } from '../shared/comicTypes';
@@ -175,6 +181,7 @@ export async function generateTtsOnServer(params: {
   text: string;
   provider: TtsProviderId;
   voice: string;
+  style?: NarrationStyleId;
   stylePrompt?: string;
 }): Promise<{
   audioUrl: string;
@@ -247,18 +254,77 @@ export async function generateAutoBgmOnServer(params: {
   });
 }
 
+export interface FreeImageCandidateInfo {
+  url: string;
+  thumbUrl: string;
+  title: string;
+  source: Exclude<FreeImageProviderId, 'auto'>;
+  sourceLabel: string;
+  width: number;
+  height: number;
+  author?: string;
+  license?: string;
+  score: number;
+}
+
 export async function searchFreeImageOnServer(params: {
   query: string;
   keywords?: string;
+  provider?: FreeImageProviderId;
   projectId?: string;
   sceneId?: string;
   excludeUrls?: string[];
   aspectRatio?: AspectRatioMode;
-}): Promise<{ imageUrl: string; sourceUrl?: string; candidates?: string[] }> {
+  limit?: number;
+  previewOnly?: boolean;
+}): Promise<{
+  imageUrl: string;
+  sourceUrl?: string;
+  provider?: FreeImageProviderId;
+  candidates?: string[];
+  richCandidates?: FreeImageCandidateInfo[];
+}> {
   return apiJson('/api/ai/search-free-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+  });
+}
+
+export async function downloadFreeImageOnServer(params: {
+  projectId: string;
+  sceneId?: string;
+  sourceUrl: string;
+}): Promise<{ imageUrl: string; sourceUrl: string }> {
+  return apiJson('/api/ai/download-free-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function searchNewsOnServer(params: {
+  query?: string;
+  region?: NewsRegion;
+  category?: NewsCategory;
+  provider?: NewsProviderId;
+  limit?: number;
+  enrichImages?: boolean;
+}): Promise<{ articles: NewsArticleItem[]; total: number }> {
+  return apiJson('/api/news/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function extractNewsPhotosOnServer(
+  url: string
+): Promise<{ photos: string[] }> {
+  return apiJson('/api/news/photos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
   });
 }
 
@@ -282,6 +348,7 @@ export async function generateStoryboardOnServer(params: {
   topic: string;
   sceneCount: number;
   style?: string;
+  narrationStyle?: NarrationStyleId;
   aspectRatio?: AspectRatioMode;
 }): Promise<{
   projectTitle: string;
@@ -562,9 +629,22 @@ export interface AssistantAction {
   cameraMotionPreset?: string;
   timeSec?: number;
   label?: string;
+  pairWith?: string;
+  targetLayerId?: string;
+  targetTextId?: string;
+  frameBorder?: {
+    enabled?: boolean;
+    shape?: 'rectangle' | 'ellipse' | 'triangle' | 'line';
+    color?: string;
+    strokeWidth?: number;
+    borderRadius?: number;
+    fillColor?: string;
+    fillOpacity?: number;
+  };
   color?: string;
   markerKind?: 'shot' | 'subtitle';
   shape?: 'rectangle' | 'ellipse' | 'triangle' | 'line';
+  purpose?: 'photo_frame' | 'text_backdrop' | 'timeline_divider' | 'focus_callout';
   fillColor?: string;
   fillOpacity?: number;
   strokeColor?: string;

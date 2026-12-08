@@ -1,6 +1,12 @@
 import type { AspectRatioMode, ComicScene } from '../shared/comicTypes';
 import { evaluateKeyframesAtTime, evaluateLayerAtTime } from '../shared/motionEngine';
-import { drawSubtitleCanvas, getSubtitleDisplayDurationSec } from '../shared/subtitleLayout';
+import { resolveLinkedShapeFrame } from '../shared/sceneLayoutSolver';
+import {
+  drawSubtitleCanvas,
+  getSubtitleDisplayDurationSec,
+  hexToRgba,
+  roundedRectPath,
+} from '../shared/subtitleLayout';
 import { drawTitleCanvas } from '../shared/titleLayout';
 import { isVideoSrc } from '../shared/layerMedia';
 
@@ -52,6 +58,8 @@ export async function renderSceneFramePng(
   ctx.fillStyle = '#0F172A';
   ctx.fillRect(0, 0, width, height);
 
+  const layerAspectById = new Map<string, number>();
+
   for (const layer of scene.layers) {
     if (!layer.visible || !layer.imageSrc) continue;
     try {
@@ -61,6 +69,7 @@ export async function renderSceneFramePng(
       const imgRatio = isVideo
         ? (media as HTMLVideoElement).videoWidth / (media as HTMLVideoElement).videoHeight
         : (media as HTMLImageElement).naturalWidth / (media as HTMLImageElement).naturalHeight;
+      if (Number.isFinite(imgRatio) && imgRatio > 0) layerAspectById.set(layer.id, imgRatio);
       const canvasRatio = width / height;
 
       let drawW = width;
@@ -102,6 +111,91 @@ export async function renderSceneFramePng(
   }
 
   if (withSubtitle) {
+    const shortEdge = Math.min(width, height);
+    for (const s of scene.shapes || []) {
+      const linked = resolveLinkedShapeFrame({
+        shape: s,
+        scene,
+        timeSec: 0,
+        sceneDurationSec: scene.durationSec,
+        aspectRatio,
+        mediaAspect: s.linkedLayerId ? layerAspectById.get(s.linkedLayerId) : undefined,
+      });
+      if (linked && !linked.inRange) continue;
+      const from = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
+      const to = typeof s.visibleToSec === 'number' ? s.visibleToSec : null;
+      if (!linked && (0 < from || (to !== null && 0 > to))) continue;
+      const shapeKfs = s.keyframes || [];
+      const shapeKf = !linked && shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, 0) : null;
+      const cx = ((linked ? linked.xPct : shapeKf?.xPct ?? s.xPct) / 100) * width;
+      const cy = ((linked ? linked.yPct : shapeKf?.yPct ?? s.yPct) / 100) * height;
+      const w = ((linked ? linked.widthPct : s.widthPct) / 100) * width;
+      const h = ((linked ? linked.heightPct : s.heightPct) / 100) * height;
+      const sc = linked ? linked.scale : Math.max(0, (s.scale ?? 1) * (shapeKf?.scale ?? 1));
+      const rot = (linked ? linked.rotationDeg : (s.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0)) * (Math.PI / 180);
+      const alpha = linked ? linked.opacity : shapeKf?.opacity ?? 1;
+      if (alpha <= 0.001 || sc <= 0.0005) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.scale(sc, sc);
+      const fillAlpha = Math.max(0, Math.min(1, s.fillOpacity ?? 1));
+      const strokeAlpha = Math.max(0, Math.min(1, s.strokeOpacity ?? 1));
+      const sw = Math.max(0, s.strokeWidth || 0) * (shortEdge / 720);
+      const lw = s.shape === 'line' ? Math.max(2 * (shortEdge / 720), sw) : sw;
+      if (s.shape === 'rectangle') {
+        const rad = Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
+        if (fillAlpha > 0.001) {
+          ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+          roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
+          ctx.fill();
+        }
+        if (sw > 0 && strokeAlpha > 0.001) {
+          ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+          ctx.lineWidth = sw;
+          roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
+          ctx.stroke();
+        }
+      } else if (s.shape === 'ellipse') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
+        if (fillAlpha > 0.001) {
+          ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+          ctx.fill();
+        }
+        if (sw > 0 && strokeAlpha > 0.001) {
+          ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+          ctx.lineWidth = sw;
+          ctx.stroke();
+        }
+      } else if (s.shape === 'triangle') {
+        ctx.beginPath();
+        ctx.moveTo(0, -h * 0.49);
+        ctx.lineTo(w * 0.49, h * 0.49);
+        ctx.lineTo(-w * 0.49, h * 0.49);
+        ctx.closePath();
+        if (fillAlpha > 0.001) {
+          ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+          ctx.fill();
+        }
+        if (sw > 0 && strokeAlpha > 0.001) {
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+          ctx.lineWidth = sw;
+          ctx.stroke();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(-w / 2, 0);
+        ctx.lineTo(w / 2, 0);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+        ctx.lineWidth = lw || 4;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     if (scene.titleCard?.enabled && !(scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
       const titleKf = scene.titleCard?.keyframes && scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(scene.titleCard.keyframes, 0) : null;
       const effectiveTitle = titleKf ? ({ ...scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : scene.titleCard;

@@ -12,23 +12,37 @@ ARSITEKTUR & KEMAMPUAN KRONIK STUDIO:
      * FOTO NYATA (otomatis mencari foto nyata/arsip): "real_photo", "archival_photography", "documentary_photography", "evidence_photo", "news_photo"
      * ILUSTRASI / GRAFIS AI (otomatis dibuat gambar AI): "historical_illustration", "cinematic_documentary", "historical_reconstruction", "animated_map", "data_infographic", "timeline_graphic", "document_scan"
    - Untuk video investigatif / berita / kasus nyata / dokumenter data: wajib banyak memadukan foto nyata/arsip + rekonstruksi ilustrasi + peta/infografik!
-3. ANIMASI OBJEK & KEYFRAME SINKRON NARASI (SKALA 0–10):
-   - Koordinat kanvas: x/x_pct dan y/y_pct dalam persen 0–100 ((0,0) kiri-atas, (50,50) tengah, (100,100) kanan-bawah).
-   - Skala ("scale") mendukung nilai 0 (hilang/tak terlihat) sampai 10 (zoom ekstrem). Kamu bisa menganimasikan objek atau teks membesar dari 0 -> 1 saat kata kunci diucapkan, atau zoom dramatis 1 -> 1.8!
-   - Tiap shot, objek overlay ("overlay_objects"), "text_overlays", dan "shapes" mendukung:
-     * "keyframes": [{ "time": "00:00", "x": 50, "y": 50, "scale": 0, "rotation": 0, "opacity": 0, "easing": "easeOut" }, ...] (waktu relatif detik ATAU timecode global mm:ss.s).
-     * "transition_in" & "transition_out": none, fade, slide-left, slide-right, slide-up, slide-down, zoom-in, zoom-out, wipe-left, wipe-right.
-     * "cue_index" (indeks 0-based cue di adegan) atau "shot_id" atau "start"/"end" untuk menyelaraskan muncul/hilangnya objek tepat dengan narasi!
-4. ELEMEN KRONOLOGI, DATA & PENANDA VISUAL (WAJIB KREATIF):
-   - "text_overlays": kartu tanggal/lokasi kronologi, angka data statistik, kutipan dokumen, badge "BUKTI #01", lower-third narasumber (dengan kicker, font_family: sans/serif/mono, bg_color, bg_opacity, border_color, keyframes).
-   - "shapes": bentuk dekoratif (rectangle, ellipse, triangle, line) untuk garis timeline, kotak/lingkaran sorotan merah di foto bukti, panel scrim gelap di belakang data, lengkap dengan animasi keyframes!
-   - "overlay_objects": objek visual tambahan (mis. foto bukti kecil, dokumen, potret tokoh) yang muncul di atas latar saat narasi menyebutnya.
+3. KESADARAN KOORDINAT LAYAR, UKURAN NYATA OBJEK & ZONA AMAN:
+   - Dimensi kanvas:
+     * Rasio 9:16 = 1080 × 1920 px (1% lebar = 10.8 px, 1% tinggi = 19.2 px).
+     * Rasio 16:9 = 1920 × 1080 px (1% lebar = 19.2 px, 1% tinggi = 10.8 px).
+   - Koordinat x/x_pct dan y/y_pct adalah TITIK PUSAT objek dalam 0–100% (tepi kiri = x - w/2, kanan = x + w/2, atas = y - h/2, bawah = y + h/2).
+   - ZONA AMAN & PENGHITUNGAN UKURAN NYATA:
+     * Subtitle berada di zona bawah (y_pct 74..96). DILARANG menaruh tepi bawah text_overlays, shapes, atau overlay_objects melewati y_pct 70!
+     * text_overlays.font_size dirender 2× di kanvas 1080p! Pakai font_size 18..22 (badge/data) atau 24..30 (headline). Satu kartu teks memakan tinggi ~12..17% pada 9:16 (atau ~18..24% pada 16:9). JANGAN taruh 2 text_overlays aktif bersamaan dengan selisih |y1 - y2| < 18%!
+     * overlay_objects (foto melayang fitMode:"contain") pada scale S memakan lebar = 78% × S (mis. S=0.42 -> lebar 33% = 356px di 9:16) dan tinggi ~24..34% layar (bentang vertikal [y - 14 .. y + 14]). Di 16:9, foto 4:3 pada S=0.45 memakan lebar ~26% dan tinggi ~35%!
+     * Pembagian slot bersih per shot:
+       - SLOT ATAS (header/tanggal): y_pct 14..18
+       - SLOT TENGAH (foto melayang): y 36..44, scale 0.36..0.46
+       - SLOT BAWAH-AMAN (lower-third): y_pct 59..64 (pastikan jarak tepi foto & tepi teks minimal 3%!).
+     * TUMPukan ESTETIKA FOTO (KOLASE): 2 foto/ilustrasi \`overlay_objects\` BOLEH sedikit tumpang tindih di sudut/tepinya sebagai estetika kolase (maks. ~15–20% area, mis. foto 1 di x=37, y=38, rotation=-3 dan foto 2 di x=62, y=45, rotation=3), NAMUN foto/ilustrasi TIDAK PERNAH boleh menumpuk atau menyentuh \`text_overlays\` maupun subtitle!
+     * Bingkai border foto melayang: gunakan \`"frame_border": { "enabled": true, "color": "#F59E0B", "stroke_width": 4, "border_radius": 12 }\` di \`overlay_objects\`, atau isi \`"pair_with": "<nama persis target>"\` + \`"fill_opacity": 0\` pada \`shapes[]\` agar posisi, ukuran, transisi, & animasinya 100% sinkron!
+   - Skala ("scale") mendukung nilai 0 (hilang/tak terlihat) sampai 10 (zoom ekstrem).
+   - Tiap shot, \`overlay_objects\`, \`text_overlays\`, dan \`shapes\` mendukung \`keyframes\`, \`transition_in\`/\`transition_out\`, serta \`cue_index\` / \`shot_id\` / \`start\`-\`end\`.
+4. ATURAN KETAT SHAPE (JANGAN ASAL BUAT SHAPE!) & PENANDA DATA:
+   - "text_overlays": kartu tanggal/lokasi kronologi, angka data statistik, badge bukti, lower-third (dengan kicker, font_family: sans/serif/mono, bg_color, bg_opacity, border_color, keyframes).
+   - "shapes": DILARANG membuat \`shapes[]\` asal-asalan atau sekadar hiasan acak! Jika tidak tahu tujuan persisnya, biarkan \`"shapes": []\` (kosong). Tujuan yang diizinkan HANYA 4 (wajib tulis field \`"purpose"\`):
+     1) \`"photo_frame"\` (bingkai foto — lebih disarankan pakai \`frame_border\` di \`overlay_objects\`, atau wajib isi \`pair_with\` + \`fill_opacity: 0\`),
+     2) \`"text_backdrop"\` (panel latar belakang teks — wajib isi \`pair_with\`),
+     3) \`"timeline_divider"\` (garis pemisah horizontal tipis \`shape: "line"\`, \`height_pct: 1\`, \`y_pct\` di celah bersih),
+     4) \`"focus_callout"\` (kotak/lingkaran sorotan tepat di koordinat bagian bukti yang dibahas).
+   - "overlay_objects": foto bukti, dokumen, potret tokoh yang muncul tepat saat narasi menyebutnya.
 5. KAMERA, COLOR GRADING, ATMOSFER & SUBTITLE:
    - Adegan mendukung "year_location", "atmosphere" (none/dust/pollen/snow/embers/sunbeams/rain), "transition", "vignette" (0..1), "color_grading" ({brightness, contrast, saturation, temperature, tint}), dan "camera_keyframes" atau "camera_movement" per shot.
    - "subtitle_settings": mendukung "bg_style" ("box" = Blok Kotak penuh, "line" = Blok Kalimat mengikuti lebar tiap baris!), "word_by_word" (true/false), "active_word_color", "bg_color", "bg_opacity".
 
 ARAHAN GAYA OTOMATIS (SESUAIKAN DENGAN TOPIK DI BAWAH):
-- Jika Investigatif / Kronologi / True Crime / Data: tempo cut cepat (banyak shot), dominan foto nyata/arsip + dokumen + peta, color_grading kontras agak dingin (temperature -0.15, contrast 1.12), penuh "text_overlays" stempel tanggal/jam/angka data + "shapes" kotak/lingkaran sorotan merah atau garis kronologi + animasi pop-in (scale 0 -> 1) tepat saat narasi menyebut fakta, subtitle "bg_style": "line" + "word_by_word": true.
+- Jika Investigatif / Kronologi / True Crime / Data: tempo cut cepat (banyak shot), dominan foto nyata/arsip + dokumen + peta, color_grading kontras agak dingin (temperature -0.15, contrast 1.12), penuh "text_overlays" stempel tanggal/jam/angka data + penanda terukur + animasi pop-in (scale 0 -> 1) tepat saat narasi menyebut fakta, subtitle "bg_style": "line" + "word_by_word": true.
 - Jika Sejarah Epik / Komik / Cerita Dramatis: palet sinematik hangat, atmosphere (dust/embers/rain), motion_preset halus, transisi dissolve/iris/page-turn, komposisi visual berlapis.
 - Jika Edukasi / Explainer: ritme jelas, infografik/diagram + kartu poin kunci animasi di sisi layar.
 
@@ -99,7 +113,7 @@ FORMAT JSON (boleh sertakan field opsional kreatif di bawah):
               "x_pct": 50,
               "y_pct": 16,
               "width_pct": 84,
-              "font_size": 28,
+              "font_size": 24,
               "font_family": "mono",
               "text_color": "#F8FAFC",
               "accent_color": "#EF4444",
@@ -116,20 +130,20 @@ FORMAT JSON (boleh sertakan field opsional kreatif di bawah):
           ],
           "shapes": [
             {
-              "name": "Sorotan Bukti Kendaraan",
-              "shape": "rectangle",
-              "x_pct": 54,
-              "y_pct": 54,
-              "width_pct": 38,
-              "height_pct": 22,
+              "name": "Garis Pemisah Header",
+              "purpose": "timeline_divider",
+              "shape": "line",
+              "x_pct": 50,
+              "y_pct": 26,
+              "width_pct": 76,
+              "height_pct": 1,
               "fill_color": "#EF4444",
-              "fill_opacity": 0.12,
+              "fill_opacity": 0,
               "stroke_color": "#EF4444",
-              "stroke_width": 4,
-              "border_radius": 8,
+              "stroke_width": 3,
               "keyframes": [
-                { "time": 0.5, "x": 54, "y": 54, "scale": 0, "opacity": 0 },
-                { "time": 0.85, "x": 54, "y": 54, "scale": 1, "opacity": 1 }
+                { "time": 0.25, "x": 50, "y": 26, "scale": 0.2, "opacity": 0 },
+                { "time": 0.55, "x": 50, "y": 26, "scale": 1, "opacity": 0.9 }
               ]
             }
           ]

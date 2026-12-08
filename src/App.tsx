@@ -47,8 +47,10 @@ import type {
   CameraRig,
   ComicProject,
   ComicScene,
+  FreeImageProviderId,
   KeyframeEasing,
   LayerKeyframe,
+  NarrationStyleId,
   ObjectTransitionConfig,
   ProviderStatus,
   SceneAudioObject,
@@ -82,6 +84,12 @@ import {
   shotPlaceholderLayer,
   BLUEPRINT_MARKER_COLORS,
 } from './shared/storyBlueprint';
+import {
+  buildSyncedBorderShapeForLayer,
+  resolveSceneLayoutCollisions,
+  type FrameBorderSpec,
+  type PairingHint,
+} from './shared/sceneLayoutSolver';
 import { plainNarrationToProject, syncSceneFromWordTimings } from './shared/narrationHelpers';
 import {
   createBlankProject,
@@ -130,6 +138,7 @@ import { RenderModal } from './components/studio/RenderModal';
 import { ReviewExportPane } from './components/studio/ReviewExportPane';
 import { SubtitleWorkspacePane } from './components/studio/SubtitleWorkspacePane';
 import { PrepWorkspacePane } from './components/studio/PrepWorkspacePane';
+import { VisualSearchGenModal } from './components/studio/VisualSearchGenModal';
 import {
   QuickCreatePane,
   type QuickCreateConfig,
@@ -474,6 +483,16 @@ export default function App() {
     cueStartSec?: number;
     cueEndSec?: number;
     audioOnly?: boolean;
+  } | null>(null);
+  const [visualSearchGenModal, setVisualSearchGenModal] = useState<{
+    open: boolean;
+    sceneId: string;
+    layerId?: string;
+    shotId?: string;
+    defaultTab: 'search' | 'news' | 'generate';
+    initialQuery?: string;
+    initialPrompt?: string;
+    targetLabel?: string;
   } | null>(null);
   const [stageZoom, setStageZoom] = useState<StageZoomOption>('fit');
   const [showGuides, setShowGuides] = useState(false);
@@ -1284,6 +1303,7 @@ export default function App() {
         !renderModalOpen &&
         !importModalOpen &&
         !assetLibraryOpen &&
+        !visualSearchGenModal?.open &&
         !promptModalOpen &&
         !shortcutHelpOpen
       ) {
@@ -1327,6 +1347,7 @@ export default function App() {
     renderModalOpen,
     importModalOpen,
     assetLibraryOpen,
+    visualSearchGenModal,
     promptModalOpen,
     shortcutHelpOpen,
   ]);
@@ -4656,6 +4677,7 @@ export default function App() {
     stylePrompt: string;
     aspectRatio: AspectRatioMode;
     provider: AiImageProviderId;
+    freeImageProvider?: FreeImageProviderId;
     preferRealPhoto: boolean;
     strictMode?: 'ai' | 'free-stock';
     excludeSourceUrls?: string[];
@@ -4671,6 +4693,7 @@ export default function App() {
         keywords: kwText,
         projectId: opts.projectId,
         sceneId: opts.sceneId,
+        provider: opts.freeImageProvider,
         excludeUrls: useExcludes ? excludeList : undefined,
         aspectRatio: opts.aspectRatio,
       });
@@ -4809,6 +4832,7 @@ export default function App() {
         stylePrompt: projNow.comicStylePrompt,
         aspectRatio: projNow.aspectRatio,
         provider: projNow.aiImageProvider,
+        freeImageProvider: projNow.freeImageProvider,
         preferRealPhoto: mode === 'free-stock',
         strictMode: mode,
         fallbackTitle: targetScene.title,
@@ -4848,6 +4872,7 @@ export default function App() {
         text: targetScene.narrationText,
         provider: activeProject.ttsProvider,
         voice: activeProject.ttsVoice,
+        style: activeProject.ttsStyle,
       });
       gaplessAudio.invalidateUrl(res.audioUrl);
       const nextDuration = activeProject.audioSettings.autoFitSceneDuration
@@ -4868,6 +4893,7 @@ export default function App() {
               sourceType: 'tts',
               provider: res.provider,
               voice: res.voice,
+              style: proj.ttsStyle,
               wordTimings: res.wordTimings,
             },
           };
@@ -4901,6 +4927,7 @@ export default function App() {
         text: activeScene.narrationText,
         provider: activeProject.ttsProvider,
         voice: activeProject.ttsVoice,
+        style: activeProject.ttsStyle,
       });
       gaplessAudio.invalidateUrl(res.audioUrl);
       const nextDuration = activeProject.audioSettings.autoFitSceneDuration
@@ -4921,6 +4948,7 @@ export default function App() {
               sourceType: 'tts',
               provider: res.provider,
               voice: res.voice,
+              style: proj.ttsStyle,
               wordTimings: res.wordTimings,
             },
           };
@@ -4984,6 +5012,7 @@ export default function App() {
             text: target.narrationText,
             provider: latestProj.ttsProvider,
             voice: latestProj.ttsVoice,
+            style: latestProj.ttsStyle,
           });
           gaplessAudio.invalidateUrl(res.audioUrl);
           updateActiveProject((proj) => ({
@@ -5003,6 +5032,7 @@ export default function App() {
                   sourceType: 'tts',
                   provider: res.provider,
                   voice: res.voice,
+                  style: proj.ttsStyle,
                   wordTimings: res.wordTimings,
                 },
               };
@@ -5132,6 +5162,7 @@ export default function App() {
           stylePrompt: latestProj.comicStylePrompt,
           aspectRatio: latestProj.aspectRatio,
           provider: latestProj.aiImageProvider,
+          freeImageProvider: latestProj.freeImageProvider,
           preferRealPhoto,
           strictMode: mode === 'auto' ? undefined : mode,
           excludeSourceUrls,
@@ -5514,6 +5545,7 @@ export default function App() {
           query: promptSubject,
           projectId: projNow.id,
           sceneId: targetScene.id,
+          provider: projNow.freeImageProvider,
         });
         imageUrl = free.imageUrl;
       } else {
@@ -6061,6 +6093,7 @@ export default function App() {
     aspectRatio: AspectRatioMode;
     visualStyle?: string;
     narrationGender?: 'male' | 'female';
+    narrationStyle?: NarrationStyleId;
     autoGenerateTts?: boolean;
   }) => {
     setBusyState({ message: 'Menyusun adegan, shot & subtitle dari narasi...', percent: 12 });
@@ -6072,6 +6105,7 @@ export default function App() {
         aspectRatio: opts.aspectRatio,
         visualStyle: opts.visualStyle,
         narrationGender: opts.narrationGender,
+        narrationStyle: opts.narrationStyle,
         globalSubtitleEnabled: true,
       });
       setBusyState({ message: 'Menyimpan struktur proyek ke server...', percent: 25 });
@@ -6103,6 +6137,7 @@ export default function App() {
               text: sc.narrationText,
               provider: working.ttsProvider,
               voice: working.ttsVoice,
+              style: working.ttsStyle,
             });
             gaplessAudio.invalidateUrl(tts.audioUrl);
             sc.audio = {
@@ -6112,6 +6147,7 @@ export default function App() {
               sourceType: 'tts',
               provider: tts.provider,
               voice: tts.voice,
+              style: working.ttsStyle,
               wordTimings: tts.wordTimings,
             };
             working.scenes[i] = syncSceneFromWordTimings(sc, {
@@ -6159,6 +6195,58 @@ export default function App() {
     });
   };
 
+  const extractFrameBorderSpec = (raw: any): FrameBorderSpec | null => {
+    const fb = raw?.frameBorder ?? raw?.frame_border;
+    if (!fb || typeof fb !== 'object' || !fb.enabled) return null;
+    const strokeWidth =
+      typeof fb.strokeWidth === 'number'
+        ? fb.strokeWidth
+        : typeof fb.stroke_width === 'number'
+          ? fb.stroke_width
+          : undefined;
+    const strokeOpacity =
+      typeof fb.strokeOpacity === 'number'
+        ? fb.strokeOpacity
+        : typeof fb.stroke_opacity === 'number'
+          ? fb.stroke_opacity
+          : undefined;
+    const borderRadius =
+      typeof fb.borderRadius === 'number'
+        ? fb.borderRadius
+        : typeof fb.border_radius === 'number'
+          ? fb.border_radius
+          : undefined;
+    const fillColor =
+      typeof fb.fillColor === 'string'
+        ? fb.fillColor
+        : typeof fb.fill_color === 'string'
+          ? fb.fill_color
+          : undefined;
+    const fillOpacity =
+      typeof fb.fillOpacity === 'number'
+        ? fb.fillOpacity
+        : typeof fb.fill_opacity === 'number'
+          ? fb.fill_opacity
+          : undefined;
+    const paddingPct =
+      typeof fb.paddingPct === 'number'
+        ? fb.paddingPct
+        : typeof fb.padding_pct === 'number'
+          ? fb.padding_pct
+          : undefined;
+    return {
+      enabled: true,
+      ...(fb.shape === 'ellipse' || fb.shape === 'rectangle' ? { shape: fb.shape } : {}),
+      ...(typeof fb.color === 'string' ? { color: fb.color } : {}),
+      ...(typeof strokeWidth === 'number' ? { strokeWidth } : {}),
+      ...(typeof strokeOpacity === 'number' ? { strokeOpacity } : {}),
+      ...(typeof borderRadius === 'number' ? { borderRadius } : {}),
+      ...(typeof fillColor === 'string' ? { fillColor } : {}),
+      ...(typeof fillOpacity === 'number' ? { fillOpacity } : {}),
+      ...(typeof paddingPct === 'number' ? { paddingPct } : {}),
+    };
+  };
+
   const buildFloatingObjectLayersFromDraft = (opts: {
     idSeed: string;
     sceneDurationSec: number;
@@ -6167,8 +6255,18 @@ export default function App() {
     shots: NonNullable<ComicScene['shots']>;
     sceneOverlayObjects?: unknown;
     perShotRawShots?: unknown[];
+    outBorderShapes?: SceneShapeOverlay[];
   }): SceneLayer[] => {
-    const { idSeed, sceneDurationSec, aspectRatio, cues, shots, sceneOverlayObjects, perShotRawShots } = opts;
+    const {
+      idSeed,
+      sceneDurationSec,
+      aspectRatio,
+      cues,
+      shots,
+      sceneOverlayObjects,
+      perShotRawShots,
+      outBorderShapes,
+    } = opts;
     const safeRatio: '9:16' | '16:9' = aspectRatio === '16:9' ? '16:9' : '9:16';
     const dur = Math.max(0.5, sceneDurationSec || 7);
 
@@ -6403,7 +6501,7 @@ export default function App() {
         nameOverride: cleanName,
       });
 
-      return {
+      const layerResult: SceneLayer = {
         ...baseLayer,
         ...(matchedShot ? { shotId: matchedShot.id } : {}),
         ...(cueTarget ? { cueId: cueTarget.id } : {}),
@@ -6413,6 +6511,21 @@ export default function App() {
           ? { visualType: raw.visualType.trim() }
           : {}),
       };
+
+      const fbSpec = extractFrameBorderSpec(raw);
+      if (fbSpec && outBorderShapes) {
+        outBorderShapes.push(
+          buildSyncedBorderShapeForLayer({
+            layer: layerResult,
+            aspectRatio: safeRatio,
+            sceneDurationSec: dur,
+            spec: fbSpec,
+            shapeId: `shape-frame-${layerId}`,
+          })
+        );
+      }
+
+      return layerResult;
     });
   };
 
@@ -6667,6 +6780,7 @@ export default function App() {
           sc.subtitle.cues = generatedCues;
           sc.markers = rebuildSubtitleMarkers(sc, generatedCues, sc.durationSec);
         }
+        const draftBorderShapes: SceneShapeOverlay[] = [];
         const floatingObjLayers = buildFloatingObjectLayersFromDraft({
           idSeed: `${idx + 1}`,
           sceneDurationSec: sc.durationSec,
@@ -6675,9 +6789,13 @@ export default function App() {
           shots: plans,
           sceneOverlayObjects: s.overlayObjects,
           perShotRawShots: s.shots,
+          outBorderShapes: draftBorderShapes,
         });
         if (floatingObjLayers.length > 0) {
           sc.layers = [...sc.layers, ...floatingObjLayers];
+        }
+        if (draftBorderShapes.length > 0) {
+          sc.shapes = [...(sc.shapes || []), ...draftBorderShapes];
         }
         const kfs = buildCameraKeyframesFromShots(plans, sc.durationSec);
         if (kfs.length > 0) {
@@ -6763,6 +6881,7 @@ export default function App() {
         Array.isArray(s.overlayObjects) &&
         s.overlayObjects.length > 0
       ) {
+        const fallbackBorderShapes: SceneShapeOverlay[] = [];
         const fallbackObjs = buildFloatingObjectLayersFromDraft({
           idSeed: `${idx + 1}`,
           sceneDurationSec: sc.durationSec,
@@ -6770,9 +6889,13 @@ export default function App() {
           cues: sc.subtitle.cues || [],
           shots: sc.shots || [],
           sceneOverlayObjects: s.overlayObjects,
+          outBorderShapes: fallbackBorderShapes,
         });
         if (fallbackObjs.length > 0) {
           sc.layers = [...sc.layers, ...fallbackObjs];
+        }
+        if (fallbackBorderShapes.length > 0) {
+          sc.shapes = [...(sc.shapes || []), ...fallbackBorderShapes];
         }
       }
 
@@ -6866,6 +6989,7 @@ export default function App() {
       }
 
       // Materialisasi shapes[] kreatif dengan kompensasi aspek, zona aman subtitle, & keyframe berjangkar
+      const pairingHints: PairingHint[] = [];
       if (Array.isArray(s.shapes) && s.shapes.length > 0) {
         const sceneCues = sc.subtitle?.cues || [];
         const scenePlans = sc.shots || [];
@@ -6897,6 +7021,7 @@ export default function App() {
           });
           const rotationDeg = typeof sh?.rotationDeg === 'number' ? sh.rotationDeg : 0;
           const shapeKeyId = `shape-ai-${idx}-${si}`;
+          const shapeId = `shape-ai-${Date.now()}-${idx}-${si}`;
           const normalizedKfs = normalizeAnchoredKeyframes({
             rawKfs: sh?.keyframes,
             idPrefix: shapeKeyId,
@@ -6922,8 +7047,20 @@ export default function App() {
                   style: 'pop',
                 });
 
+          const pairWithName = typeof sh?.pairWith === 'string' ? sh.pairWith.trim() : '';
+          const targetLayerId = typeof sh?.targetLayerId === 'string' ? sh.targetLayerId.trim() : '';
+          const targetTextId = typeof sh?.targetTextId === 'string' ? sh.targetTextId.trim() : '';
+          if (pairWithName || targetLayerId || targetTextId) {
+            pairingHints.push({
+              shapeId,
+              ...(pairWithName ? { targetName: pairWithName } : {}),
+              ...(targetLayerId ? { targetLayerId } : {}),
+              ...(targetTextId ? { targetTextId } : {}),
+            });
+          }
+
           return {
-            id: `shape-ai-${Date.now()}-${idx}-${si}`,
+            id: shapeId,
             name: typeof sh?.name === 'string' && sh.name.trim() ? sh.name.trim() : 'Penanda Visual',
             shape: shapeKind,
             xPct: geom.xPct,
@@ -6942,6 +7079,8 @@ export default function App() {
             visibleToSec: toSec,
             ...(cueTarget ? { cueId: cueTarget.id } : {}),
             ...(shotTarget ? { shotId: shotTarget.id } : {}),
+            ...(targetLayerId ? { linkedLayerId: targetLayerId } : {}),
+            ...(targetTextId ? { linkedTextId: targetTextId } : {}),
             transitionIn: { mode: 'fade', durationSec: 0.2 },
             transitionOut: { mode: 'fade', durationSec: 0.2 },
             keyframes: finalKfs,
@@ -6950,7 +7089,7 @@ export default function App() {
         sc.shapes = [...(sc.shapes || []), ...aiShapes];
       }
 
-      return sc;
+      return resolveSceneLayoutCollisions(sc, safeRatio, pairingHints);
     });
     return proj;
   };
@@ -7103,6 +7242,7 @@ export default function App() {
           sceneCount: config.sceneCount,
           style: config.style || undefined,
           aspectRatio: config.aspectRatio,
+          narrationStyle: config.narrationStyle,
         });
       } finally {
         if (narrationTicker !== null) {
@@ -7126,6 +7266,9 @@ export default function App() {
         },
         config.aspectRatio
       );
+      if (config.narrationStyle) builtProj.ttsStyle = config.narrationStyle;
+      if (config.aiImageProvider) builtProj.aiImageProvider = config.aiImageProvider;
+      if (config.freeImageProvider) builtProj.freeImageProvider = config.freeImageProvider;
       const saved = await createProjectOnServer(builtProj.title, config.aspectRatio, builtProj);
       setProjects((prev) => [saved, ...prev]);
       setActiveProjectId(saved.id);
@@ -7182,6 +7325,7 @@ export default function App() {
             text: sc.narrationText,
             provider: working.ttsProvider,
             voice: working.ttsVoice,
+            style: working.ttsStyle,
           });
           sc.audio = {
             src: tts.audioUrl,
@@ -7190,6 +7334,7 @@ export default function App() {
             sourceType: 'tts',
             provider: tts.provider,
             voice: tts.voice,
+            style: working.ttsStyle,
             wordTimings: tts.wordTimings,
           };
           ttsOk += 1;
@@ -7340,6 +7485,7 @@ export default function App() {
           stylePrompt: working.comicStylePrompt,
           aspectRatio: working.aspectRatio,
           provider: working.aiImageProvider,
+          freeImageProvider: working.freeImageProvider,
           preferRealPhoto: useRealPhoto,
           excludeSourceUrls,
           fallbackTitle: sc.title,
@@ -7517,6 +7663,7 @@ export default function App() {
             text: sc.narrationText,
             provider: working.ttsProvider,
             voice: working.ttsVoice,
+            style: working.ttsStyle,
           });
           sc.audio = {
             src: tts.audioUrl,
@@ -7525,6 +7672,7 @@ export default function App() {
             sourceType: 'tts',
             provider: tts.provider,
             voice: tts.voice,
+            style: working.ttsStyle,
             wordTimings: tts.wordTimings,
           };
           repairedTts += 1;
@@ -7569,6 +7717,7 @@ export default function App() {
               stylePrompt: working.comicStylePrompt,
               aspectRatio: working.aspectRatio,
               provider: working.aiImageProvider,
+              freeImageProvider: working.freeImageProvider,
               preferRealPhoto: useRealPhoto,
               excludeSourceUrls,
               fallbackTitle: sc.title,
@@ -7600,6 +7749,7 @@ export default function App() {
             stylePrompt: working.comicStylePrompt,
             aspectRatio: working.aspectRatio,
             provider: working.aiImageProvider,
+            freeImageProvider: working.freeImageProvider,
             preferRealPhoto: prefersRealPhotoForVisual({ projectStyle: working.comicStylePrompt }),
             excludeSourceUrls,
             fallbackTitle: sc.title,
@@ -7716,7 +7866,8 @@ export default function App() {
     topic: string,
     sceneCount: number,
     ratio: AspectRatioMode,
-    style?: string
+    style?: string,
+    narrationStyle?: NarrationStyleId
   ) => {
     setBusyState({ message: 'Menulis naskah & koreografi kreatif dengan AI...', percent: 10 });
     try {
@@ -7726,6 +7877,7 @@ export default function App() {
         sceneCount,
         style,
         aspectRatio: ratio,
+        narrationStyle,
       });
       setBusyState({ message: 'Menyusun adegan, shot, overlay & animasi...', percent: 24 });
       const proj = buildProjectFromStoryboardDraft(
@@ -7737,6 +7889,7 @@ export default function App() {
         },
         ratio
       );
+      if (narrationStyle) proj.ttsStyle = narrationStyle;
       const saved = await createProjectOnServer(proj.title, ratio, proj);
       setProjects((prev) => [saved, ...prev]);
       setActiveProjectId(saved.id);
@@ -7773,6 +7926,7 @@ export default function App() {
             text: sc.narrationText,
             provider: working.ttsProvider,
             voice: working.ttsVoice,
+            style: working.ttsStyle,
           });
           sc.audio = {
             src: tts.audioUrl,
@@ -7781,6 +7935,7 @@ export default function App() {
             sourceType: 'tts',
             provider: tts.provider,
             voice: tts.voice,
+            style: working.ttsStyle,
             wordTimings: tts.wordTimings,
           };
           sc = syncSceneFromWordTimings(sc, {
@@ -7822,6 +7977,7 @@ export default function App() {
               stylePrompt: working.comicStylePrompt,
               aspectRatio: working.aspectRatio,
               provider: working.aiImageProvider,
+              freeImageProvider: working.freeImageProvider,
               preferRealPhoto: useRealPhoto,
               excludeSourceUrls,
               fallbackTitle: sc.title,
@@ -7861,6 +8017,7 @@ export default function App() {
             stylePrompt: working.comicStylePrompt,
             aspectRatio: working.aspectRatio,
             provider: working.aiImageProvider,
+            freeImageProvider: working.freeImageProvider,
             preferRealPhoto: preferPhoto,
             excludeSourceUrls,
             fallbackTitle: sc.title,
@@ -7970,8 +8127,10 @@ export default function App() {
             : [];
       const hasSceneOverlayObjects =
         Array.isArray(rawOverlayObjects) && rawOverlayObjects.length > 0;
+      const safeRatioEarly: '9:16' | '16:9' = ratio === '16:9' ? '16:9' : '9:16';
       if (normalizedShots.length === 0) {
         if (hasSceneOverlayObjects) {
+          const appendedBorders: SceneShapeOverlay[] = [];
           const appendedObjs = buildFloatingObjectLayersFromDraft({
             idSeed: `ai-${Date.now()}`,
             sceneDurationSec: Math.max(2, sc.durationSec || 5),
@@ -7979,12 +8138,20 @@ export default function App() {
             cues: sc.subtitle?.cues || [],
             shots: sc.shots || [],
             sceneOverlayObjects: rawOverlayObjects,
+            outBorderShapes: appendedBorders,
           });
-          if (appendedObjs.length > 0) {
-            return { ...sc, layers: [...sc.layers, ...appendedObjs] };
+          if (appendedObjs.length > 0 || appendedBorders.length > 0) {
+            return resolveSceneLayoutCollisions(
+              {
+                ...sc,
+                layers: [...sc.layers, ...appendedObjs],
+                shapes: [...(sc.shapes || []), ...appendedBorders],
+              },
+              safeRatioEarly
+            );
           }
         }
-        return sc;
+        return resolveSceneLayoutCollisions(sc, safeRatioEarly);
       }
 
       const safeRatio: '9:16' | '16:9' = ratio === '16:9' ? '16:9' : '9:16';
@@ -8213,6 +8380,7 @@ export default function App() {
       });
 
       const preservedOtherLayers = sc.layers.filter((l) => !existingShotLayerIds.has(l.id));
+      const floatingBorderShapes: SceneShapeOverlay[] = [];
       const floatingObjLayers = buildFloatingObjectLayersFromDraft({
         idSeed: `ai-${Date.now()}`,
         sceneDurationSec: dur,
@@ -8221,17 +8389,22 @@ export default function App() {
         shots: plans,
         sceneOverlayObjects: rawOverlayObjects,
         perShotRawShots: normalizedShots as unknown[],
+        outBorderShapes: floatingBorderShapes,
       });
       const preservedSubMarkers = (sc.markers || []).filter((m) => m.kind === 'subtitle');
       const kfs = buildCameraKeyframesFromShots(plans, dur);
 
-      return {
-        ...sc,
-        shots: plans,
-        layers: [...nextShotLayers, ...floatingObjLayers, ...preservedOtherLayers],
-        markers: [...nextShotMarkers, ...preservedSubMarkers].sort((a, b) => a.timeSec - b.timeSec),
-        ...(kfs.length > 0 ? { cameraKeyframes: kfs, cameraMotionPreset: 'none' as const } : {}),
-      };
+      return resolveSceneLayoutCollisions(
+        {
+          ...sc,
+          shots: plans,
+          layers: [...nextShotLayers, ...floatingObjLayers, ...preservedOtherLayers],
+          shapes: [...(sc.shapes || []), ...floatingBorderShapes],
+          markers: [...nextShotMarkers, ...preservedSubMarkers].sort((a, b) => a.timeSec - b.timeSec),
+          ...(kfs.length > 0 ? { cameraKeyframes: kfs, cameraMotionPreset: 'none' as const } : {}),
+        },
+        safeRatio
+      );
     };
 
     const resolveCueTargetForAction = (
@@ -8619,6 +8792,7 @@ export default function App() {
                   stylePrompt: projNow.comicStylePrompt,
                   aspectRatio: projNow.aspectRatio,
                   provider: projNow.aiImageProvider,
+                  freeImageProvider: projNow.freeImageProvider,
                   preferRealPhoto,
                   strictMode,
                   fallbackTitle: targetSc.title,
@@ -8769,7 +8943,20 @@ export default function App() {
                         style: layerRole === 'object' ? 'pop' : 'fade-scale',
                       });
               sc.layers = [...sc.layers, newLayer];
-              scenes[idx] = sc;
+              const fbSpec = layerRole === 'object' ? extractFrameBorderSpec(action) : null;
+              const hints: PairingHint[] = [];
+              if (fbSpec) {
+                const borderShape = buildSyncedBorderShapeForLayer({
+                  layer: newLayer,
+                  aspectRatio: safeRatio,
+                  sceneDurationSec: sceneDur,
+                  spec: fbSpec,
+                  shapeId: `shape-frame-${layerId}`,
+                });
+                sc.shapes = [...(sc.shapes || []), borderShape];
+                hints.push({ shapeId: borderShape.id, targetLayerId: newLayer.id });
+              }
+              scenes[idx] = resolveSceneLayoutCollisions(sc, safeRatio, hints);
               return { ...proj, scenes };
             });
             break;
@@ -8872,7 +9059,7 @@ export default function App() {
                 }
               }
               sc.layers[li] = layer;
-              scenes[idx] = sc;
+              scenes[idx] = resolveSceneLayoutCollisions(sc, safeRatio);
               return { ...proj, scenes };
             });
             break;
@@ -8988,6 +9175,7 @@ export default function App() {
                 stylePrompt: projNow.comicStylePrompt,
                 aspectRatio: projNow.aspectRatio,
                 provider: projNow.aiImageProvider,
+                freeImageProvider: projNow.freeImageProvider,
                 preferRealPhoto: false,
                 strictMode: 'ai',
                 fallbackTitle: targetScene.title,
@@ -9047,6 +9235,7 @@ export default function App() {
                 stylePrompt: projNow.comicStylePrompt,
                 aspectRatio: projNow.aspectRatio,
                 provider: projNow.aiImageProvider,
+                freeImageProvider: projNow.freeImageProvider,
                 preferRealPhoto: true,
                 strictMode: 'free-stock',
                 fallbackTitle: sc.title,
@@ -9233,7 +9422,7 @@ export default function App() {
                       style: 'slide-up',
                     });
               sc.textOverlays = [...(sc.textOverlays || []), ov];
-              scenes[idx] = sc;
+              scenes[idx] = resolveSceneLayoutCollisions(sc, safeRatio);
               return { ...proj, scenes };
             });
             break;
@@ -9295,7 +9484,7 @@ export default function App() {
                 }
                 return next;
               });
-              scenes[idx] = sc;
+              scenes[idx] = resolveSceneLayoutCollisions(sc, safeRatio);
               return { ...proj, scenes };
             });
             break;
@@ -9378,6 +9567,9 @@ export default function App() {
                       sceneDurationSec: sceneDur,
                       style: 'pop',
                     });
+              const targetLayerId = typeof action.targetLayerId === 'string' ? action.targetLayerId.trim() : '';
+              const targetTextId = typeof action.targetTextId === 'string' ? action.targetTextId.trim() : '';
+              const pairWithName = typeof action.pairWith === 'string' ? action.pairWith.trim() : '';
               const shape: SceneShapeOverlay = {
                 id: shapeId,
                 name: action.label || 'Bentuk AI',
@@ -9396,6 +9588,8 @@ export default function App() {
                 borderRadius: typeof action.borderRadius === 'number' ? action.borderRadius : 14,
                 ...(cueTarget ? { cueId: cueTarget.cueId } : {}),
                 ...(shotTarget ? { shotId: shotTarget.shotId } : {}),
+                ...(targetLayerId ? { linkedLayerId: targetLayerId } : {}),
+                ...(targetTextId ? { linkedTextId: targetTextId } : {}),
                 visibleFromSec: fromSec,
                 visibleToSec: toSec ?? null,
                 transitionIn: action.transitionIn?.mode
@@ -9419,7 +9613,18 @@ export default function App() {
                 keyframes: finalKfs,
               };
               sc.shapes = [...(sc.shapes || []), shape];
-              scenes[idx] = sc;
+              const hints: PairingHint[] =
+                pairWithName || targetLayerId || targetTextId
+                  ? [
+                      {
+                        shapeId,
+                        ...(pairWithName ? { targetName: pairWithName } : {}),
+                        ...(targetLayerId ? { targetLayerId } : {}),
+                        ...(targetTextId ? { targetTextId } : {}),
+                      },
+                    ]
+                  : [];
+              scenes[idx] = resolveSceneLayoutCollisions(sc, safeRatio, hints);
               return { ...proj, scenes };
             });
             break;
@@ -9434,9 +9639,38 @@ export default function App() {
               const safeRatio: '9:16' | '16:9' = proj.aspectRatio === '16:9' ? '16:9' : '9:16';
               const sceneDur = Math.max(0.5, sc.durationSec || 7);
               const p = { ...(action.patch || {}) } as any;
+              const hints: PairingHint[] = [];
               sc.shapes = (sc.shapes || []).map((sh) => {
                 if (sh.id !== action.shapeId) return sh;
                 const next = { ...sh, ...p };
+                const pairWithName =
+                  typeof p.pairWith === 'string'
+                    ? p.pairWith.trim()
+                    : typeof action.pairWith === 'string'
+                      ? action.pairWith.trim()
+                      : '';
+                const targetLayerId =
+                  typeof p.targetLayerId === 'string'
+                    ? p.targetLayerId.trim()
+                    : typeof action.targetLayerId === 'string'
+                      ? action.targetLayerId.trim()
+                      : '';
+                const targetTextId =
+                  typeof p.targetTextId === 'string'
+                    ? p.targetTextId.trim()
+                    : typeof action.targetTextId === 'string'
+                      ? action.targetTextId.trim()
+                      : '';
+                if (targetLayerId) next.linkedLayerId = targetLayerId;
+                if (targetTextId) next.linkedTextId = targetTextId;
+                if (pairWithName || targetLayerId || targetTextId) {
+                  hints.push({
+                    shapeId: sh.id,
+                    ...(pairWithName ? { targetName: pairWithName } : {}),
+                    ...(targetLayerId ? { targetLayerId } : {}),
+                    ...(targetTextId ? { targetTextId } : {}),
+                  });
+                }
                 if (
                   typeof p.xPct === 'number' ||
                   typeof p.yPct === 'number' ||
@@ -9480,7 +9714,7 @@ export default function App() {
                 }
                 return next;
               });
-              scenes[idx] = sc;
+              scenes[idx] = resolveSceneLayoutCollisions(sc, safeRatio, hints);
               return { ...proj, scenes };
             });
             break;
@@ -10151,6 +10385,20 @@ export default function App() {
               onApplyLayerMotionToAll={handleApplyLayerMotionToAll}
               onApplyObjectTransitionsToAll={handleApplyObjectTransitionsToAll}
               onGenerateVisualForLayer={handleGenerateVisualForLayer}
+              onOpenVisualSearchGen={(opts) => {
+                const targetSceneId = opts?.sceneId || activeScene?.id || activeProject.scenes[0]?.id;
+                if (!targetSceneId) return;
+                setVisualSearchGenModal({
+                  open: true,
+                  sceneId: targetSceneId,
+                  layerId: opts?.layerId,
+                  shotId: opts?.shotId,
+                  defaultTab: opts?.defaultTab || 'search',
+                  initialQuery: opts?.initialQuery,
+                  initialPrompt: opts?.initialPrompt,
+                  targetLabel: opts?.targetLabel,
+                });
+              }}
               onSyncSceneWithTts={handleSyncSceneWithTts}
               onGenerateSceneTts={handleGenerateSceneTts}
               onGenerateTtsForScene={handleGenerateTtsForScene}
@@ -11694,6 +11942,20 @@ export default function App() {
             onAutoFixProject={handleAutoFixProject}
             onEnableAllSubtitles={handleEnableAllSubtitles}
             onAddScene={handleAddScene}
+            providers={providers}
+            onUpdateProject={(patch) => updateActiveProject((proj) => ({ ...proj, ...patch }))}
+            onOpenVisualSearchGen={(opts) => {
+              setVisualSearchGenModal({
+                open: true,
+                sceneId: opts.sceneId,
+                layerId: opts.layerId,
+                shotId: opts.shotId,
+                defaultTab: opts.defaultTab || 'search',
+                initialQuery: opts.initialQuery,
+                initialPrompt: opts.initialPrompt,
+                targetLabel: opts.targetLabel,
+              });
+            }}
           />
         ) : (layoutMode === 'canvas-left' || layoutMode === 'subtitle') ? (
             <>
@@ -12134,6 +12396,83 @@ export default function App() {
           return scenePrefix;
         })()}
       />
+
+      {visualSearchGenModal && (() => {
+        const modalScene =
+          activeProject.scenes.find((s) => s.id === visualSearchGenModal.sceneId) ??
+          activeScene ??
+          activeProject.scenes[0];
+        if (!modalScene) return null;
+        return (
+          <VisualSearchGenModal
+            open={visualSearchGenModal.open}
+            onClose={() => setVisualSearchGenModal(null)}
+            projectId={activeProject.id}
+            sceneId={modalScene.id}
+            sceneTitle={modalScene.title}
+            narrationText={modalScene.narrationText}
+            stylePrompt={activeProject.comicStylePrompt}
+            aspectRatio={activeProject.aspectRatio}
+            providers={providers}
+            defaultTab={visualSearchGenModal.defaultTab}
+            initialQuery={visualSearchGenModal.initialQuery}
+            initialPrompt={visualSearchGenModal.initialPrompt}
+            targetLabel={visualSearchGenModal.targetLabel}
+            initialFreeProvider={activeProject.freeImageProvider ?? 'auto'}
+            initialAiProvider={activeProject.aiImageProvider}
+            onChangeFreeProvider={(provider) =>
+              updateActiveProject((proj) => ({ ...proj, freeImageProvider: provider }))
+            }
+            onChangeAiProvider={(provider) =>
+              updateActiveProject((proj) => ({ ...proj, aiImageProvider: provider }))
+            }
+            onApplyImage={(imageUrl, meta) => {
+              const targetSceneId = visualSearchGenModal.sceneId;
+              const targetLayerId = visualSearchGenModal.layerId;
+              const targetShotId = visualSearchGenModal.shotId;
+              const targetLabel = visualSearchGenModal.targetLabel;
+              updateActiveProject((proj) => ({
+                ...proj,
+                scenes: proj.scenes.map((sc) => {
+                  if (sc.id !== targetSceneId) return sc;
+                  return applyVisualToScene(sc, {
+                    url: imageUrl,
+                    mediaType: 'image',
+                    labelName: meta?.title?.slice(0, 48) || targetLabel || sc.title,
+                    targetLayerId,
+                    shotId: targetShotId,
+                  }).scene;
+                }),
+              }));
+            }}
+            onApplyNewsNarration={(article) => {
+              const targetSceneId = visualSearchGenModal.sceneId;
+              const dateTag = article.publishedAt
+                ? new Date(article.publishedAt).toLocaleDateString('id-ID', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })
+                : '';
+              const nextNarration = [article.title, article.summary].filter(Boolean).join('. ');
+              updateActiveProject((proj) => ({
+                ...proj,
+                scenes: proj.scenes.map((sc) => {
+                  if (sc.id !== targetSceneId) return sc;
+                  return {
+                    ...sc,
+                    title: article.title.slice(0, 80),
+                    yearLocation: [article.sourceLabel, dateTag].filter(Boolean).join(' · ') || sc.yearLocation,
+                    narrationText: nextNarration,
+                    comicCaption: article.title.slice(0, 110),
+                  };
+                }),
+              }));
+              setVisualSearchGenModal(null);
+            }}
+          />
+        );
+      })()}
 
       {initialLoadState.loading && (
         <div

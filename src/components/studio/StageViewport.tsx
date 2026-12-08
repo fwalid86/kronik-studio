@@ -20,6 +20,10 @@ import {
 } from '../../shared/subtitleLayout';
 import { layoutTitleCard, type TitleLayout } from '../../shared/titleLayout';
 import { resolveFrameCamera } from '../../shared/cameraFrame';
+import {
+  isCameraIsolatedFloatingObject,
+  resolveLinkedShapeFrame,
+} from '../../shared/sceneLayoutSolver';
 import { measureTextBrowser } from '../../utils/canvasTextMeasure';
 import { AtmosphereCanvas } from '../AtmosphereCanvas';
 
@@ -263,6 +267,8 @@ export function StageViewport({
   const [frameBox, setFrameBox] = useState({ width: 0, height: 0 });
   // Rasio aspek media asli per layer, agar border seleksi bisa mengikuti ukuran objek.
   const [mediaAspectById, setMediaAspectById] = useState<Record<string, number>>({});
+  const mediaAspectByIdRef = useRef(mediaAspectById);
+  mediaAspectByIdRef.current = mediaAspectById;
   // Preload gambar adegan aktif dan adegan sebelumnya agar resolusi penuh tersedia
   // sebelum render & transisi tidak pernah berkedip gambar kosong.
   useEffect(() => {
@@ -595,6 +601,31 @@ export function StageViewport({
       for (const s of scene.shapes || []) {
         const el = shapeRefs.current.get(s.id);
         if (!el) continue;
+        const linked = resolveLinkedShapeFrame({
+          shape: s,
+          scene,
+          timeSec: local,
+          sceneDurationSec: scDur,
+          aspectRatio,
+          mediaAspect: s.linkedLayerId ? mediaAspectByIdRef.current[s.linkedLayerId] : undefined,
+        });
+        if (linked) {
+          if (!linked.inRange) {
+            el.style.display = 'none';
+            continue;
+          }
+          el.style.display = '';
+          el.style.left = `${linked.xPct}%`;
+          el.style.top = `${linked.yPct}%`;
+          el.style.width = `${linked.widthPct}%`;
+          el.style.height = `${linked.heightPct}%`;
+          el.style.opacity = `${linked.opacity}`;
+          el.style.clipPath = linked.clipInset
+            ? `inset(${linked.clipInset[0].toFixed(2)}% ${linked.clipInset[1].toFixed(2)}% ${linked.clipInset[2].toFixed(2)}% ${linked.clipInset[3].toFixed(2)}%)`
+            : '';
+          el.style.transform = `translate(-50%, -50%) rotate(${linked.rotationDeg}deg) scale(${linked.scale})`;
+          continue;
+        }
         const from = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
         const to = typeof s.visibleToSec === 'number' ? s.visibleToSec : null;
         if (local < from || (to !== null && local > to)) {
@@ -620,6 +651,8 @@ export function StageViewport({
         const opacity = Math.max(0, Math.min(1, (kf?.opacity ?? 1) * objTr.opacity));
         el.style.left = `${x}%`;
         el.style.top = `${y}%`;
+        el.style.width = `${s.widthPct}%`;
+        el.style.height = `${s.heightPct}%`;
         el.style.opacity = `${opacity}`;
         el.style.clipPath = objTr.clipInset
           ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
@@ -892,6 +925,19 @@ export function StageViewport({
 
     for (const shape of scene.shapes || []) {
       if (excludeType === 'shape' && shape.id === excludeId) continue;
+      const linked = resolveLinkedShapeFrame({
+        shape,
+        scene,
+        timeSec: localTimeSec,
+        sceneDurationSec: dur,
+        aspectRatio,
+        mediaAspect: shape.linkedLayerId ? mediaAspectById[shape.linkedLayerId] : undefined,
+      });
+      if (linked) {
+        if (!linked.inRange) continue;
+        pushBox(linked.xPct, linked.yPct, (linked.widthPct * linked.scale) / 2, (linked.heightPct * linked.scale) / 2);
+        continue;
+      }
       const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
       const to = typeof shape.visibleToSec === 'number' ? shape.visibleToSec : null;
       if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
@@ -2207,26 +2253,45 @@ export function StageViewport({
       ((shape.id === selectedShapeId && activeTab === 'shape') ||
         (activeTab === 'group' && !!selectedGroupId && shape.groupId === selectedGroupId) ||
         isMultiSelected('shape', shape.id));
+    const linked = resolveLinkedShapeFrame({
+      shape,
+      scene: sc,
+      timeSec: tSec,
+      sceneDurationSec: scDuration,
+      aspectRatio,
+      mediaAspect: shape.linkedLayerId ? mediaAspectById[shape.linkedLayerId] : undefined,
+    });
     const shapeKfs = shape.keyframes || [];
     const shapeKf =
-      shapeKfs.length > 0
+      !linked && shapeKfs.length > 0
         ? evaluateKeyframesAtTime(shapeKfs, tSec)
         : null;
-    const objTr = evaluateObjectTransitionAtTime({
-      timeSec: tSec,
-      visibleFromSec: shape.visibleFromSec,
-      visibleToSec: shape.visibleToSec,
-      sceneDurationSec: scDuration,
-      transitionIn: shape.transitionIn,
-      transitionOut: shape.transitionOut,
-    });
-    const shapeX = (shapeKf?.xPct ?? shape.xPct) + objTr.offsetXPct;
-    const shapeY = (shapeKf?.yPct ?? shape.yPct) + objTr.offsetYPct;
-    const shapeScale = Math.max(0, (shape.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale);
-    const shapeRotation = (shape.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0);
-    const shapeOpacity = Math.max(0, Math.min(1, (shapeKf?.opacity ?? 1) * objTr.opacity));
-    const clipPathStr = objTr.clipInset
-      ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
+    const objTr = !linked
+      ? evaluateObjectTransitionAtTime({
+          timeSec: tSec,
+          visibleFromSec: shape.visibleFromSec,
+          visibleToSec: shape.visibleToSec,
+          sceneDurationSec: scDuration,
+          transitionIn: shape.transitionIn,
+          transitionOut: shape.transitionOut,
+        })
+      : null;
+    const shapeX = linked ? linked.xPct : (shapeKf?.xPct ?? shape.xPct) + objTr!.offsetXPct;
+    const shapeY = linked ? linked.yPct : (shapeKf?.yPct ?? shape.yPct) + objTr!.offsetYPct;
+    const shapeW = linked ? linked.widthPct : shape.widthPct;
+    const shapeH = linked ? linked.heightPct : shape.heightPct;
+    const shapeScale = linked
+      ? linked.scale
+      : Math.max(0, (shape.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr!.scale);
+    const shapeRotation = linked
+      ? linked.rotationDeg
+      : (shape.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0);
+    const shapeOpacity = linked
+      ? linked.opacity
+      : Math.max(0, Math.min(1, (shapeKf?.opacity ?? 1) * objTr!.opacity));
+    const clipInset = linked ? linked.clipInset : objTr!.clipInset;
+    const clipPathStr = clipInset
+      ? `inset(${clipInset[0].toFixed(2)}% ${clipInset[1].toFixed(2)}% ${clipInset[2].toFixed(2)}% ${clipInset[3].toFixed(2)}%)`
       : undefined;
     const fillOpacity = Math.max(0, Math.min(1, shape.fillOpacity ?? 1));
     const strokeOpacity = Math.max(0, Math.min(1, shape.strokeOpacity ?? 1));
@@ -2263,8 +2328,8 @@ export function StageViewport({
             beginSnap(
               'shape',
               shape.id,
-              (shape.widthPct * shapeScale) / 2,
-              (shape.heightPct * shapeScale) / 2
+              (shapeW * shapeScale) / 2,
+              (shapeH * shapeScale) / 2
             );
           }
           setDragTarget({
@@ -2281,8 +2346,8 @@ export function StageViewport({
           display: inRange ? undefined : 'none',
           left: useRaf ? undefined : `${shapeX}%`,
           top: useRaf ? undefined : `${shapeY}%`,
-          width: `${shape.widthPct}%`,
-          height: `${shape.heightPct}%`,
+          width: `${shapeW}%`,
+          height: `${shapeH}%`,
           opacity: useRaf ? undefined : shapeOpacity,
           clipPath: useRaf ? undefined : clipPathStr,
           transform: useRaf ? undefined : `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
@@ -2367,6 +2432,15 @@ export function StageViewport({
     const scDur = sc.id === scene.id ? effectiveSceneDuration : sc.durationSec;
     const shapeEntries = (sc.shapes || [])
       .map((shape) => {
+        const linked = resolveLinkedShapeFrame({
+          shape,
+          scene: sc,
+          timeSec: tSec,
+          sceneDurationSec: scDur,
+          aspectRatio,
+          mediaAspect: shape.linkedLayerId ? mediaAspectById[shape.linkedLayerId] : undefined,
+        });
+        if (linked) return { shape, inRange: linked.inRange };
         const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
         const to = shape.visibleToSec ?? null;
         const inRange = tSec >= from && (to === null || tSec <= to);
@@ -2435,13 +2509,19 @@ export function StageViewport({
   };
 
   // Renders one scene's stage content (layers, particles, vignette).
-  const renderSceneContent = (sc: ComicScene, tSec: number, interactive: boolean) => {
+  const renderSceneContent = (
+    sc: ComicScene,
+    tSec: number,
+    interactive: boolean,
+    layerScope: 'background' | 'object' | 'all' = 'all'
+  ) => {
     const useRaf = isPlaying && interactive;
     const scDur = sc.id === scene.id ? effectiveSceneDuration : sc.durationSec;
+    const includeAtmosphere = layerScope !== 'object';
     return (
       <>
         {/* Empty scene state */}
-        {sc.layers.length === 0 && (
+        {includeAtmosphere && sc.layers.length === 0 && (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-400">
             <ImageIcon className="mb-3 h-9 w-9 text-slate-600" />
             <p className="font-serif text-xl text-slate-200">{sc.title}</p>
@@ -2455,6 +2535,9 @@ export function StageViewport({
         {/* Multi-layer keyframe stack */}
         {sc.layers.map((layer) => {
           if (!layer.visible) return null;
+          const isIsolated = isCameraIsolatedFloatingObject(layer, sc);
+          if (layerScope === 'background' && isIsolated) return null;
+          if (layerScope === 'object' && !isIsolated) return null;
           const from = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
           const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
           const inRange = tSec >= from && (to === null || tSec <= to);
@@ -2676,10 +2759,12 @@ export function StageViewport({
         })}
 
         {/* Atmospheric particles */}
-        <AtmosphereCanvas atmosphere={sc.atmosphere} isPaused={!isPlaying || !interactive} />
+        {includeAtmosphere && (
+          <AtmosphereCanvas atmosphere={sc.atmosphere} isPaused={!isPlaying || !interactive} />
+        )}
 
         {/* Radial vignette */}
-        {sc.vignetteIntensity > 0.01 && (
+        {includeAtmosphere && sc.vignetteIntensity > 0.01 && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
@@ -2732,7 +2817,10 @@ export function StageViewport({
                   transform: cameraTransform(previousScene, previousSceneLocalTimeSec),
                 }}
               >
-                {renderSceneContent(previousScene, previousSceneLocalTimeSec, false)}
+                {renderSceneContent(previousScene, previousSceneLocalTimeSec, false, 'background')}
+              </div>
+              <div className="pointer-events-none absolute inset-0">
+                {renderSceneContent(previousScene, previousSceneLocalTimeSec, false, 'object')}
               </div>
               {renderShapes(previousScene, previousSceneLocalTimeSec, false, 1)}
               {renderTextOverlays(previousScene, previousSceneLocalTimeSec, false, 1)}
@@ -2756,7 +2844,12 @@ export function StageViewport({
                 transform: cameraTransform(scene, localTimeSec),
               }}
             >
-              {renderSceneContent(scene, localTimeSec, true)}
+              {renderSceneContent(scene, localTimeSec, true, 'background')}
+            </div>
+
+            {/* Objek foto melayang — di luar transformasi kamera agar sinkron dengan bentuk & teks */}
+            <div className="pointer-events-none absolute inset-0">
+              {renderSceneContent(scene, localTimeSec, true, 'object')}
             </div>
 
             {/* Bentuk dekoratif — di atas layer, di bawah teks */}
@@ -2889,17 +2982,27 @@ export function StageViewport({
                 ? (scene.shapes || []).filter((s) => s.groupId === selectedGroupId)
                 : [];
           for (const shape of handleShapes) {
+            const linked = resolveLinkedShapeFrame({
+              shape,
+              scene,
+              timeSec: localTimeSec,
+              sceneDurationSec: dur,
+              aspectRatio,
+              mediaAspect: shape.linkedLayerId ? mediaAspectById[shape.linkedLayerId] : undefined,
+            });
             const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
             const to = shape.visibleToSec ?? null;
-            if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
+            if (linked ? !linked.inRange : localTimeSec < from || (to !== null && localTimeSec > to)) continue;
             const kfs = shape.keyframes || [];
-            const kf = kfs.length > 0 ? evaluateKeyframesAtTime(kfs, localTimeSec) : null;
-            const shapeX = kf?.xPct ?? shape.xPct;
-            const shapeY = kf?.yPct ?? shape.yPct;
-            const shapeScale = Math.max(0, (shape.scale ?? 1) * (kf?.scale ?? 1));
-            const shapeRotation = (shape.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
-            const halfW = (shape.widthPct * shapeScale) / 2;
-            const halfH = (shape.heightPct * shapeScale) / 2;
+            const kf = !linked && kfs.length > 0 ? evaluateKeyframesAtTime(kfs, localTimeSec) : null;
+            const shapeX = linked ? linked.xPct : (kf?.xPct ?? shape.xPct);
+            const shapeY = linked ? linked.yPct : (kf?.yPct ?? shape.yPct);
+            const shapeW = linked ? linked.widthPct : shape.widthPct;
+            const shapeH = linked ? linked.heightPct : shape.heightPct;
+            const shapeScale = linked ? linked.scale : Math.max(0, (shape.scale ?? 1) * (kf?.scale ?? 1));
+            const shapeRotation = linked ? linked.rotationDeg : (shape.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
+            const halfW = (shapeW * shapeScale) / 2;
+            const halfH = (shapeH * shapeScale) / 2;
             nodes.push(
               renderUnclippedBoxHandles({
                 keyPrefix: `shape-${shape.id}`,

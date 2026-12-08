@@ -19,7 +19,14 @@ import {
   Sparkles,
   Square,
 } from 'lucide-react';
-import type { AspectRatioMode, ProviderStatus } from '../../shared/comicTypes';
+import type {
+  AiImageProviderId,
+  AspectRatioMode,
+  FreeImageProviderId,
+  NarrationStyleId,
+  ProviderStatus,
+} from '../../shared/comicTypes';
+import { NARRATION_STYLES } from '../../shared/narrationStyles';
 
 export type QuickPipelineStageId =
   | 'narration'
@@ -48,6 +55,9 @@ export interface QuickCreateConfig {
   style: string;
   aspectRatio: AspectRatioMode;
   sceneCount: number;
+  narrationStyle?: NarrationStyleId;
+  aiImageProvider?: AiImageProviderId;
+  freeImageProvider?: FreeImageProviderId;
 }
 
 export interface QuickPreviewStats {
@@ -208,6 +218,9 @@ export function QuickCreatePane({
   const [style, setStyle] = useState('');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('9:16');
   const [sceneCount, setSceneCount] = useState(4);
+  const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>('serius');
+  const [aiImageProvider, setAiImageProvider] = useState<AiImageProviderId>('pollinations-flux');
+  const [freeImageProvider, setFreeImageProvider] = useState<FreeImageProviderId>('auto');
   const [showOptions, setShowOptions] = useState(false);
 
   const [renderFormat, setRenderFormat] = useState<'mp4' | 'webm'>('mp4');
@@ -228,6 +241,9 @@ export function QuickCreatePane({
       style,
       aspectRatio,
       sceneCount,
+      narrationStyle,
+      aiImageProvider,
+      freeImageProvider,
     });
   };
 
@@ -394,6 +410,74 @@ export function QuickCreatePane({
                         <option value={4}>4 Adegan (± 35 detik)</option>
                         <option value={6}>6 Adegan (± 55 detik)</option>
                         <option value={8}>8 Adegan (± 75 detik)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="quick-narration-style"
+                        className="mb-1.5 block text-xs font-medium text-slate-400"
+                      >
+                        Gaya Narasi / Voiceover
+                      </label>
+                      <select
+                        id="quick-narration-style"
+                        value={narrationStyle}
+                        onChange={(e) => setNarrationStyle(e.target.value as NarrationStyleId)}
+                        disabled={running}
+                        className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                      >
+                        {NARRATION_STYLES.map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {st.label} ({st.badge})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="quick-free-img-provider"
+                        className="mb-1.5 block text-xs font-medium text-slate-400"
+                      >
+                        Sumber Foto Gratis
+                      </label>
+                      <select
+                        id="quick-free-img-provider"
+                        value={freeImageProvider}
+                        onChange={(e) => setFreeImageProvider(e.target.value as FreeImageProviderId)}
+                        disabled={running}
+                        className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                      >
+                        {(providers?.freeImage ?? [{ id: 'auto', label: 'Auto · Semua Sumber Gratis', envVar: undefined, configured: true }]).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                            {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="quick-ai-img-provider"
+                        className="mb-1.5 block text-xs font-medium text-slate-400"
+                      >
+                        Generator Gambar AI (Cadangan / Ilustrasi)
+                      </label>
+                      <select
+                        id="quick-ai-img-provider"
+                        value={aiImageProvider}
+                        onChange={(e) => setAiImageProvider(e.target.value as AiImageProviderId)}
+                        disabled={running}
+                        className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                      >
+                        {(providers?.aiImage ?? [{ id: 'pollinations-flux', label: 'Pollinations · Flux (Gratis · Tanpa Key)', envVar: undefined, configured: true }]).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                            {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>

@@ -1,7 +1,10 @@
 import type {
+  AiImageProviderId,
   AspectRatioMode,
   ComicProject,
   ComicScene,
+  FreeImageProviderId,
+  NarrationStyleId,
   SceneLayer,
   SceneMarker,
   SceneShotPlan,
@@ -135,6 +138,9 @@ export interface PlainNarrationProjectOptions {
   aspectRatio: AspectRatioMode;
   visualStyle?: string;
   narrationGender?: 'male' | 'female';
+  narrationStyle?: NarrationStyleId;
+  aiImageProvider?: AiImageProviderId;
+  freeImageProvider?: FreeImageProviderId;
   globalSubtitleEnabled?: boolean;
   maxWordsPerCue?: number;
 }
@@ -326,7 +332,9 @@ export function plainNarrationToProject(opts: PlainNarrationProjectOptions): Com
     globalSubtitleEnabled: opts.globalSubtitleEnabled ?? true,
     ttsProvider: 'edge-tts',
     ttsVoice: opts.narrationGender === 'female' ? 'id-ID-GadisNeural' : 'id-ID-ArdiNeural',
-    aiImageProvider: 'pollinations-flux',
+    ttsStyle: opts.narrationStyle ?? 'serius',
+    aiImageProvider: opts.aiImageProvider ?? 'pollinations-flux',
+    freeImageProvider: opts.freeImageProvider ?? 'auto',
     comicStylePrompt: stylePrompt,
     audioSettings: {
       narrationMode: 'per-scene-gapless',

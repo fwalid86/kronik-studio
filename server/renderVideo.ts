@@ -31,6 +31,10 @@ import {
   resolveSceneTransition,
   type TransitionFrameStyle,
 } from '../src/shared/sceneTransitions.ts';
+import {
+  isCameraIsolatedFloatingObject,
+  resolveLinkedShapeFrame,
+} from '../src/shared/sceneLayoutSolver.ts';
 import { RENDERS_DIR, resolveLocalAssetPath } from './storage.ts';
 
 export type VideoFormat = 'mp4' | 'webm';
@@ -589,13 +593,11 @@ async function executeRenderJob(
       ctx.rotate((cam.tilt * Math.PI) / 180);
       ctx.translate(-width / 2 + (cam.panX / 100) * width, -height / 2 + (cam.panY / 100) * height);
 
-      // Render layers back-to-front
-      for (const layer of scene.layers) {
-        if (!layer.visible) continue;
-        // Objek dengan rentang tampil (mis. placeholder shot) hanya digambar pada rentangnya.
+      const renderSingleLayer = async (layer: ComicScene['layers'][number]) => {
+        if (!layer.visible) return;
         const visibleFrom = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
         const visibleTo = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
-        if (localT < visibleFrom || (visibleTo !== null && localT > visibleTo)) continue;
+        if (localT < visibleFrom || (visibleTo !== null && localT > visibleTo)) return;
         let img: Image | undefined;
         if (isVideoSrc(layer.imageSrc)) {
           const localPath = resolveLocalAssetPath(layer.imageSrc);
@@ -606,7 +608,7 @@ async function executeRenderJob(
         } else {
           img = loadedImages.get(layer.imageSrc);
         }
-        if (!img) continue;
+        if (!img) return;
 
         const tr = evaluateLayerAtTime(layer, scene, localT, item.durationSec);
         const objTr = evaluateObjectTransitionAtTime({
@@ -618,6 +620,7 @@ async function executeRenderJob(
           transitionOut: layer.transitionOut,
         });
         const imgRatio = img.width / img.height;
+        layerAspectById.set(layer.id, imgRatio);
         const canvasRatio = width / height;
 
         let drawW = width;
@@ -655,7 +658,7 @@ async function executeRenderJob(
 
         const finalScaleX = Math.max(0, tr.scale * objTr.scale * (tr.scaleX ?? 1));
         const finalScaleY = Math.max(0, tr.scale * objTr.scale * (tr.scaleY ?? 1));
-        if (finalScaleX <= 0.0005 || finalScaleY <= 0.0005) continue;
+        if (finalScaleX <= 0.0005 || finalScaleY <= 0.0005) return;
 
         ctx.save();
         ctx.globalAlpha = globalAlpha * tr.opacity * objTr.opacity;
@@ -691,6 +694,13 @@ async function executeRenderJob(
         ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
 
         ctx.restore();
+      };
+
+      const layerAspectById = new Map<string, number>();
+      // Render background layers inside camera transform
+      for (const layer of scene.layers) {
+        if (isCameraIsolatedFloatingObject(layer, scene)) continue;
+        await renderSingleLayer(layer);
       }
 
       // Atmospheric field (glow + particles) — same routine as the stage preview
@@ -722,33 +732,53 @@ async function executeRenderJob(
         ctx.fillRect(0, 0, width, height);
       }
 
-      // Kembalikan transformasi kamera & filter warna sebelum menggambar judul/subtitle,
-      // agar keduanya (sama seperti editor) tidak ikut terpengaruh kamera.
+      // Kembalikan transformasi kamera & filter warna sebelum menggambar objek melayang, shape, dan judul/subtitle,
+      // agar semuanya (sama seperti editor) selaras di koordinat kanvas panggung.
       ctx.restore();
 
+      // Render camera-isolated floating object layers in stage coordinates
+      for (const layer of scene.layers) {
+        if (!isCameraIsolatedFloatingObject(layer, scene)) continue;
+        await renderSingleLayer(layer);
+      }
+
       if (drawOverlays) {
+        const renderAspect = width < height ? '9:16' : '16:9';
         // Bentuk dekoratif (di atas layer, di bawah teks)
         for (const s of scene.shapes || []) {
+          const linked = resolveLinkedShapeFrame({
+            shape: s,
+            scene,
+            timeSec: localT,
+            sceneDurationSec: item.durationSec,
+            aspectRatio: renderAspect,
+            mediaAspect: s.linkedLayerId ? layerAspectById.get(s.linkedLayerId) : undefined,
+          });
+          if (linked && !linked.inRange) continue;
           const from = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
           const to = typeof s.visibleToSec === 'number' ? s.visibleToSec : null;
-          if (localT < from || (to !== null && localT > to)) continue;
+          if (!linked && (localT < from || (to !== null && localT > to))) continue;
           const shapeKfs = s.keyframes || [];
-          const shapeKf = shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, localT) : null;
-          const objTr = evaluateObjectTransitionAtTime({
-            timeSec: localT,
-            visibleFromSec: s.visibleFromSec,
-            visibleToSec: s.visibleToSec,
-            sceneDurationSec: item.durationSec,
-            transitionIn: s.transitionIn,
-            transitionOut: s.transitionOut,
-          });
-          const cx = (((shapeKf?.xPct ?? s.xPct) + objTr.offsetXPct) / 100) * width;
-          const cy = (((shapeKf?.yPct ?? s.yPct) + objTr.offsetYPct) / 100) * height;
-          const w = (s.widthPct / 100) * width;
-          const h = (s.heightPct / 100) * height;
-          const sc = Math.max(0, (s.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale);
-          const rot = ((s.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0)) * (Math.PI / 180);
-          const objAlpha = globalAlpha * (shapeKf?.opacity ?? 1) * objTr.opacity;
+          const shapeKf = !linked && shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, localT) : null;
+          const objTr = !linked
+            ? evaluateObjectTransitionAtTime({
+                timeSec: localT,
+                visibleFromSec: s.visibleFromSec,
+                visibleToSec: s.visibleToSec,
+                sceneDurationSec: item.durationSec,
+                transitionIn: s.transitionIn,
+                transitionOut: s.transitionOut,
+              })
+            : null;
+          const cx = ((linked ? linked.xPct : (shapeKf?.xPct ?? s.xPct) + objTr!.offsetXPct) / 100) * width;
+          const cy = ((linked ? linked.yPct : (shapeKf?.yPct ?? s.yPct) + objTr!.offsetYPct) / 100) * height;
+          const w = ((linked ? linked.widthPct : s.widthPct) / 100) * width;
+          const h = ((linked ? linked.heightPct : s.heightPct) / 100) * height;
+          const sc = linked
+            ? linked.scale
+            : Math.max(0, (s.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr!.scale);
+          const rot = (linked ? linked.rotationDeg : (s.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0)) * (Math.PI / 180);
+          const objAlpha = globalAlpha * (linked ? linked.opacity : (shapeKf?.opacity ?? 1) * objTr!.opacity);
           if (objAlpha <= 0.001 || sc <= 0.0005) continue;
 
           ctx.save();
@@ -756,8 +786,9 @@ async function executeRenderJob(
           ctx.translate(cx, cy);
           ctx.rotate(rot);
           ctx.scale(sc, sc);
-          if (objTr.clipInset) {
-            const [topPct, rightPct, bottomPct, leftPct] = objTr.clipInset;
+          const activeClip = linked ? linked.clipInset : objTr!.clipInset;
+          if (activeClip) {
+            const [topPct, rightPct, bottomPct, leftPct] = activeClip;
             const cw = Math.max(0, w * (1 - (leftPct + rightPct) / 100));
             const ch = Math.max(0, h * (1 - (topPct + bottomPct) / 100));
             const rx = -w / 2 + (leftPct / 100) * w;

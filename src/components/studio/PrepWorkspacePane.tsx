@@ -19,6 +19,7 @@ import {
   LayoutTemplate,
   Mic,
   Music,
+  Newspaper,
   Pause,
   Pencil,
   Play,
@@ -34,7 +35,15 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import type { ComicProject, ComicScene } from '../../shared/comicTypes';
+import type {
+  AiImageProviderId,
+  ComicProject,
+  ComicScene,
+  FreeImageProviderId,
+  NarrationStyleId,
+  ProviderStatus,
+} from '../../shared/comicTypes';
+import { NARRATION_STYLES } from '../../shared/narrationStyles';
 import { isVideoSrc } from '../../shared/layerMedia';
 import { getEffectiveSceneDuration } from '../../shared/motionEngine';
 import { isShotPlaceholderSrc } from '../../shared/storyBlueprint';
@@ -137,6 +146,17 @@ interface Props {
   onAutoFixProject: () => void;
   onEnableAllSubtitles: () => void;
   onAddScene: () => void;
+  providers?: ProviderStatus | null;
+  onUpdateProject?: (patch: Partial<ComicProject>) => void;
+  onOpenVisualSearchGen?: (opts: {
+    sceneId: string;
+    layerId?: string;
+    shotId?: string;
+    defaultTab?: 'search' | 'news' | 'generate';
+    initialQuery?: string;
+    initialPrompt?: string;
+    targetLabel?: string;
+  }) => void;
 }
 
 function StatusLabel({
@@ -240,6 +260,9 @@ export function PrepWorkspacePane({
   onAutoFixProject,
   onEnableAllSubtitles,
   onAddScene,
+  providers,
+  onUpdateProject,
+  onOpenVisualSearchGen,
 }: Props) {
   const [filter, setFilter] = useState<FilterMode>('all');
   const [query, setQuery] = useState('');
@@ -855,6 +878,26 @@ export function PrepWorkspacePane({
               <Wand2 className="h-3.5 w-3.5 text-emerald-400" />
               <span>Rapikan Subtitle</span>
             </button>
+
+            {onOpenVisualSearchGen && selectedScene && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenVisualSearchGen({
+                    sceneId: selectedScene.id,
+                    defaultTab: 'news',
+                    initialQuery: selectedScene.title,
+                    initialPrompt: selectedScene.narrationText,
+                    targetLabel: 'Visual & Berita Adegan',
+                  })
+                }
+                title="Cari berita terkini Indonesia & dunia beserta foto-fotonya"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-950/35 px-3 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-900/45 whitespace-nowrap shrink-0"
+              >
+                <Newspaper className="h-3.5 w-3.5 text-indigo-300" />
+                <span>Berita &amp; Foto</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1211,6 +1254,53 @@ export function PrepWorkspacePane({
                     </div>
                   </div>
 
+                  {onUpdateProject && providers && (
+                    <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#242938] bg-[#11141C] p-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[10px] text-slate-400">
+                          Sumber Pencarian Foto Gratis
+                        </label>
+                        <select
+                          value={project.freeImageProvider || 'auto'}
+                          onChange={(e) =>
+                            onUpdateProject({
+                              freeImageProvider: e.target.value as FreeImageProviderId,
+                            })
+                          }
+                          className="w-full rounded border border-[#242938] bg-[#090B10] px-2 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                        >
+                          {providers.freeImage.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                              {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] text-slate-400">
+                          Generator Gambar AI
+                        </label>
+                        <select
+                          value={project.aiImageProvider}
+                          onChange={(e) =>
+                            onUpdateProject({
+                              aiImageProvider: e.target.value as AiImageProviderId,
+                            })
+                          }
+                          className="w-full rounded border border-[#242938] bg-[#090B10] px-2 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                        >
+                          {providers.aiImage.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                              {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
                   {selectedAudit.visual.shots.length > 0 ? (
                     <div className="divide-y divide-[#242938] overflow-hidden rounded-lg border border-[#242938] bg-[#11141C]">
                       {(() => {
@@ -1502,8 +1592,35 @@ export function PrepWorkspacePane({
                                   className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#141824] px-3 text-xs font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
                                 >
                                   <Film className="h-3.5 w-3.5 text-slate-400" />
-                                  <span>Cari Foto</span>
+                                  <span>Cari Foto Otomatis</span>
                                 </button>
+
+                                {onOpenVisualSearchGen && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenVisualSearchGen({
+                                        sceneId: selectedScene.id,
+                                        layerId: targetLayerId,
+                                        shotId: shotItem.shot.id,
+                                        defaultTab: 'search',
+                                        initialQuery:
+                                          shotItem.shot.searchKeywords ||
+                                          shotItem.shot.visualDescription ||
+                                          selectedScene.title,
+                                        initialPrompt:
+                                          shotItem.shot.visualDescription ||
+                                          shotItem.shot.narration ||
+                                          selectedScene.narrationText,
+                                        targetLabel: `Shot ${shotItem.shot.label}`,
+                                      })
+                                    }
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-950/30 px-3 text-xs font-medium text-indigo-200 hover:bg-indigo-900/40 whitespace-nowrap shrink-0"
+                                  >
+                                    <Search className="h-3.5 w-3.5" />
+                                    <span>Jelajah / Pilih</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1600,8 +1717,44 @@ export function PrepWorkspacePane({
                             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#141824] px-3 text-xs font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
                           >
                             <Film className="h-3.5 w-3.5 text-slate-400" />
-                            <span>Cari Foto</span>
+                            <span>Cari Foto Otomatis</span>
                           </button>
+                          {onOpenVisualSearchGen && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenVisualSearchGen({
+                                    sceneId: selectedScene.id,
+                                    defaultTab: 'search',
+                                    initialQuery: selectedScene.title,
+                                    initialPrompt: selectedScene.narrationText,
+                                    targetLabel: 'Visual Utama Adegan',
+                                  })
+                                }
+                                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-950/30 px-3 text-xs font-medium text-indigo-200 hover:bg-indigo-900/40 whitespace-nowrap shrink-0"
+                              >
+                                <Search className="h-3.5 w-3.5" />
+                                <span>Jelajah / Pilih</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenVisualSearchGen({
+                                    sceneId: selectedScene.id,
+                                    defaultTab: 'news',
+                                    initialQuery: selectedScene.title,
+                                    initialPrompt: selectedScene.narrationText,
+                                    targetLabel: 'Visual Utama Adegan',
+                                  })
+                                }
+                                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#141824] px-3 text-xs font-medium text-slate-200 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap shrink-0"
+                              >
+                                <Newspaper className="h-3.5 w-3.5 text-indigo-300" />
+                                <span>Berita &amp; Foto</span>
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1737,6 +1890,27 @@ export function PrepWorkspacePane({
                     <p className="text-xs text-slate-400">
                       Seret rekaman suara (.mp3, .wav, .m4a) ke kotak ini, atau buat suara otomatis dari teks narasi.
                     </p>
+
+                    {onUpdateProject && (
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] text-slate-400 whitespace-nowrap">
+                          Gaya Narasi / VO:
+                        </label>
+                        <select
+                          value={project.ttsStyle || 'serius'}
+                          onChange={(e) =>
+                            onUpdateProject({ ttsStyle: e.target.value as NarrationStyleId })
+                          }
+                          className="min-w-0 flex-1 rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                        >
+                          {NARRATION_STYLES.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.label} ({st.badge})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[#2A3042] bg-[#181C27] px-3 text-xs font-medium text-slate-100 hover:border-[#6366F1]/60 whitespace-nowrap shrink-0">
