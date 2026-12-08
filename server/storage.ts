@@ -1,10 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import type { ComicProject } from '../src/shared/comicTypes.ts';
+import type {
+  ComicProject,
+  ObjectTransitionConfig,
+  SceneTextOverlay,
+  SubtitleConfig,
+  TitleConfig,
+} from '../src/shared/comicTypes.ts';
 import { createLeningradSeedProject } from '../src/shared/defaultProject.ts';
 import { ensureShotPlaceholders } from '../src/shared/storyBlueprint.ts';
-import type { SubtitleConfig, TitleConfig, SceneTextOverlay } from '../src/shared/comicTypes.ts';
+import { resolveObjectTransition } from '../src/shared/sceneTransitions.ts';
 
 export const ROOT_DIR = process.cwd();
 export const DATA_DIR = path.resolve(ROOT_DIR, 'data');
@@ -84,6 +90,10 @@ export function resolveLocalAssetPath(urlPath: string | null | undefined): strin
 function asNum(value: unknown, fallback: number): number {
   const n = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
 }
 
 function normalizeSubtitle(raw: any, sceneIndex: number): SubtitleConfig {
@@ -225,6 +235,12 @@ function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number)
     text: typeof raw.text === 'string' ? raw.text : base.text,
     visibleFromSec: typeof raw.visibleFromSec === 'number' ? raw.visibleFromSec : base.visibleFromSec,
     visibleToSec: typeof raw.visibleToSec === 'number' ? raw.visibleToSec : base.visibleToSec,
+    ...(raw.transitionIn && typeof raw.transitionIn === 'object'
+      ? { transitionIn: resolveObjectTransition(raw.transitionIn as ObjectTransitionConfig) }
+      : {}),
+    ...(raw.transitionOut && typeof raw.transitionOut === 'object'
+      ? { transitionOut: resolveObjectTransition(raw.transitionOut as ObjectTransitionConfig) }
+      : {}),
     xPct: asNum(raw.xPct, posX),
     yPct: asNum(raw.yPct, posY),
     widthPct: asNum(raw.widthPct, base.widthPct),
@@ -371,12 +387,21 @@ function normalizeProject(p: ComicProject): ComicProject {
       })),
       markers: (Array.isArray(sc.markers) ? sc.markers : [])
         .filter((m: any) => m && typeof m.timeSec === 'number' && Number.isFinite(m.timeSec))
-        .map((m: any, i: number) => ({
-          id: typeof m.id === 'string' && m.id.trim() ? m.id : `marker-${sceneIndex + 1}-${i + 1}`,
-          timeSec: Math.max(0, m.timeSec),
-          label: typeof m.label === 'string' ? m.label.slice(0, 80) : `Patokan ${i + 1}`,
-          color: typeof m.color === 'string' && /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#F59E0B',
-        }))
+        .map((m: any, i: number) => {
+          const kind = m.kind === 'subtitle' ? 'subtitle' : 'shot';
+          return {
+            id: typeof m.id === 'string' && m.id.trim() ? m.id : `marker-${sceneIndex + 1}-${i + 1}`,
+            timeSec: Math.max(0, m.timeSec),
+            label: typeof m.label === 'string' ? m.label.slice(0, 80) : kind === 'subtitle' ? `Patokan Sub ${i + 1}` : `Patokan ${i + 1}`,
+            color:
+              typeof m.color === 'string' && /^#[0-9a-f]{6}$/i.test(m.color)
+                ? m.color
+                : kind === 'subtitle'
+                  ? '#38BDF8'
+                  : '#F59E0B',
+            kind,
+          };
+        })
         .sort((a: any, b: any) => a.timeSec - b.timeSec),
       ...(Array.isArray(sc.shots)
         ? {
@@ -411,6 +436,42 @@ function normalizeProject(p: ComicProject): ComicProject {
         tint: 0,
       },
       camera: sc.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 },
+      ...(Array.isArray(sc.cameraKeyframes)
+        ? {
+            cameraKeyframes: sc.cameraKeyframes
+              .filter((k: any) => k && typeof k.time === 'number' && Number.isFinite(k.time))
+              .map((k: any, i: number) => ({
+                id: typeof k.id === 'string' && k.id.trim() ? k.id : `cam-kf-${sceneIndex + 1}-${i + 1}`,
+                time: Math.max(0, k.time),
+                panX: clamp(asNum(k.panX, 0), -100, 100),
+                panY: clamp(asNum(k.panY, 0), -100, 100),
+                zoom: clamp(asNum(k.zoom, 1), 0.5, 2.5),
+                tilt: clamp(asNum(k.tilt, 0), -45, 45),
+                easing: ['linear', 'easeInOut', 'easeOut', 'easeIn', 'bezier'].includes(k.easing)
+                  ? k.easing
+                  : 'easeInOut',
+                ...(Array.isArray(k.bezierCp) && k.bezierCp.length === 4
+                  ? { bezierCp: k.bezierCp.map((v: any) => asNum(v, 0.5)) }
+                  : {}),
+              }))
+              .sort((a: any, b: any) => a.time - b.time),
+          }
+        : {}),
+      ...(Array.isArray(sc.shapes)
+        ? {
+            shapes: sc.shapes.map((sh: any) => ({
+              ...sh,
+              visibleFromSec: typeof sh?.visibleFromSec === 'number' ? sh.visibleFromSec : 0,
+              visibleToSec: typeof sh?.visibleToSec === 'number' ? sh.visibleToSec : null,
+              ...(sh?.transitionIn && typeof sh.transitionIn === 'object'
+                ? { transitionIn: resolveObjectTransition(sh.transitionIn as ObjectTransitionConfig) }
+                : {}),
+              ...(sh?.transitionOut && typeof sh.transitionOut === 'object'
+                ? { transitionOut: resolveObjectTransition(sh.transitionOut as ObjectTransitionConfig) }
+                : {}),
+            })),
+          }
+        : {}),
       layers: (sc.layers || []).map((l: any) => {
         const role =
           l.layerRole ?? (l.fitMode === 'cover' ? 'background' : 'object');
@@ -420,6 +481,12 @@ function normalizeProject(p: ComicProject): ComicProject {
           mediaType: l.mediaType ?? (/(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(l.imageSrc || '') ? 'video' : 'image'),
           visibleFromSec: typeof l.visibleFromSec === 'number' ? l.visibleFromSec : 0,
           visibleToSec: typeof l.visibleToSec === 'number' ? l.visibleToSec : null,
+          ...(l.transitionIn && typeof l.transitionIn === 'object'
+            ? { transitionIn: resolveObjectTransition(l.transitionIn as ObjectTransitionConfig) }
+            : {}),
+          ...(l.transitionOut && typeof l.transitionOut === 'object'
+            ? { transitionOut: resolveObjectTransition(l.transitionOut as ObjectTransitionConfig) }
+            : {}),
           keyframes: (l.keyframes || []).map((k: any) => ({
             ...k,
             bezierCp: k.bezierCp ?? [0.42, 0, 0.58, 1],

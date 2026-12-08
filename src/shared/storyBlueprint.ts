@@ -1,8 +1,10 @@
 import type {
   AtmosphereType,
+  CameraKeyframe,
   ComicProject,
   ComicScene,
   LayerMotionPreset,
+  ObjectTransitionConfig,
   SceneLayer,
   SceneMarker,
   SceneShotPlan,
@@ -42,6 +44,8 @@ export interface BlueprintScene {
   end?: string | number;
   duration?: number;
   purpose?: string;
+  atmosphere?: string;
+  transition?: string;
   shots?: BlueprintShot[];
 }
 
@@ -90,6 +94,74 @@ const VISUAL_TYPE_LABELS: Record<string, string> = {
   cinematic_photography: 'Sinematik',
   cinematic_documentary: 'Dokumenter sinematik',
 };
+
+export function isShotPlaceholderSrc(src?: string | null): boolean {
+  if (typeof src !== 'string' || !src.startsWith('data:image/svg+xml')) return false;
+  return (
+    src.includes('PLACEHOLDER%20OBJEK%20GAMBAR') ||
+    src.includes('PLACEHOLDER OBJEK GAMBAR')
+  );
+}
+
+const VALID_ATMOSPHERES = new Set<AtmosphereType>([
+  'none',
+  'dust',
+  'pollen',
+  'snow',
+  'embers',
+  'sunbeams',
+  'rain',
+]);
+
+export function normalizeAtmosphere(value: unknown, fallback: AtmosphereType = 'none'): AtmosphereType {
+  const raw = cleanText(value).toLowerCase();
+  if (!raw) return fallback;
+  if (VALID_ATMOSPHERES.has(raw as AtmosphereType)) return raw as AtmosphereType;
+  if (raw === 'fog' || raw === 'mist' || raw === 'haze') return 'dust';
+  if (raw === 'fire' || raw === 'sparks') return 'embers';
+  if (raw === 'sun' || raw === 'light') return 'sunbeams';
+  return fallback;
+}
+
+const VALID_SCENE_TRANSITIONS = new Set<SceneTransitionMode>([
+  'none',
+  'dissolve',
+  'fade-black',
+  'slide-left',
+  'slide-right',
+  'slide-up',
+  'zoom',
+  'whip-pan-left',
+  'whip-pan-right',
+  'push-left',
+  'push-right',
+  'iris',
+  'camera-pan',
+  'page-turn',
+]);
+
+export function normalizeSceneTransitionMode(
+  value: unknown,
+  fallback: SceneTransitionMode = 'dissolve'
+): SceneTransitionMode {
+  const raw = cleanText(value).toLowerCase().replace(/_/g, '-');
+  if (!raw || raw === 'end') return 'none';
+  if (VALID_SCENE_TRANSITIONS.has(raw as SceneTransitionMode)) {
+    return raw as SceneTransitionMode;
+  }
+  if (raw === 'fade' || raw === 'cross-dissolve' || raw === 'document-transition' || raw === 'cut' || raw === 'soft-cut') {
+    return 'dissolve';
+  }
+  if (raw === 'fade-black' || raw === 'cinematic-fade') return 'fade-black';
+  if (raw === 'slide') return 'slide-left';
+  if (raw === 'wipe') return 'slide-right';
+  if (raw === 'smooth-zoom' || raw === 'zoom-transition' || raw === 'morph' || raw === 'map-transition') {
+    return 'zoom';
+  }
+  if (raw === 'whip-pan') return 'whip-pan-left';
+  if (raw === 'push') return 'push-left';
+  return fallback;
+}
 
 /**
  * Naskah produksi dikenali dari `scenes[].shots` dan tidak memiliki `layers`
@@ -233,6 +305,7 @@ export function ensureShotPlaceholders(project: ComicProject): ComicProject {
       const id = `layer-shot-${sceneIndex + 1}-${i + 1}`;
       if (usedIds.has(id)) return shot;
       const visualLabel = visualTypeLabel(shot.visualType);
+      const tr = objectTransitionForShot(shot.transitionOut);
       layers.push(
         shotPlaceholderLayer({
           id,
@@ -244,6 +317,8 @@ export function ensureShotPlaceholders(project: ComicProject): ComicProject {
           startSec: shot.startSec,
           endSec: shot.endSec,
           sceneDurationSec: scene.durationSec,
+          transitionIn: i > 0 ? { mode: 'fade', durationSec: 0.25 } : { mode: 'none', durationSec: 0 },
+          transitionOut: i < shots.length - 1 ? tr : { mode: 'none', durationSec: 0 },
         })
       );
       usedIds.add(id);
@@ -259,7 +334,113 @@ export function ensureShotPlaceholders(project: ComicProject): ComicProject {
   return changed ? { ...project, scenes } : project;
 }
 
-function shotPlaceholderLayer(opts: {
+export function objectTransitionForShot(transitionOut: unknown): ObjectTransitionConfig {
+  const value = cleanText(transitionOut).toLowerCase().replace(/_/g, '-');
+  if (!value || value === 'end' || value === 'none') {
+    return { mode: 'none', durationSec: 0 };
+  }
+  if (value.includes('zoom')) return { mode: 'zoom-in', durationSec: 0.35 };
+  if (value.includes('slide-right') || value.includes('wipe-right')) {
+    return { mode: 'wipe-right', durationSec: 0.35 };
+  }
+  if (value.includes('slide') || value.includes('push') || value.includes('whip')) {
+    return { mode: 'slide-left', durationSec: 0.35 };
+  }
+  if (value.includes('cut')) return { mode: 'fade', durationSec: 0.2 };
+  return { mode: 'fade', durationSec: 0.35 };
+}
+
+export function buildCameraKeyframesFromShots(
+  shots: Array<{ startSec: number; endSec: number; cameraMovement?: string }>,
+  sceneDurationSec: number
+): CameraKeyframe[] {
+  if (!Array.isArray(shots) || shots.length === 0) return [];
+  const hasAnyMovement = shots.some((s) => {
+    const m = cleanText(s.cameraMovement).toLowerCase();
+    return Boolean(m && m !== 'static' && m !== 'none');
+  });
+  if (!hasAnyMovement) return [];
+
+  const keyframes: CameraKeyframe[] = [];
+  const pushKf = (
+    time: number,
+    rig: { panX: number; panY: number; zoom: number; tilt: number },
+    suffix: string
+  ) => {
+    const t = round2(clamp(time, 0, Math.max(0.2, sceneDurationSec)));
+    const existingIdx = keyframes.findIndex((k) => Math.abs(k.time - t) < 0.04);
+    const kf: CameraKeyframe = {
+      id: `cam-kf-${suffix}-${Math.round(t * 100)}`,
+      time: t,
+      panX: rig.panX,
+      panY: rig.panY,
+      zoom: rig.zoom,
+      tilt: rig.tilt,
+      easing: 'easeInOut',
+    };
+    if (existingIdx >= 0) {
+      // Untuk batas shot berikutnya, gunakan rig awal shot baru agar tidak lompat aneh,
+      // atau beri jeda kecil 0.05s jika berbeda signifikan.
+      const prev = keyframes[existingIdx];
+      const differs =
+        Math.abs(prev.zoom - rig.zoom) > 0.03 ||
+        Math.abs(prev.panX - rig.panX) > 2 ||
+        Math.abs(prev.panY - rig.panY) > 2;
+      if (differs && t + 0.05 < sceneDurationSec) {
+        keyframes.push({ ...kf, time: round2(t + 0.05) });
+      }
+    } else {
+      keyframes.push(kf);
+    }
+  };
+
+  shots.forEach((shot, i) => {
+    const m = cleanText(shot.cameraMovement).toLowerCase();
+    let startRig = { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+    let endRig = { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+
+    if (m.includes('zoom_out') || m.includes('zoom-out')) {
+      startRig = { panX: 0, panY: 0, zoom: 1.18, tilt: 0 };
+      endRig = { panX: 0, panY: 0, zoom: 1.0, tilt: 0 };
+    } else if (m.includes('pan_left') || m.includes('pan-left') || m.includes('pan_to_map')) {
+      startRig = { panX: 8, panY: 0, zoom: 1.12, tilt: 0 };
+      endRig = { panX: -8, panY: 0, zoom: 1.12, tilt: 0 };
+    } else if (
+      m.includes('pan_right') ||
+      m.includes('pan-right') ||
+      m.includes('tracking') ||
+      m.includes('slow_pan') ||
+      m.includes('archival_pan')
+    ) {
+      startRig = { panX: -8, panY: 0, zoom: 1.12, tilt: 0 };
+      endRig = { panX: 8, panY: 0, zoom: 1.12, tilt: 0 };
+    } else if (m.includes('pan_up') || m.includes('pan-up')) {
+      startRig = { panX: 0, panY: 7, zoom: 1.12, tilt: 0 };
+      endRig = { panX: 0, panY: -7, zoom: 1.12, tilt: 0 };
+    } else if (m.includes('pan_down') || m.includes('pan-down')) {
+      startRig = { panX: 0, panY: -7, zoom: 1.12, tilt: 0 };
+      endRig = { panX: 0, panY: 7, zoom: 1.12, tilt: 0 };
+    } else if (
+      m.includes('zoom') ||
+      m.includes('push') ||
+      m.includes('aerial') ||
+      m.includes('montage') ||
+      m.includes('highlight')
+    ) {
+      startRig = { panX: 0, panY: 0, zoom: 1.0, tilt: 0 };
+      endRig = { panX: 0, panY: 0, zoom: 1.18, tilt: 0 };
+    }
+
+    pushKf(shot.startSec, startRig, `s${i}a`);
+    if (shot.endSec - shot.startSec >= 0.25) {
+      pushKf(shot.endSec, endRig, `s${i}b`);
+    }
+  });
+
+  return keyframes.sort((a, b) => a.time - b.time);
+}
+
+export function shotPlaceholderLayer(opts: {
   id: string;
   shotNo: string;
   visualLabel: string;
@@ -269,6 +450,9 @@ function shotPlaceholderLayer(opts: {
   startSec: number;
   endSec: number;
   sceneDurationSec: number;
+  transitionIn?: ObjectTransitionConfig;
+  transitionOut?: ObjectTransitionConfig;
+  motionPreset?: LayerMotionPreset;
 }): SceneLayer {
   const startSec = round2(Math.max(0, opts.startSec));
   return {
@@ -285,12 +469,14 @@ function shotPlaceholderLayer(opts: {
     visible: true,
     layerRole: 'object',
     fitMode: 'contain',
-    motionPreset: 'none',
+    motionPreset: opts.motionPreset ?? 'none',
     motionIntensity: 1,
     blendMode: 'normal',
     visibleFromSec: startSec,
     visibleToSec:
       opts.endSec >= opts.sceneDurationSec - 0.02 ? null : round2(Math.max(startSec, opts.endSec)),
+    ...(opts.transitionIn ? { transitionIn: opts.transitionIn } : {}),
+    ...(opts.transitionOut ? { transitionOut: opts.transitionOut } : {}),
     keyframes: [
       {
         id: `${opts.id}-kf-0`,
@@ -358,6 +544,11 @@ function buildScene(
       placeholderLayerId: `layer-shot-${index + 1}-${i + 1}`,
     });
 
+    const isFirstShot = i === 0;
+    const isLastShot = i === shotsRaw.length - 1;
+    const trOut = !isLastShot ? objectTransitionForShot(rawShot.transition_out) : { mode: 'none' as const, durationSec: 0 };
+    const trIn = !isFirstShot ? { mode: 'fade' as const, durationSec: 0.25 } : { mode: 'none' as const, durationSec: 0 };
+
     // Setiap shot mendapat slot objek gambar sendiri, tampil hanya selama shot itu.
     shotLayers.push(
       shotPlaceholderLayer({
@@ -370,6 +561,8 @@ function buildScene(
         startSec: localStart,
         endSec: localEnd,
         sceneDurationSec: duration,
+        transitionIn: trIn,
+        transitionOut: trOut,
       })
     );
 
@@ -380,6 +573,7 @@ function buildScene(
         timeSec: round2(localStart),
         label: `Shot ${shotNo}${visualLabel ? ` · ${visualLabel}` : ''}`.slice(0, 80),
         color: BLUEPRINT_MARKER_COLORS[markers.length % BLUEPRINT_MARKER_COLORS.length],
+        kind: 'shot',
       });
     }
 
@@ -419,12 +613,25 @@ function buildScene(
     text: cue.text,
   }));
 
+  // Tambahkan patokan subtitle di titik mulai cue ke-2 dan seterusnya agar mode subtitle langsung siap diedit.
+  cues.forEach((cue, ci) => {
+    if (ci === 0 || cue.start <= 0.05 || cue.start >= duration - 0.05) return;
+    markers.push({
+      id: `marker-sub-${index + 1}-${ci + 1}`,
+      timeSec: round2(cue.start),
+      label: `Sub ${String(ci + 1).padStart(2, '0')}`,
+      color: '#38BDF8',
+      kind: 'subtitle',
+    });
+  });
+
   const narrationText = plans
     .map((plan) => plan.narration)
     .filter(Boolean)
     .join(' ');
   const firstShot = shotsRaw[0];
   const lastPlan = plans[plans.length - 1];
+  const cameraKeyframes = buildCameraKeyframesFromShots(plans, duration);
 
   return {
     id: `scene-naskah-${Date.now()}-${index + 1}-${Math.random().toString(36).slice(2, 6)}`,
@@ -432,14 +639,19 @@ function buildScene(
     yearLocation: '',
     durationSec: duration,
     narrationText,
-    atmosphere: atmosphereFor(firstShot?.visual_type),
-    transition: transitionFor(lastPlan?.transitionOut),
+    atmosphere: rawScene.atmosphere
+      ? normalizeAtmosphere(rawScene.atmosphere, atmosphereFor(firstShot?.visual_type))
+      : atmosphereFor(firstShot?.visual_type),
+    transition: rawScene.transition
+      ? { mode: normalizeSceneTransitionMode(rawScene.transition, 'dissolve'), durationSec: 0.6 }
+      : transitionFor(lastPlan?.transitionOut),
     vignetteIntensity: 0.45,
     colorGrading: { brightness: 1, contrast: 1, saturation: 1, temperature: 0, tint: 0 },
     camera: { panX: 0, panY: 0, zoom: 1, tilt: 0 },
+    cameraKeyframes,
     cameraSweepX: 0,
     cameraSweepY: 0,
-    cameraMotionPreset: motionPresetFor(firstShot?.camera_movement),
+    cameraMotionPreset: cameraKeyframes.length > 0 ? 'none' : motionPresetFor(firstShot?.camera_movement),
     cameraMotionIntensity: 1,
     layers: shotLayers,
     groups: [],
@@ -636,18 +848,14 @@ function motionPresetFor(movement: unknown): LayerMotionPreset {
 function transitionFor(transitionOut: unknown): { mode: SceneTransitionMode; durationSec: number } {
   const value = cleanText(transitionOut).toLowerCase();
   if (!value || value === 'end') return { mode: 'none', durationSec: 0 };
-  if (value.includes('fade') || value.includes('dissolve') || value.includes('document_transition')) {
-    if (value === 'cross_dissolve') return { mode: 'dissolve', durationSec: 0.6 };
-    return { mode: 'fade-black', durationSec: 0.6 };
-  }
-  if (value.includes('zoom') || value.includes('morph') || value.includes('map_transition')) {
-    return { mode: 'zoom', durationSec: 0.5 };
-  }
-  if (value.includes('cut')) return { mode: 'dissolve', durationSec: 0.35 };
-  return { mode: 'dissolve', durationSec: 0.5 };
+  const mode = normalizeSceneTransitionMode(value, 'dissolve');
+  if (mode === 'none') return { mode: 'none', durationSec: 0 };
+  if (value.includes('cut')) return { mode, durationSec: 0.35 };
+  if (mode === 'zoom') return { mode: 'zoom', durationSec: 0.5 };
+  return { mode, durationSec: 0.6 };
 }
 
-function chunkWords(words: string[], maxWords: number): string[][] {
+export function chunkWords(words: string[], maxWords: number): string[][] {
   const chunks: string[][] = [];
   for (let i = 0; i < words.length; i += maxWords) {
     chunks.push(words.slice(i, i + maxWords));

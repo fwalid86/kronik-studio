@@ -176,7 +176,14 @@ export function drawTitleCanvas(
   title: TitleConfig | undefined,
   stage: StageSize,
   opacity = 1,
-  transform?: { scale?: number; rotation?: number; opacity?: number }
+  transform?: {
+    scale?: number;
+    rotation?: number;
+    opacity?: number;
+    offsetX?: number;
+    offsetY?: number;
+    clipInset?: [number, number, number, number] | null;
+  }
 ): void {
   const ctx = rawCtx as TitleCanvasContext;
   const layout = layoutTitleCard(title, stage, (text, fontCss) => {
@@ -186,10 +193,15 @@ export function drawTitleCanvas(
   if (!layout || !title) return;
 
   ctx.save();
-  const tScale = Math.max(0.1, transform?.scale ?? 1);
+  const tScale = Math.max(0.05, transform?.scale ?? 1);
   const tRotation = transform?.rotation ?? 0;
   const tOpacity = Math.max(0, Math.min(1, transform?.opacity ?? 1));
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity * tOpacity));
+  const offX = transform?.offsetX ?? 0;
+  const offY = transform?.offsetY ?? 0;
+  if (offX !== 0 || offY !== 0) {
+    (ctx as any).translate(offX, offY);
+  }
   if (tScale !== 1 || tRotation !== 0) {
     const cx = layout.boxX + layout.boxWidth / 2;
     const cy = layout.boxY + layout.boxHeight / 2;
@@ -197,6 +209,16 @@ export function drawTitleCanvas(
     (ctx as any).rotate((tRotation * Math.PI) / 180);
     (ctx as any).scale(tScale, tScale);
     (ctx as any).translate(-cx, -cy);
+  }
+  if (transform?.clipInset) {
+    const [topPct, rightPct, bottomPct, leftPct] = transform.clipInset;
+    const cx = layout.boxX + (leftPct / 100) * layout.boxWidth;
+    const cy = layout.boxY + (topPct / 100) * layout.boxHeight;
+    const cw = Math.max(0, layout.boxWidth * (1 - (leftPct + rightPct) / 100));
+    const ch = Math.max(0, layout.boxHeight * (1 - (topPct + bottomPct) / 100));
+    (ctx as any).beginPath();
+    (ctx as any).rect(cx, cy, cw, ch);
+    (ctx as any).clip();
   }
 
   if (layout.hasFrame) {

@@ -210,6 +210,20 @@ export async function generateStoryboardOnServer(params: {
     narrationText: string;
     comicCaption: string;
     visualPrompt: string;
+    atmosphere?: string;
+    transition?: string;
+    cameraSweepX?: number;
+    cameraSweepY?: number;
+    cameraMotionPreset?: string;
+    vignetteIntensity?: number;
+    subtitleCues?: Array<{ start: number; end: number; text: string }>;
+    shots?: Array<{
+      narration: string;
+      visualPrompt: string;
+      visualType?: string;
+      cameraMovement?: string;
+      transitionOut?: string;
+    }>;
   }>;
 }> {
   return apiJson('/api/ai/generate-storyboard', {
@@ -341,6 +355,8 @@ export interface AssistantAction {
   projectId?: string;
   title?: string;
   topic?: string;
+  yearLocation?: string;
+  narrationText?: string;
   aspectRatio?: '9:16' | '16:9';
   sceneCount?: number;
   sceneIndex?: number;
@@ -348,8 +364,56 @@ export interface AssistantAction {
   text?: string;
   layerIndex?: number;
   layerId?: string;
+  textId?: string;
+  shapeId?: string;
+  markerId?: string;
   imageSrc?: string;
   layerRole?: 'background' | 'object';
+  motionPreset?: string;
+  x?: number;
+  y?: number;
+  scale?: number;
+  opacity?: number;
+  rotation?: number;
+  visible?: boolean;
+  fitMode?: 'cover' | 'contain';
+  blendMode?: string;
+  visibleFromSec?: number;
+  visibleToSec?: number | null;
+  transitionIn?: { mode?: string; durationSec?: number };
+  transitionOut?: { mode?: string; durationSec?: number };
+  camera?: { panX?: number; panY?: number; zoom?: number; tilt?: number };
+  cameraKeyframes?: Array<{
+    time?: number;
+    panX?: number;
+    panY?: number;
+    zoom?: number;
+    tilt?: number;
+    easing?: string;
+  }>;
+  cameraMotionPreset?: string;
+  timeSec?: number;
+  label?: string;
+  color?: string;
+  markerKind?: 'shot' | 'subtitle';
+  shape?: 'rectangle' | 'ellipse' | 'triangle' | 'line';
+  fillColor?: string;
+  fillOpacity?: number;
+  strokeColor?: string;
+  strokeWidth?: number;
+  strokeOpacity?: number;
+  borderRadius?: number;
+  onlyMissing?: boolean;
+  visualMode?: 'ai' | 'free-stock';
+  keyframes?: Array<{
+    time?: number;
+    x?: number;
+    y?: number;
+    scale?: number;
+    rotation?: number;
+    opacity?: number;
+    easing?: string;
+  }>;
   xPct?: number;
   yPct?: number;
   widthPct?: number;

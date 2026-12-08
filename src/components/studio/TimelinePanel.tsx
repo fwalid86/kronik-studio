@@ -8,7 +8,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Camera,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Eye,
   EyeOff,
@@ -20,6 +22,8 @@ import {
   Plus,
   Repeat,
   RotateCcw,
+  Scissors,
+  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
@@ -27,9 +31,41 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { ComicScene, LayerKeyframe, SceneLayer, SceneMarker } from '../../shared/comicTypes';
-import { resolveSceneTransition } from '../../shared/sceneTransitions';
+import type {
+  CameraKeyframe,
+  ComicScene,
+  LayerKeyframe,
+  ObjectTransitionConfig,
+  SceneLayer,
+  SceneMarker,
+} from '../../shared/comicTypes';
+import {
+  OBJECT_TRANSITION_OPTIONS,
+  getEffectiveObjectTransitionDurations,
+  resolveObjectTransition,
+  resolveSceneTransition,
+} from '../../shared/sceneTransitions';
+import { useAudioWaveform } from '../../utils/audioWaveform';
 import type { SceneTimelineSpan } from '../../utils/gaplessAudioScheduler';
+
+function AudioClipWaveform({ src }: { src?: string }) {
+  const peaks = useAudioWaveform(src, 72);
+  if (!peaks || peaks.length === 0) return null;
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-2 inset-y-1 flex items-center gap-[1.5px] overflow-hidden opacity-45"
+    >
+      {peaks.map((peak, idx) => (
+        <span
+          key={idx}
+          className="min-w-[1.5px] flex-1 rounded-full bg-emerald-200"
+          style={{ height: `${Math.round(peak * 100)}%` }}
+        />
+      ))}
+    </div>
+  );
+}
 
 export interface SubtitleCue {
   id: string;
@@ -84,11 +120,22 @@ interface TimelinePanelProps {
   onKeyframeSelect?: () => void;
   onDeleteKeyframe: (kfId: string) => void;
   onUpdateSubtitleCues?: (cues: SubtitleCue[]) => void;
-  /** Patokan waktu (momentum) di dalam adegan. */
+  /** Patokan waktu (momentum/shot atau potongan subtitle) di dalam adegan. */
   markers?: SceneMarker[];
-  onAddMarkerAtTime?: (timeSec: number) => void;
+  onAddMarkerAtTime?: (timeSec: number, kind?: 'shot' | 'subtitle') => void;
+  onAddMarkersBatch?: (items: Array<{ timeSec: number; kind?: 'shot' | 'subtitle'; label?: string }>) => void;
   onUpdateMarker?: (id: string, patch: Partial<SceneMarker>) => void;
   onDeleteMarker?: (id: string) => void;
+  onJumpStop?: (direction: -1 | 1) => void;
+  /** Keyframe animasi kamera adegan. */
+  isCameraSelected?: boolean;
+  selectedCameraKfId?: string | null;
+  onSelectCamera?: () => void;
+  onAddCameraKeyframeAtTime?: (timeSec: number) => void;
+  onUpdateCameraKeyframeTime?: (kfId: string, timeSec: number) => void;
+  onSelectCameraKeyframe?: (kf: CameraKeyframe) => void;
+  onDeleteCameraKeyframe?: (kfId: string) => void;
+  onClearCameraKeyframes?: () => void;
   /** Ubah durasi transisi adegan aktif lewat zona transisi di timeline. */
   onUpdateTransitionDuration?: (durationSec: number) => void;
   autoKeyframe?: boolean;
@@ -99,6 +146,12 @@ interface TimelinePanelProps {
   onDeleteGroupKeyframeAtTime?: (groupId: string, timeSec: number) => void;
   /** Mode fokus subtitle: tampilkan hanya ruler, patokan, Narasi VO, dan track Subtitle Cue. */
   subtitleOnly?: boolean;
+  /** Mode fokus timeline aktif ('all' | 'subtitle' | 'animation'). */
+  focusMode?: 'all' | 'subtitle' | 'animation';
+  /** Jenis fokus workspace saat ini agar tombol "Tampilkan Semua" tetap muncul. */
+  workspaceFocusKind?: 'subtitle' | 'animation' | null;
+  showAllTracks?: boolean;
+  onToggleShowAllTracks?: () => void;
 }
 
 const MIN_PX_PER_SEC = 8;
@@ -140,6 +193,7 @@ type DragState =
   | { kind: 'scrub' }
   | { kind: 'marker'; markerId: string; grabOffset: number }
   | { kind: 'keyframe'; layerId: string; keyframeId: string }
+  | { kind: 'camera-keyframe'; keyframeId: string }
   | { kind: 'group-keyframe'; groupId: string; time: number; current: number }
   | { kind: 'cue-move'; cueId: string; grabOffset: number; length: number }
   | { kind: 'cue-start'; cueId: string }
@@ -194,8 +248,18 @@ export function TimelinePanel({
   onUpdateSubtitleCues,
   markers = [],
   onAddMarkerAtTime,
+  onAddMarkersBatch,
   onUpdateMarker,
   onDeleteMarker,
+  onJumpStop,
+  isCameraSelected = false,
+  selectedCameraKfId = null,
+  onSelectCamera,
+  onAddCameraKeyframeAtTime,
+  onUpdateCameraKeyframeTime,
+  onSelectCameraKeyframe,
+  onDeleteCameraKeyframe,
+  onClearCameraKeyframes,
   onUpdateTransitionDuration,
   autoKeyframe = true,
   onToggleAutoKeyframe,
@@ -205,12 +269,45 @@ export function TimelinePanel({
   onDeleteGroupKeyframeAtTime,
   onKeyframeSelect,
   subtitleOnly = false,
+  focusMode,
+  workspaceFocusKind = null,
+  showAllTracks = false,
+  onToggleShowAllTracks,
 }: TimelinePanelProps) {
   const activeScene = scenes[activeSceneIndex];
   const duration = Math.max(0.2, activeSceneDuration);
+  const effectiveFocusMode: 'all' | 'subtitle' | 'animation' =
+    focusMode ?? (subtitleOnly ? 'subtitle' : 'all');
+  const isSubtitleFocus = effectiveFocusMode === 'subtitle';
+  const isAnimationFocus = effectiveFocusMode === 'animation';
+
+  const shotMarkers = useMemo(
+    () => markers.filter((m) => m.kind !== 'subtitle'),
+    [markers]
+  );
+  const subtitleMarkers = useMemo(
+    () => markers.filter((m) => m.kind === 'subtitle'),
+    [markers]
+  );
+
+  const showShotMarkerLane = !isSubtitleFocus;
+  const showSubtitleMarkerLane =
+    isSubtitleFocus || effectiveFocusMode === 'all' || subtitleMarkers.length > 0;
+  const showCameraTrack = !isSubtitleFocus;
+  const showObjectRows = !isSubtitleFocus;
+  const showSubtitleTrack = !isAnimationFocus;
+  const visibleMarkers = useMemo(
+    () =>
+      markers.filter((m) =>
+        m.kind === 'subtitle' ? showSubtitleMarkerLane : showShotMarkerLane
+      ),
+    [markers, showSubtitleMarkerLane, showShotMarkerLane]
+  );
+
   const manualSubtitle = activeScene?.subtitle?.timelineMode === 'manual';
   const cues = activeScene?.subtitle?.cues ?? [];
-  const subtitleRowHeight = subtitleOnly ? 74 : SUBTITLE_TRACK_HEIGHT;
+  const cameraKeyframes = activeScene?.cameraKeyframes ?? [];
+  const subtitleRowHeight = isSubtitleFocus ? 74 : SUBTITLE_TRACK_HEIGHT;
 
   const [pxPerSec, setPxPerSec] = useState(110);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -221,6 +318,7 @@ export function TimelinePanel({
     label: string;
     timeSec: number;
     color: string;
+    kind: 'shot' | 'subtitle';
   } | null>(null);
   const [cueEditor, setCueEditor] = useState<{
     mode: 'new' | 'edit';
@@ -406,11 +504,11 @@ export function TimelinePanel({
   // mengikuti momentum narasi. Alt = snap halus 0.01s tanpa patokan.
   const snapDragTime = useCallback(
     (raw: number, fine: boolean, excludeMarkerId?: string) => {
-      if (!fine && markers.length > 0) {
+      if (!fine && visibleMarkers.length > 0) {
         const thresholdSec = 7 / pxPerSec;
         let best: SceneMarker | null = null;
         let bestDist = Infinity;
-        for (const marker of markers) {
+        for (const marker of visibleMarkers) {
           if (marker.id === excludeMarkerId) continue;
           const dist = Math.abs(marker.timeSec - raw);
           if (dist <= thresholdSec && dist < bestDist) {
@@ -426,7 +524,7 @@ export function TimelinePanel({
       setSnapMarkerId(null);
       return roundTime(raw, fine ? 0.01 : 0.05);
     },
-    [markers, pxPerSec]
+    [visibleMarkers, pxPerSec]
   );
 
   useEffect(() => {
@@ -459,6 +557,12 @@ export function TimelinePanel({
       if (drag.kind === 'keyframe') {
         onScrubLocal(snapped);
         onUpdateKeyframeTime?.(drag.layerId, drag.keyframeId, snapped);
+        return;
+      }
+
+      if (drag.kind === 'camera-keyframe') {
+        onScrubLocal(snapped);
+        onUpdateCameraKeyframeTime?.(drag.keyframeId, snapped);
         return;
       }
 
@@ -587,6 +691,7 @@ export function TimelinePanel({
     getTimeFromClientX,
     onScrubLocal,
     onUpdateKeyframeTime,
+    onUpdateCameraKeyframeTime,
     onUpdateSubtitleCues,
     snapDragTime,
     onUpdateMarker,
@@ -614,6 +719,131 @@ export function TimelinePanel({
   };
 
   const addCueAtPlayhead = () => openNewCueEditor(localTimeSec);
+
+  /** Bagi teks secara proporsional mengikuti batas kata terdekat. */
+  const splitTextAtRatio = (text: string, ratio: number): [string, string] => {
+    const clean = text.trim();
+    if (!clean) return ['', ''];
+    const words = clean.split(/\s+/);
+    if (words.length <= 1) return [clean, ''];
+    const cutWords = Math.max(1, Math.min(words.length - 1, Math.round(words.length * ratio)));
+    return [words.slice(0, cutWords).join(' '), words.slice(cutWords).join(' ')];
+  };
+
+  const canSplitCueAtPlayhead = useMemo(
+    () => cues.some((c) => localTimeSec > c.start + 0.08 && localTimeSec < c.end - 0.08),
+    [cues, localTimeSec]
+  );
+
+  const splitCueAtTime = (cutSec: number) => {
+    if (!onUpdateSubtitleCues) return;
+    const target = cuesRef.current.find((c) => cutSec > c.start + 0.08 && cutSec < c.end - 0.08);
+    if (!target) return;
+    const splitT = roundTime(cutSec, 0.01);
+    const ratio = (splitT - target.start) / Math.max(0.01, target.end - target.start);
+    const [leftText, rightText] = splitTextAtRatio(target.text, ratio);
+    const first: SubtitleCue = {
+      id: target.id,
+      start: target.start,
+      end: splitT,
+      text: leftText,
+    };
+    const second: SubtitleCue = {
+      id: `cue-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      start: splitT,
+      end: target.end,
+      text: rightText,
+    };
+    const next = cuesRef.current
+      .flatMap((c) => (c.id === target.id ? [first, second] : [c]))
+      .sort((a, b) => a.start - b.start);
+    onUpdateSubtitleCues(next);
+    setSelectedCueId(second.id);
+  };
+
+  const splitOrGenerateCuesFromSubtitleMarkers = () => {
+    if (!onUpdateSubtitleCues || subtitleMarkers.length === 0) return;
+    const cutTimes = Array.from(
+      new Set(
+        subtitleMarkers
+          .map((m) => roundTime(clamp(m.timeSec, 0, duration), 0.01))
+          .filter((t) => t > 0.05 && t < duration - 0.05)
+      )
+    ).sort((a, b) => a - b);
+    if (cutTimes.length === 0) return;
+
+    const existing = cuesRef.current;
+    if (existing.length > 0) {
+      const nextList: SubtitleCue[] = [];
+      for (const cue of existing) {
+        const innerCuts = cutTimes.filter((t) => t > cue.start + 0.08 && t < cue.end - 0.08);
+        if (innerCuts.length === 0) {
+          nextList.push(cue);
+          continue;
+        }
+        const boundaries = [cue.start, ...innerCuts, cue.end];
+        const totalSpan = Math.max(0.01, cue.end - cue.start);
+        const words = cue.text.trim().split(/\s+/).filter(Boolean);
+        let wordCursor = 0;
+        for (let i = 0; i < boundaries.length - 1; i++) {
+          const segStart = roundTime(boundaries[i], 0.01);
+          const segEnd = roundTime(boundaries[i + 1], 0.01);
+          let segText = '';
+          if (words.length > 0) {
+            if (i === boundaries.length - 2) {
+              segText = words.slice(wordCursor).join(' ');
+            } else {
+              const cumRatio = (segEnd - cue.start) / totalSpan;
+              const targetWordEnd = Math.min(words.length, Math.max(wordCursor, Math.round(words.length * cumRatio)));
+              segText = words.slice(wordCursor, targetWordEnd).join(' ');
+              wordCursor = targetWordEnd;
+            }
+          }
+          nextList.push({
+            id: i === 0 ? cue.id : `cue-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+            start: segStart,
+            end: segEnd,
+            text: segText,
+          });
+        }
+      }
+      onUpdateSubtitleCues(nextList.sort((a, b) => a.start - b.start));
+      return;
+    }
+
+    // Jika belum ada cue, buat segmen otomatis antar patokan subtitle dari teks subtitle/narasi
+    const boundaries = [0, ...cutTimes, roundTime(duration, 0.01)];
+    const sourceText = (activeScene?.subtitle?.text || narrationText || '').trim();
+    const words = sourceText.split(/\s+/).filter(Boolean);
+    let wordCursor = 0;
+    const generated: SubtitleCue[] = [];
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const start = boundaries[i];
+      const end = boundaries[i + 1];
+      if (end - start < 0.08) continue;
+      let text = '';
+      if (words.length > 0) {
+        if (i === boundaries.length - 2) {
+          text = words.slice(wordCursor).join(' ');
+        } else {
+          const cumRatio = end / Math.max(0.01, duration);
+          const targetWordEnd = Math.min(words.length, Math.max(wordCursor, Math.round(words.length * cumRatio)));
+          text = words.slice(wordCursor, targetWordEnd).join(' ');
+          wordCursor = targetWordEnd;
+        }
+      }
+      generated.push({
+        id: `cue-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+        start,
+        end,
+        text,
+      });
+    }
+    if (generated.length > 0) {
+      onUpdateSubtitleCues(generated);
+      setSelectedCueId(generated[0].id);
+    }
+  };
 
   const saveCueEditor = () => {
     if (!cueEditor || !onUpdateSubtitleCues) return;
@@ -760,7 +990,7 @@ export function TimelinePanel({
   );
 
   const activeSceneForObjects = scenes[activeSceneIndex];
-  const trackObjects: Array<{
+  const allTrackObjects: Array<{
     type: 'layer' | 'text' | 'audio' | 'shape';
     id: string;
     name: string;
@@ -768,29 +998,116 @@ export function TimelinePanel({
     groupId?: string | null;
     startSec?: number;
     durationSec?: number | null;
+    src?: string;
     visibleFromSec?: number;
     visibleToSec?: number | null;
+    transitionIn?: ObjectTransitionConfig;
+    transitionOut?: ObjectTransitionConfig;
+    motionPreset?: string;
+    enabled?: boolean;
   }> = [
-    ...(activeSceneForObjects?.layers || []).map((l: any) => ({ type: 'layer' as const, id: l.id, name: l.name || 'Layer', keyframes: l.keyframes || [], groupId: l.groupId ?? null, visibleFromSec: l.visibleFromSec ?? 0, visibleToSec: l.visibleToSec ?? null })),
-    ...(activeSceneForObjects?.textOverlays || []).map((t: any) => ({ type: 'text' as const, id: t.id, name: t.text || 'Teks', keyframes: t.keyframes || [], groupId: t.groupId ?? null, visibleFromSec: t.visibleFromSec ?? 0, visibleToSec: t.visibleToSec ?? null })),
-    ...(activeSceneForObjects?.shapes || []).map((sh: any) => ({ type: 'shape' as const, id: sh.id, name: sh.name || 'Bentuk', keyframes: sh.keyframes || [], groupId: sh.groupId ?? null, visibleFromSec: sh.visibleFromSec ?? 0, visibleToSec: sh.visibleToSec ?? null })),
-    ...(activeSceneForObjects?.audioObjects || []).map((a: any) => ({ type: 'audio' as const, id: a.id, name: a.name || 'Audio', keyframes: [], groupId: null, startSec: a.startSec ?? 0, durationSec: a.durationSec ?? null })),
+    ...(activeSceneForObjects?.layers || []).map((l: any) => ({
+      type: 'layer' as const,
+      id: l.id,
+      name: l.name || 'Layer',
+      keyframes: l.keyframes || [],
+      groupId: l.groupId ?? null,
+      visibleFromSec: l.visibleFromSec ?? 0,
+      visibleToSec: l.visibleToSec ?? null,
+      transitionIn: l.transitionIn,
+      transitionOut: l.transitionOut,
+      motionPreset: l.motionPreset ?? 'none',
+      enabled: l.visible !== false,
+    })),
+    ...(activeSceneForObjects?.textOverlays || []).map((t: any) => ({
+      type: 'text' as const,
+      id: t.id,
+      name: t.name || t.text || 'Teks',
+      keyframes: t.keyframes || [],
+      groupId: t.groupId ?? null,
+      visibleFromSec: t.visibleFromSec ?? 0,
+      visibleToSec: t.visibleToSec ?? null,
+      transitionIn: t.transitionIn,
+      transitionOut: t.transitionOut,
+      motionPreset: 'none',
+      enabled: t.enabled !== false,
+    })),
+    ...(activeSceneForObjects?.shapes || []).map((sh: any) => ({
+      type: 'shape' as const,
+      id: sh.id,
+      name: sh.name || 'Bentuk',
+      keyframes: sh.keyframes || [],
+      groupId: sh.groupId ?? null,
+      visibleFromSec: sh.visibleFromSec ?? 0,
+      visibleToSec: sh.visibleToSec ?? null,
+      transitionIn: sh.transitionIn,
+      transitionOut: sh.transitionOut,
+      motionPreset: 'none',
+      enabled: true,
+    })),
+    ...(activeSceneForObjects?.audioObjects || []).map((a: any) => ({
+      type: 'audio' as const,
+      id: a.id,
+      name: a.name || 'Audio',
+      keyframes: [],
+      groupId: null,
+      startSec: a.startSec ?? 0,
+      durationSec: a.durationSec ?? null,
+      src: a.src,
+      motionPreset: 'none',
+      enabled: !a.muted,
+    })),
   ];
+
+  // Filter objek sesuai mode fokus Animasi: hanya tampilkan objek animasi relevan
+  // (terpilih, punya >=2 keyframe, preset gerak aktif, transisi in/out, atau rentang tampil khusus),
+  // kecuali user memilih "Tampilkan Semua".
+  const trackObjects = useMemo(() => {
+    if (!isAnimationFocus) return allTrackObjects;
+    const animatable = allTrackObjects.filter((obj) => obj.type !== 'audio');
+    const relevant = animatable.filter((obj) => {
+      const isSelected =
+        (obj.type === 'layer' && selectedLayer?.id === obj.id) ||
+        (obj.type === 'text' && selectedTextId === obj.id) ||
+        (obj.type === 'shape' && selectedShapeId === obj.id);
+      if (isSelected) return true;
+      const hasMultiKf = (obj.keyframes?.length ?? 0) > 1;
+      const hasPreset = Boolean(obj.motionPreset && obj.motionPreset !== 'none');
+      const hasCustomRange =
+        Number(obj.visibleFromSec ?? 0) > 0.01 || obj.visibleToSec != null;
+      const hasTransition =
+        resolveObjectTransition(obj.transitionIn).mode !== 'none' ||
+        resolveObjectTransition(obj.transitionOut).mode !== 'none';
+      return hasMultiKf || hasPreset || hasCustomRange || hasTransition;
+    });
+    if (relevant.length > 0) return relevant;
+    const enabledFallback = animatable.filter((obj) => obj.enabled !== false);
+    return enabledFallback.length > 0 ? enabledFallback : animatable;
+  }, [
+    isAnimationFocus,
+    allTrackObjects,
+    selectedLayer?.id,
+    selectedTextId,
+    selectedShapeId,
+  ]);
 
   // Susun baris timeline: grup (dapat dilipat) + objek anggotanya; objek tanpa
   // grup tampil sebagai baris biasa.
   const sceneGroups: any[] = activeSceneForObjects?.groups || [];
   type TimelineRow =
     | { kind: 'group'; group: any }
-    | { kind: 'object'; obj: (typeof trackObjects)[number]; indent: boolean };
+    | { kind: 'object'; obj: (typeof allTrackObjects)[number]; indent: boolean };
   const timelineRows: TimelineRow[] = [];
   for (const group of sceneGroups) {
+    const membersInView = trackObjects.filter((o) => o.groupId === group.id);
+    const hasAnyMembersInScene = allTrackObjects.some((o) => o.groupId === group.id);
+    if (isAnimationFocus && membersInView.length === 0 && hasAnyMembersInScene) {
+      continue;
+    }
     timelineRows.push({ kind: 'group', group });
     if (!group.collapsed) {
-      for (const obj of trackObjects) {
-        if (obj.groupId === group.id) {
-          timelineRows.push({ kind: 'object', obj, indent: true });
-        }
+      for (const obj of membersInView) {
+        timelineRows.push({ kind: 'object', obj, indent: true });
       }
     }
   }
@@ -800,7 +1117,41 @@ export function TimelinePanel({
     }
   }
   const hasSceneVo = Boolean(activeScene?.audio?.src);
+  const showVoTrack = hasSceneVo && !isAnimationFocus;
   const voDurationSec = Math.max(0.2, Math.min(duration, activeScene?.audio?.durationSec || duration));
+  const voWaveformPeaks = useAudioWaveform(
+    showVoTrack ? activeScene?.audio?.src : null,
+    140
+  );
+
+  const speechPauseCandidates = useMemo(() => {
+    const words = activeScene?.audio?.wordTimings;
+    if (!words || words.length < 2) return [];
+    const results: number[] = [];
+    for (let i = 1; i < words.length; i++) {
+      const prev = words[i - 1];
+      const curr = words[i];
+      const gap = curr.start - prev.end;
+      const endsSentence = /[.!?…]$/.test((prev.word || '').trim());
+      if (gap >= 0.28 || (endsSentence && gap >= 0.14)) {
+        const mid = roundTime(clamp((prev.end + curr.start) / 2, 0.15, duration - 0.15), 0.01);
+        const dupCandidate = results.some((t) => Math.abs(t - mid) < 0.25);
+        const dupExisting = subtitleMarkers.some((m) => Math.abs(m.timeSec - mid) < 0.25);
+        if (!dupCandidate && !dupExisting) {
+          results.push(mid);
+        }
+      }
+    }
+    return results;
+  }, [activeScene?.audio?.wordTimings, duration, subtitleMarkers]);
+
+  const totalVisibleTracksCount =
+    (showShotMarkerLane ? 1 : 0) +
+    (showSubtitleMarkerLane ? 1 : 0) +
+    (showCameraTrack ? 1 : 0) +
+    (showVoTrack ? 1 : 0) +
+    (showObjectRows ? Math.max(1, timelineRows.length) : 0) +
+    (showSubtitleTrack ? 1 : 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5 bg-[#11141C] px-3 py-2 text-slate-200">
@@ -889,10 +1240,56 @@ export function TimelinePanel({
             <span className="border-l border-[#242938] pl-1.5 font-mono text-[10px] tabular-nums text-amber-300">
               {localTimeSec.toFixed(2)}s / {duration.toFixed(2)}s
             </span>
+            {onJumpStop && (
+              <div className="ml-0.5 flex items-center overflow-hidden rounded border border-[#242938] bg-[#181C27]">
+                <button
+                  type="button"
+                  onClick={() => onJumpStop(-1)}
+                  title="Lompat ke patokan / keyframe sebelumnya (Alt+[)"
+                  aria-label="Lompat ke titik sebelumnya"
+                  className="inline-flex h-6 w-6 items-center justify-center text-slate-300 hover:bg-[#1E2433] hover:text-amber-300"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onJumpStop(1)}
+                  title="Lompat ke patokan / keyframe berikutnya (Alt+])"
+                  aria-label="Lompat ke titik berikutnya"
+                  className="inline-flex h-6 w-6 items-center justify-center border-l border-[#242938] text-slate-300 hover:bg-[#1E2433] hover:text-amber-300"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
-            {onUpdateSubtitleCues && (
+            {workspaceFocusKind && onToggleShowAllTracks && (
+              <button
+                type="button"
+                onClick={onToggleShowAllTracks}
+                aria-pressed={showAllTracks}
+                title={
+                  showAllTracks
+                    ? `Kembali fokus ke track ${workspaceFocusKind === 'subtitle' ? 'Subtitle' : 'Animasi'}`
+                    : 'Tampilkan seluruh track objek di timeline'
+                }
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                  showAllTracks
+                    ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30'
+                    : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
+                }`}
+              >
+                {showAllTracks ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                <span>
+                  {showAllTracks
+                    ? `Fokus ${workspaceFocusKind === 'subtitle' ? 'Subtitle' : 'Animasi'}`
+                    : 'Tampilkan Semua'}
+                </span>
+              </button>
+            )}
+            {!isAnimationFocus && onUpdateSubtitleCues && (
               <button
                 type="button"
                 onClick={addCueAtPlayhead}
@@ -903,29 +1300,97 @@ export function TimelinePanel({
                 Cue
               </button>
             )}
-            {onAddMarkerAtTime && (
+            {!isAnimationFocus && onUpdateSubtitleCues && (
               <button
                 type="button"
-                onClick={() => onAddMarkerAtTime(localTimeSec)}
-                title="Tambah patokan waktu di playhead (M)"
+                disabled={!canSplitCueAtPlayhead}
+                onClick={() => splitCueAtTime(localTimeSec)}
+                title="Potong cue subtitle di posisi playhead"
+                className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-semibold text-cyan-200 hover:border-cyan-500/60 hover:bg-cyan-500/15 disabled:cursor-not-allowed disabled:opacity-35 whitespace-nowrap"
+              >
+                <Scissors className="h-3 w-3" />
+                Potong Cue
+              </button>
+            )}
+            {!isAnimationFocus && onUpdateSubtitleCues && subtitleMarkers.length > 0 && (
+              <button
+                type="button"
+                onClick={splitOrGenerateCuesFromSubtitleMarkers}
+                title="Potong atau buat cue subtitle otomatis mengikuti seluruh Patokan Sub"
+                className="inline-flex h-7 items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-2 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25 whitespace-nowrap"
+              >
+                <Scissors className="h-3 w-3" />
+                Cue dari Patokan
+              </button>
+            )}
+            {onAddMarkerAtTime && showShotMarkerLane && (
+              <button
+                type="button"
+                onClick={() => onAddMarkerAtTime(localTimeSec, 'shot')}
+                title="Tambah patokan shot di playhead (M)"
                 className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-semibold text-amber-200 hover:border-amber-500/60 hover:bg-amber-500/15 whitespace-nowrap"
               >
                 <Flag className="h-3 w-3" />
-                Patokan
+                Patokan Shot
               </button>
             )}
-            {!subtitleOnly && (selectedLayer || selectedTextId || selectedShapeId) && onAddKeyframeAtCurrent && (
+            {onAddMarkerAtTime && showSubtitleMarkerLane && (
               <button
                 type="button"
-                onClick={onAddKeyframeAtCurrent}
-                title="Tambah keyframe pada posisi playhead (K)"
-                className="inline-flex h-7 items-center gap-1 rounded border border-[#6366F1]/50 bg-[#6366F1]/15 px-2 text-[10px] font-semibold text-indigo-200 hover:bg-[#6366F1]/25 whitespace-nowrap"
+                onClick={() => onAddMarkerAtTime(localTimeSec, 'subtitle')}
+                title="Tambah patokan potongan subtitle di playhead (Shift+M)"
+                className="inline-flex h-7 items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2 text-[10px] font-semibold text-cyan-200 hover:border-cyan-400/70 hover:bg-cyan-500/20 whitespace-nowrap"
               >
-                <Plus className="h-3 w-3" />
-                KF {localTimeSec.toFixed(1)}s
+                <Scissors className="h-3 w-3" />
+                Patokan Sub
               </button>
             )}
-            {!subtitleOnly && onToggleAutoKeyframe && (
+            {!isAnimationFocus &&
+              showSubtitleMarkerLane &&
+              speechPauseCandidates.length > 0 &&
+              (onAddMarkersBatch || onAddMarkerAtTime) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onAddMarkersBatch) {
+                      onAddMarkersBatch(
+                        speechPauseCandidates.map((t) => ({ timeSec: t, kind: 'subtitle' }))
+                      );
+                    } else {
+                      speechPauseCandidates.forEach((t) => onAddMarkerAtTime?.(t, 'subtitle'));
+                    }
+                  }}
+                  title={`Deteksi otomatis ${speechPauseCandidates.length} jeda suara TTS menjadi Patokan Sub`}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25 whitespace-nowrap"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Auto Jeda ({speechPauseCandidates.length})
+                </button>
+              )}
+            {!isSubtitleFocus &&
+              (selectedLayer || selectedTextId || selectedShapeId || isCameraSelected) &&
+              (isCameraSelected ? onAddCameraKeyframeAtTime : onAddKeyframeAtCurrent) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isCameraSelected && onAddCameraKeyframeAtTime) {
+                      onAddCameraKeyframeAtTime(localTimeSec);
+                    } else {
+                      onAddKeyframeAtCurrent();
+                    }
+                  }}
+                  title={
+                    isCameraSelected
+                      ? 'Tambah keyframe kamera pada posisi playhead (K)'
+                      : 'Tambah keyframe pada posisi playhead (K)'
+                  }
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[#6366F1]/50 bg-[#6366F1]/15 px-2 text-[10px] font-semibold text-indigo-200 hover:bg-[#6366F1]/25 whitespace-nowrap"
+                >
+                  <Plus className="h-3 w-3" />
+                  {isCameraSelected ? `KF Kamera ${localTimeSec.toFixed(1)}s` : `KF ${localTimeSec.toFixed(1)}s`}
+                </button>
+              )}
+            {!isSubtitleFocus && onToggleAutoKeyframe && (
               <button
                 type="button"
                 onClick={onToggleAutoKeyframe}
@@ -1056,19 +1521,33 @@ export function TimelinePanel({
               style={{ height: RULER_HEIGHT }}
             >
               <span>Track</span>
-              <span className="font-mono text-slate-600">
-                {(subtitleOnly ? 0 : Math.max(1, timelineRows.length)) + (hasSceneVo ? 3 : 2)}
-              </span>
+              <span className="font-mono text-slate-600">{totalVisibleTracksCount}</span>
             </div>
-            <div
-              className="flex items-center gap-1 border-b border-[#242938] bg-amber-500/[0.04] px-2"
-              style={{ height: MARKER_LANE_HEIGHT }}
-            >
-              <Flag className="h-3 w-3 shrink-0 text-amber-400" />
-              <span className="truncate text-[10px] font-semibold text-amber-200/90">Patokan</span>
-              <span className="ml-auto font-mono text-[9px] tabular-nums text-slate-500">{markers.length}</span>
-            </div>
-            {hasSceneVo && (
+            {showShotMarkerLane && (
+              <div
+                className="flex items-center gap-1 border-b border-[#242938] bg-amber-500/[0.04] px-2"
+                style={{ height: MARKER_LANE_HEIGHT }}
+              >
+                <Flag className="h-3 w-3 shrink-0 text-amber-400" />
+                <span className="truncate text-[10px] font-semibold text-amber-200/90">Patokan Shot</span>
+                <span className="ml-auto font-mono text-[9px] tabular-nums text-slate-500">
+                  {shotMarkers.length}
+                </span>
+              </div>
+            )}
+            {showSubtitleMarkerLane && (
+              <div
+                className="flex items-center gap-1 border-b border-[#242938] bg-cyan-500/[0.05] px-2"
+                style={{ height: MARKER_LANE_HEIGHT }}
+              >
+                <Scissors className="h-3 w-3 shrink-0 text-cyan-400" />
+                <span className="truncate text-[10px] font-semibold text-cyan-200/90">Patokan Sub</span>
+                <span className="ml-auto font-mono text-[9px] tabular-nums text-slate-500">
+                  {subtitleMarkers.length}
+                </span>
+              </div>
+            )}
+            {showVoTrack && (
               <div
                 className="flex items-center gap-1.5 border-b border-[#242938] bg-emerald-500/[0.04] px-2"
                 style={{ height: VO_TRACK_HEIGHT }}
@@ -1080,13 +1559,40 @@ export function TimelinePanel({
                 </span>
               </div>
             )}
-            {!subtitleOnly && (timelineRows.length === 0 ? (
+            {showCameraTrack && (
+              <button
+                type="button"
+                onClick={() => onSelectCamera?.()}
+                className={`flex w-full items-center gap-1.5 border-b border-[#242938] px-2 text-left transition-colors ${
+                  isCameraSelected
+                    ? 'bg-sky-500/15 text-sky-100'
+                    : 'bg-[#11141C] text-slate-300 hover:bg-slate-800/60'
+                }`}
+                style={{ height: LAYER_TRACK_HEIGHT }}
+                title="Pilih kamera virtual untuk mengatur animasi Pan/Zoom/Tilt"
+              >
+                <Camera className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[10px] font-semibold">Kamera</span>
+                  <span className="truncate font-mono text-[9px] text-slate-400">
+                    {cameraKeyframes.length > 0
+                      ? `${cameraKeyframes.length} KF`
+                      : (activeScene?.cameraMotionPreset ?? 'none') !== 'none'
+                        ? activeScene?.cameraMotionPreset
+                        : 'Statis'}
+                  </span>
+                </div>
+              </button>
+            )}
+            {showObjectRows && (timelineRows.length === 0 ? (
               <div
                 className="flex flex-col justify-center border-b border-slate-800 px-2"
                 style={{ height: LAYER_TRACK_HEIGHT }}
               >
                 <span className="text-[10px] font-semibold text-slate-300">Objek</span>
-                <span className="truncate text-[9px] text-slate-500">Belum ada</span>
+                <span className="truncate text-[9px] text-slate-500">
+                  {isAnimationFocus ? 'Tidak ada objek animasi' : 'Belum ada'}
+                </span>
               </div>
             ) : (
               timelineRows.map((row) => {
@@ -1239,15 +1745,17 @@ export function TimelinePanel({
                   );
               })
             ))}
-            <div
-              className="flex flex-col justify-center px-2"
-              style={{ height: subtitleRowHeight }}
-            >
-              <span className="text-[10px] font-semibold text-slate-300">Subtitle</span>
-              <span className="truncate font-mono text-[9px] tabular-nums text-slate-500">
-                {cues.length} cue
-              </span>
-            </div>
+            {showSubtitleTrack && (
+              <div
+                className="flex flex-col justify-center px-2"
+                style={{ height: subtitleRowHeight }}
+              >
+                <span className="text-[10px] font-semibold text-slate-300">Subtitle</span>
+                <span className="truncate font-mono text-[9px] tabular-nums text-slate-500">
+                  {cues.length} cue
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Scrollable timeline content */}
@@ -1322,77 +1830,148 @@ export function TimelinePanel({
                   })()}
               </div>
 
-              {/* Marker lane: buat/geser patokan waktu */}
-              <div
-                onPointerDown={beginScrub}
-                onDoubleClick={(e) => {
-                  if (!onAddMarkerAtTime) return;
-                  e.preventDefault();
-                  const t = roundTime(
-                    clamp(getTimeFromClientX(e.clientX), 0, duration),
-                    0.05
-                  );
-                  onScrubLocal(t);
-                  onAddMarkerAtTime(t);
-                }}
-                className="relative border-b border-slate-800 bg-amber-500/[0.04]"
-                style={{ height: MARKER_LANE_HEIGHT }}
-                title="Klik untuk pindah waktu · klik dua kali untuk membuat patokan · geser untuk mengubah waktu · klik dua kali penanda untuk mengedit"
-              >
-                {markers.length === 0 && (
-                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-amber-200/40">
-                    Tekan M saat narasi berjalan untuk menandai momentum
-                  </span>
-                )}
-                {markers.map((marker) => (
-                  <button
-                    key={marker.id}
-                    type="button"
-                    data-marker-id={marker.id}
-                    style={{
-                      left: `${marker.timeSec * pxPerSec}px`,
-                      color: marker.color,
-                      borderLeftColor: marker.color,
-                    }}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      dragStartXRef.current = e.clientX;
-                      dragMovedRef.current = false;
-                      onScrubLocal(clamp(marker.timeSec, 0, duration));
-                      dragRef.current = {
-                        kind: 'marker',
-                        markerId: marker.id,
-                        grabOffset: marker.timeSec - getTimeFromClientX(e.clientX),
-                      };
-                    }}
-                    onDoubleClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setMarkerEditor({
-                        id: marker.id,
-                        label: marker.label,
-                        timeSec: marker.timeSec,
+              {/* Marker lane: patokan potongan shot */}
+              {showShotMarkerLane && (
+                <div
+                  onPointerDown={beginScrub}
+                  onDoubleClick={(e) => {
+                    if (!onAddMarkerAtTime) return;
+                    e.preventDefault();
+                    const t = roundTime(
+                      clamp(getTimeFromClientX(e.clientX), 0, duration),
+                      0.05
+                    );
+                    onScrubLocal(t);
+                    onAddMarkerAtTime(t, 'shot');
+                  }}
+                  className="relative border-b border-slate-800 bg-amber-500/[0.04]"
+                  style={{ height: MARKER_LANE_HEIGHT }}
+                  title="Klik untuk pindah waktu · klik dua kali untuk membuat patokan shot · geser untuk mengubah waktu · klik dua kali penanda untuk mengedit"
+                >
+                  {shotMarkers.length === 0 && (
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-amber-200/40">
+                      Tekan M atau klik dua kali untuk patokan potongan shot
+                    </span>
+                  )}
+                  {shotMarkers.map((marker) => (
+                    <button
+                      key={marker.id}
+                      type="button"
+                      data-marker-id={marker.id}
+                      style={{
+                        left: `${marker.timeSec * pxPerSec}px`,
                         color: marker.color,
-                      });
-                    }}
-                    title={`${marker.label} · ${marker.timeSec.toFixed(2)}s`}
-                    className={`absolute top-1 z-10 flex h-[22px] max-w-[150px] cursor-ew-resize touch-none items-center gap-1 overflow-hidden rounded-r border-l-2 bg-slate-900/90 pl-1.5 pr-1.5 text-left text-[9px] font-semibold hover:bg-slate-800 ${
-                      snapMarkerId === marker.id ? 'ring-1 ring-white/70' : ''
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: marker.color }}
-                    />
-                    <span className="truncate">{marker.label}</span>
-                  </button>
-                ))}
-              </div>
+                        borderLeftColor: marker.color,
+                      }}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        dragStartXRef.current = e.clientX;
+                        dragMovedRef.current = false;
+                        onScrubLocal(clamp(marker.timeSec, 0, duration));
+                        dragRef.current = {
+                          kind: 'marker',
+                          markerId: marker.id,
+                          grabOffset: marker.timeSec - getTimeFromClientX(e.clientX),
+                        };
+                      }}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMarkerEditor({
+                          id: marker.id,
+                          label: marker.label,
+                          timeSec: marker.timeSec,
+                          color: marker.color,
+                          kind: marker.kind === 'subtitle' ? 'subtitle' : 'shot',
+                        });
+                      }}
+                      title={`${marker.label} · ${marker.timeSec.toFixed(2)}s`}
+                      className={`absolute top-1 z-10 flex h-[22px] max-w-[150px] cursor-ew-resize touch-none items-center gap-1 overflow-hidden rounded-r border-l-2 bg-slate-900/90 pl-1.5 pr-1.5 text-left text-[9px] font-semibold hover:bg-slate-800 ${
+                        snapMarkerId === marker.id ? 'ring-1 ring-white/70' : ''
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: marker.color }}
+                      />
+                      <span className="truncate">{marker.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Marker lane: patokan potongan subtitle */}
+              {showSubtitleMarkerLane && (
+                <div
+                  onPointerDown={beginScrub}
+                  onDoubleClick={(e) => {
+                    if (!onAddMarkerAtTime) return;
+                    e.preventDefault();
+                    const t = roundTime(
+                      clamp(getTimeFromClientX(e.clientX), 0, duration),
+                      0.05
+                    );
+                    onScrubLocal(t);
+                    onAddMarkerAtTime(t, 'subtitle');
+                  }}
+                  className="relative border-b border-slate-800 bg-cyan-500/[0.04]"
+                  style={{ height: MARKER_LANE_HEIGHT }}
+                  title="Klik untuk pindah waktu · klik dua kali untuk patokan potongan subtitle · geser untuk mengubah waktu · klik dua kali penanda untuk mengedit"
+                >
+                  {subtitleMarkers.length === 0 && (
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-cyan-200/45">
+                      Tekan Shift+M atau klik dua kali untuk patokan potongan subtitle
+                    </span>
+                  )}
+                  {subtitleMarkers.map((marker) => (
+                    <button
+                      key={marker.id}
+                      type="button"
+                      data-marker-id={marker.id}
+                      style={{
+                        left: `${marker.timeSec * pxPerSec}px`,
+                        color: marker.color,
+                        borderLeftColor: marker.color,
+                      }}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        dragStartXRef.current = e.clientX;
+                        dragMovedRef.current = false;
+                        onScrubLocal(clamp(marker.timeSec, 0, duration));
+                        dragRef.current = {
+                          kind: 'marker',
+                          markerId: marker.id,
+                          grabOffset: marker.timeSec - getTimeFromClientX(e.clientX),
+                        };
+                      }}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMarkerEditor({
+                          id: marker.id,
+                          label: marker.label,
+                          timeSec: marker.timeSec,
+                          color: marker.color,
+                          kind: 'subtitle',
+                        });
+                      }}
+                      title={`${marker.label} · ${marker.timeSec.toFixed(2)}s`}
+                      className={`absolute top-1 z-10 flex h-[22px] max-w-[150px] cursor-ew-resize touch-none items-center gap-1 overflow-hidden rounded-r border-l-2 bg-slate-900/90 pl-1.5 pr-1.5 text-left text-[9px] font-semibold hover:bg-slate-800 ${
+                        snapMarkerId === marker.id ? 'ring-1 ring-white/70' : ''
+                      }`}
+                    >
+                      <Scissors className="h-2.5 w-2.5 shrink-0" />
+                      <span className="truncate">{marker.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Visual VO / Narasi Utama track */}
-              {hasSceneVo && (
+              {showVoTrack && (
                 <div
                   onPointerDown={beginScrub}
                   className="relative cursor-ew-resize border-b border-[#242938] bg-emerald-500/[0.03]"
@@ -1412,25 +1991,91 @@ export function TimelinePanel({
                     </span>
                     <div
                       aria-hidden="true"
-                      className="flex h-3.5 flex-1 items-center gap-[2px] overflow-hidden opacity-60"
+                      className="flex h-4 flex-1 items-center gap-[1.5px] overflow-hidden opacity-80"
                     >
-                      {Array.from({ length: 48 }).map((_, idx) => {
-                        const hPct = 28 + (((idx * 37 + 13) % 10) * 7);
-                        return (
+                      {(voWaveformPeaks ?? Array.from({ length: 48 }).map((_, idx) => 0.25 + ((idx * 37 + 13) % 10) * 0.06)).map(
+                        (peak, idx) => (
                           <span
                             key={idx}
-                            className="w-[2px] shrink-0 rounded-full bg-emerald-300"
-                            style={{ height: `${hPct}%` }}
+                            className={`min-w-[1.5px] flex-1 rounded-full ${
+                              voWaveformPeaks ? 'bg-emerald-300' : 'bg-emerald-300/35'
+                            }`}
+                            style={{ height: `${Math.round(peak * 100)}%` }}
                           />
-                        );
-                      })}
+                        )
+                      )}
                     </div>
                   </div>
                 </div>
               )}
 
+              {/* Camera keyframe track */}
+              {showCameraTrack && (
+                <div
+                  onPointerDown={(e) => {
+                    beginScrub(e);
+                    onSelectCamera?.();
+                  }}
+                  onDoubleClick={(e) => {
+                    if (!onAddCameraKeyframeAtTime) return;
+                    e.preventDefault();
+                    const t = clamp(snapDragTime(getTimeFromClientX(e.clientX), false), 0, duration);
+                    onScrubLocal(t);
+                    onSelectCamera?.();
+                    onAddCameraKeyframeAtTime(t);
+                  }}
+                  className={`relative cursor-ew-resize border-b border-slate-800 bg-slate-950/70 ${
+                    isCameraSelected ? 'bg-sky-950/35' : ''
+                  }`}
+                  style={{ height: LAYER_TRACK_HEIGHT }}
+                  title="Klik untuk memilih kamera · klik dua kali untuk membuat keyframe animasi kamera · geser diamond untuk ubah waktu"
+                >
+                  {rulerLine}
+                  {cameraKeyframes.length === 0 && (
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-sky-200/35">
+                      Klik dua kali untuk membuat keyframe animasi kamera (Pan/Zoom/Tilt)
+                    </span>
+                  )}
+                  {cameraKeyframes.map((kf) => {
+                    const isKfSelected = kf.id === selectedCameraKfId && isCameraSelected;
+                    return (
+                      <button
+                        key={kf.id}
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onSelectCamera?.();
+                          onSelectCameraKeyframe?.(kf);
+                          onScrubLocal(clamp(kf.time, 0, duration));
+                          if (onUpdateCameraKeyframeTime) {
+                            dragRef.current = {
+                              kind: 'camera-keyframe',
+                              keyframeId: kf.id,
+                            };
+                          }
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          onDeleteCameraKeyframe?.(kf.id);
+                        }}
+                        data-camera-keyframe-id={kf.id}
+                        style={{ left: `${kf.time * pxPerSec}px` }}
+                        title={`Kamera KF t=${kf.time.toFixed(2)}s · Pan (${kf.panX.toFixed(0)}%, ${kf.panY.toFixed(0)}%) · Zoom ${kf.zoom.toFixed(2)}x · Tilt ${kf.tilt.toFixed(1)}°`}
+                        className={`absolute top-1/2 z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 touch-none border transition-transform ${
+                          isKfSelected
+                            ? 'scale-125 border-white bg-sky-300'
+                            : 'border-sky-300 bg-sky-500 hover:scale-125'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Object keyframe tracks */}
-              {!subtitleOnly && (timelineRows.length === 0 ? (
+              {showObjectRows && (timelineRows.length === 0 ? (
                 <div
                   className="relative cursor-ew-resize border-b border-slate-800 bg-slate-950/70"
                   style={{ height: LAYER_TRACK_HEIGHT }}
@@ -1438,7 +2083,7 @@ export function TimelinePanel({
                 >
                   {rulerLine}
                   <span className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500">
-                    Belum ada objek
+                    {isAnimationFocus ? 'Belum ada objek animasi relevan' : 'Belum ada objek'}
                   </span>
                 </div>
               ) : (
@@ -1536,11 +2181,27 @@ export function TimelinePanel({
                       }
                     >
                       {rulerLine}
-                      {(obj.type === 'layer' || obj.type === 'text') && (() => {
+                      {(obj.type === 'layer' || obj.type === 'text' || obj.type === 'shape') && (() => {
                         const from = Number(obj.visibleFromSec ?? 0);
                         const to = obj.visibleToSec == null ? duration : Number(obj.visibleToSec);
                         const len = Math.max(0.2, to - from);
                         const width = Math.max(18, len * pxPerSec);
+                        const inCfg = resolveObjectTransition(obj.transitionIn);
+                        const outCfg = resolveObjectTransition(obj.transitionOut);
+                        const { inDur, outDur } = getEffectiveObjectTransitionDurations({
+                          visibleFromSec: obj.visibleFromSec,
+                          visibleToSec: obj.visibleToSec,
+                          sceneDurationSec: duration,
+                          transitionIn: obj.transitionIn,
+                          transitionOut: obj.transitionOut,
+                        });
+                        const inPx = inDur > 0.01 ? Math.max(6, Math.min(width * 0.48, inDur * pxPerSec)) : 0;
+                        const outPx = outDur > 0.01 ? Math.max(6, Math.min(width * 0.48, outDur * pxPerSec)) : 0;
+                        const inLabel = OBJECT_TRANSITION_OPTIONS.find((o) => o.id === inCfg.mode)?.label;
+                        const outLabel = OBJECT_TRANSITION_OPTIONS.find((o) => o.id === outCfg.mode)?.label;
+                        const tipParts = [`Tampil ${from.toFixed(2)}s → ${to.toFixed(2)}s`];
+                        if (inDur > 0.01 && inLabel) tipParts.push(`Masuk: ${inLabel} (${inDur.toFixed(1)}s)`);
+                        if (outDur > 0.01 && outLabel) tipParts.push(`Keluar: ${outLabel} (${outDur.toFixed(1)}s)`);
                         return (
                           <div
                             onPointerDown={(e) => {
@@ -1563,10 +2224,24 @@ export function TimelinePanel({
                               width: `${width}px`,
                             }}
                             className="absolute top-1 bottom-1 z-0 touch-none overflow-hidden rounded border border-sky-500/30 bg-sky-500/15 text-sky-50 hover:bg-sky-500/25"
-                            title={`Tampil ${from.toFixed(2)}s → ${to.toFixed(2)}s`}
+                            title={tipParts.join(' · ')}
                           >
-                            <div className="pointer-events-none flex h-full items-center gap-1 px-2">
-                              {obj.type === 'text' && (
+                            {inPx > 0 && (
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-y-0 left-0 border-r border-amber-300/60 bg-gradient-to-r from-amber-400/40 to-amber-400/5"
+                                style={{ width: `${inPx}px` }}
+                              />
+                            )}
+                            {outPx > 0 && (
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-y-0 right-0 border-l border-emerald-300/60 bg-gradient-to-l from-emerald-400/40 to-emerald-400/5"
+                                style={{ width: `${outPx}px` }}
+                              />
+                            )}
+                            <div className="pointer-events-none relative z-10 flex h-full items-center gap-1 px-2">
+                              {(obj.type === 'text' || obj.type === 'shape') && (
                                 <span className="truncate text-[9px] font-semibold text-sky-100">{obj.name}</span>
                               )}
                               <span className="truncate text-[9px] font-medium">{from.toFixed(1)}–{to.toFixed(1)}s</span>
@@ -1621,12 +2296,13 @@ export function TimelinePanel({
                                   left: `${start * pxPerSec}px`,
                                   width: `${width}px`,
                                 }}
-                                className="absolute top-1.5 bottom-1.5 z-10 touch-none overflow-hidden rounded border border-emerald-500/40 bg-emerald-500/30 text-emerald-50 hover:bg-emerald-500/40"
+                                className="absolute top-1.5 bottom-1.5 z-10 touch-none overflow-hidden rounded border border-emerald-500/40 bg-emerald-500/25 text-emerald-50 hover:bg-emerald-500/35"
                                 title={`${start.toFixed(2)}s → ${(start + len).toFixed(2)}s`}
                               >
-                                <div className="pointer-events-none flex h-full flex-col justify-center px-2">
-                                  <span className="truncate text-[10px] font-medium leading-tight">{obj.name}</span>
-                                  <span className="truncate font-mono text-[9px] tabular-nums text-emerald-200/75">{start.toFixed(2)}–{(start + len).toFixed(2)}s</span>
+                                <AudioClipWaveform src={obj.src} />
+                                <div className="pointer-events-none relative z-10 flex h-full flex-col justify-center px-2">
+                                  <span className="truncate text-[10px] font-medium leading-tight drop-shadow-[0_1px_1px_rgba(0,0,0,0.85)]">{obj.name}</span>
+                                  <span className="truncate font-mono text-[9px] tabular-nums text-emerald-200/85 drop-shadow-[0_1px_1px_rgba(0,0,0,0.85)]">{start.toFixed(2)}–{(start + len).toFixed(2)}s</span>
                                 </div>
                                 <div
                                   role="presentation"
@@ -1698,7 +2374,8 @@ export function TimelinePanel({
               ))}
 
               {/* Subtitle cue track */}
-              <div
+              {showSubtitleTrack && (
+                <div
                 onPointerDown={beginScrub}
                 onDoubleClick={(e) => {
                   if (!onUpdateSubtitleCues) return;
@@ -1792,9 +2469,10 @@ export function TimelinePanel({
                   })
                 )}
               </div>
+              )}
 
               {/* Garis vertikal patokan */}
-              {markers.map((marker) => (
+              {visibleMarkers.map((marker) => (
                 <div
                   key={`marker-line-${marker.id}`}
                   aria-hidden="true"
@@ -1821,25 +2499,58 @@ export function TimelinePanel({
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
-          {subtitleOnly ? (
+          {isSubtitleFocus ? (
             <span>
-              Klik/geser penggaris untuk playhead ·{' '}
-              <strong className="font-semibold text-slate-300">klik blok cue untuk mengedit teks &amp; waktu</strong>{' '}
-              · klik dua kali di jalur Subtitle untuk cue baru · tarik blok atau tepinya untuk mengatur durasi · tekan{' '}
-              <kbd className="rounded border border-slate-700 px-1">M</kbd> untuk patokan VO.
+              Fokus Subtitle · klik dua kali jalur Patokan Sub atau tekan{' '}
+              <kbd className="rounded border border-slate-700 px-1">M</kbd> /{' '}
+              <kbd className="rounded border border-slate-700 px-1">Shift+M</kbd> untuk patokan subtitle · klik blok cue untuk edit · gunakan{' '}
+              <strong className="font-semibold text-slate-300">Potong Cue</strong> /{' '}
+              <strong className="font-semibold text-slate-300">Cue dari Patokan</strong>.
+            </span>
+          ) : isAnimationFocus ? (
+            <span>
+              Fokus Animasi · menampilkan Kamera dan objek animasi relevan · klik dua kali jalur Kamera untuk keyframe kamera · tahan{' '}
+              <kbd className="rounded border border-slate-700 px-1">Alt</kbd> untuk snap 0.01s · klik{' '}
+              <strong className="font-semibold text-slate-300">Tampilkan Semua</strong> bila perlu track lain.
             </span>
           ) : (
             <span>
-              Klik/geser penggaris untuk playhead · tarik diamond untuk waktu objek ·{' '}
+              Klik/geser penggaris untuk playhead · tarik diamond untuk waktu objek/kamera ·{' '}
               <strong className="font-semibold text-slate-300">klik blok cue untuk popup edit</strong>{' '}
-              (tambah/hapus di dalamnya) · tarik blok atau tepinya untuk timing · tahan{' '}
-              <kbd className="rounded border border-slate-700 px-1">Alt</kbd> untuk snap 0.01s · tekan{' '}
-              <kbd className="rounded border border-slate-700 px-1">M</kbd> untuk menambah patokan di playhead.
+              · tahan <kbd className="rounded border border-slate-700 px-1">Alt</kbd> untuk snap 0.01s ·{' '}
+              <kbd className="rounded border border-slate-700 px-1">M</kbd> patokan shot ·{' '}
+              <kbd className="rounded border border-slate-700 px-1">Shift+M</kbd> patokan subtitle.
             </span>
           )}
           <div className="flex items-center gap-2">
-            {!subtitleOnly && (() => {
-              const selectedTrack = trackObjects.find(
+            {!isSubtitleFocus && isCameraSelected && cameraKeyframes.length > 0 && (
+              <>
+                {onClearCameraKeyframes && (
+                  <button
+                    type="button"
+                    onClick={onClearCameraKeyframes}
+                    title="Hapus semua keyframe kamera adegan ini"
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded border border-red-800 bg-red-950/40 px-2 py-0.5 text-[10px] font-medium text-red-300 hover:border-red-500 hover:text-red-200"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Hapus KF Kamera
+                  </button>
+                )}
+                {selectedCameraKfId && onDeleteCameraKeyframe && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteCameraKeyframe(selectedCameraKfId)}
+                    title="Hapus keyframe kamera terpilih"
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-red-500 hover:text-red-400"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Hapus Titik KF
+                  </button>
+                )}
+              </>
+            )}
+            {!isSubtitleFocus && !isCameraSelected && (() => {
+              const selectedTrack = allTrackObjects.find(
                 (o) =>
                   (o.type === 'layer' && selectedLayer?.id === o.id) ||
                   (o.type === 'text' && selectedTextId === o.id) ||
@@ -1959,6 +2670,34 @@ export function TimelinePanel({
                 className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs tabular-nums text-slate-100 outline-none focus:border-amber-500/70"
               />
 
+              <label htmlFor="marker-kind" className="mb-1 mt-3 block text-[10px] text-slate-400">
+                Jenis patokan
+              </label>
+              <select
+                id="marker-kind"
+                value={markerEditor.kind}
+                onChange={(e) => {
+                  const nextKind = e.target.value === 'subtitle' ? 'subtitle' : 'shot';
+                  setMarkerEditor((ed) =>
+                    ed
+                      ? {
+                          ...ed,
+                          kind: nextKind,
+                          color: nextKind === 'subtitle' && ed.color === '#F59E0B'
+                            ? '#38BDF8'
+                            : nextKind === 'shot' && ed.color === '#38BDF8'
+                              ? '#F59E0B'
+                              : ed.color,
+                        }
+                      : ed
+                  );
+                }}
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-amber-500/70"
+              >
+                <option value="shot">Potongan Shot</option>
+                <option value="subtitle">Potongan Subtitle</option>
+              </select>
+
               <span className="mb-1 mt-3 block text-[10px] text-slate-400">Warna</span>
               <div className="flex items-center gap-1.5">
                 {MARKER_COLOR_OPTIONS.map((color) => (
@@ -2012,12 +2751,13 @@ export function TimelinePanel({
                     type="button"
                     onClick={() => {
                       onUpdateMarker?.(markerEditor.id, {
-                        label: markerEditor.label.trim() || 'Patokan',
+                        label: markerEditor.label.trim() || (markerEditor.kind === 'subtitle' ? 'Patokan Sub' : 'Patokan'),
                         timeSec:
                           Math.round(
                             Math.max(0, Math.min(duration, markerEditor.timeSec)) * 100
                           ) / 100,
                         color: markerEditor.color,
+                        kind: markerEditor.kind,
                       });
                       setMarkerEditor(null);
                     }}

@@ -1,4 +1,5 @@
 import type {
+  CameraRig,
   ComicScene,
   KeyframeEasing,
   LayerKeyframe,
@@ -118,6 +119,46 @@ export function evaluateKeyframesAtTime(
   }
 
   return { xPct: 50, yPct: 50, scale: 1, scaleX: 1, scaleY: 1, rotationDeg: 0, opacity: 1 };
+}
+
+export function evaluateCameraAtTime(
+  scene: ComicScene,
+  timeSec: number
+): CameraRig {
+  const base: CameraRig = scene.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+  const kfs = scene.cameraKeyframes;
+  if (!kfs || kfs.length === 0) {
+    return base;
+  }
+
+  const sorted = [...kfs].sort((a, b) => a.time - b.time);
+  if (timeSec <= sorted[0].time) {
+    const k = sorted[0];
+    return { panX: k.panX, panY: k.panY, zoom: k.zoom, tilt: k.tilt };
+  }
+
+  const last = sorted[sorted.length - 1];
+  if (timeSec >= last.time) {
+    return { panX: last.panX, panY: last.panY, zoom: last.zoom, tilt: last.tilt };
+  }
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (timeSec >= a.time && timeSec <= b.time) {
+      const span = Math.max(0.0001, b.time - a.time);
+      const rawT = (timeSec - a.time) / span;
+      const e = applyEasing(rawT, b.easing, b.bezierCp);
+      return {
+        panX: a.panX + (b.panX - a.panX) * e,
+        panY: a.panY + (b.panY - a.panY) * e,
+        zoom: a.zoom + (b.zoom - a.zoom) * e,
+        tilt: a.tilt + (b.tilt - a.tilt) * e,
+      };
+    }
+  }
+
+  return base;
 }
 
 export function evaluateLayerAtTime(

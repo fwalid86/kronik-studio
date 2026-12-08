@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Image as ImageIcon, Move } from 'lucide-react';
-import type { AspectRatioMode, ComicScene, SceneShapeOverlay } from '../../shared/comicTypes';
+import { Camera, Image as ImageIcon, Move } from 'lucide-react';
+import type { AspectRatioMode, CameraRig, ComicScene, SceneShapeOverlay } from '../../shared/comicTypes';
 import { resolveLayerMediaType, isVideoSrc } from '../../shared/layerMedia';
-import { evaluateKeyframesAtTime, evaluateLayerAtTime } from '../../shared/motionEngine';
+import { evaluateCameraAtTime, evaluateKeyframesAtTime, evaluateLayerAtTime } from '../../shared/motionEngine';
 import {
   computeTransitionFrame,
+  evaluateObjectTransitionAtTime,
   resolveSceneTransition,
   type TransitionFrameStyle,
 } from '../../shared/sceneTransitions';
@@ -117,6 +118,9 @@ interface StageViewportProps {
   showSafeZones?: boolean;
   /** Mode fokus subtitle: hanya kotak subtitle & handle-nya yang interaktif di kanvas. */
   subtitleFocus?: boolean;
+  /** Mode framing kamera langsung di monitor (drag = pan, scroll = zoom). */
+  cameraEditMode?: boolean;
+  onUpdateCameraDirect?: (patch: Partial<CameraRig>) => void;
 }
 
 const HANDLE_DIRS: readonly [number, number][] = [
@@ -171,27 +175,100 @@ export function StageViewport({
   showGuides = false,
   showSafeZones = false,
   subtitleFocus = false,
+  cameraEditMode = false,
+  onUpdateCameraDirect,
 }: StageViewportProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const cameraOverlayRef = useRef<HTMLDivElement | null>(null);
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
   const layerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const textRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const shapeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const titleRef = useRef<HTMLDivElement | null>(null);
+  const sceneCameraWrapRef = useRef<HTMLDivElement | null>(null);
   const lastUiSyncRef = useRef<number>(0);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const stageSizeRef = useRef(stageSize);
   stageSizeRef.current = stageSize;
+
+  const cameraDragRef = useRef<{
+    startX: number;
+    startY: number;
+    basePanX: number;
+    basePanY: number;
+    zoom: number;
+  } | null>(null);
+  const cameraEvalNow = evaluateCameraAtTime(scene, localTimeSecProp);
+  const cameraEvalRef = useRef(cameraEvalNow);
+  cameraEvalRef.current = cameraEvalNow;
+  const onUpdateCameraDirectRef = useRef(onUpdateCameraDirect);
+  onUpdateCameraDirectRef.current = onUpdateCameraDirect;
+
+  useEffect(() => {
+    if (!cameraEditMode || subtitleFocus) return;
+    const handleMove = (e: PointerEvent) => {
+      const drag = cameraDragRef.current;
+      if (!drag || !onUpdateCameraDirectRef.current) return;
+      const rect = containerRef.current?.getBoundingClientRect();
+      const w = rect?.width || stageSizeRef.current.width || 1;
+      const h = rect?.height || stageSizeRef.current.height || 1;
+      const dxPct = ((e.clientX - drag.startX) / w) * 100;
+      const dyPct = ((e.clientY - drag.startY) / h) * 100;
+      const factor = Math.max(0.5, drag.zoom);
+      const nextPanX = Math.max(
+        -100,
+        Math.min(100, Math.round((drag.basePanX + dxPct / factor) * 2) / 2)
+      );
+      const nextPanY = Math.max(
+        -100,
+        Math.min(100, Math.round((drag.basePanY + dyPct / factor) * 2) / 2)
+      );
+      onUpdateCameraDirectRef.current({ panX: nextPanX, panY: nextPanY });
+    };
+    const handleUp = () => {
+      cameraDragRef.current = null;
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+  }, [cameraEditMode, subtitleFocus]);
+
+  useEffect(() => {
+    const el = cameraOverlayRef.current;
+    if (!el || !cameraEditMode || subtitleFocus) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!onUpdateCameraDirectRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const cam = cameraEvalRef.current;
+      const delta = e.deltaY < 0 ? 0.05 : -0.05;
+      const nextZoom = Math.max(
+        0.5,
+        Math.min(2, Math.round((cam.zoom + delta) * 100) / 100)
+      );
+      onUpdateCameraDirectRef.current({ zoom: nextZoom });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [cameraEditMode, subtitleFocus]);
   // Ukuran bingkai dihitung dari ruang yang tersedia agar kanvas selalu pas
   // (responsif, tanpa perlu menggulir).
   const [frameBox, setFrameBox] = useState({ width: 0, height: 0 });
   // Rasio aspek media asli per layer, agar border seleksi bisa mengikuti ukuran objek.
   const [mediaAspectById, setMediaAspectById] = useState<Record<string, number>>({});
-  // Preload gambar adegan aktif agar resolusi penuh tersedia sebelum render,
-  // sehingga kanvas tidak menampilkan versi blur/rendah saat gambar diskalakan.
+  // Preload gambar adegan aktif dan adegan sebelumnya agar resolusi penuh tersedia
+  // sebelum render & transisi tidak pernah berkedip gambar kosong.
   useEffect(() => {
     const sources = new Set<string>();
     for (const layer of scene.layers || []) {
+      if (layer.imageSrc && !isVideoSrc(layer.imageSrc)) sources.add(layer.imageSrc);
+    }
+    for (const layer of previousScene?.layers || []) {
       if (layer.imageSrc && !isVideoSrc(layer.imageSrc)) sources.add(layer.imageSrc);
     }
     const images: HTMLImageElement[] = [];
@@ -207,7 +284,7 @@ export function StageViewport({
         img.src = '';
       });
     };
-  }, [scene]);
+  }, [scene, previousScene]);
   const [dragTarget, setDragTarget] = useState<
     | {
         type: 'layer';
@@ -369,6 +446,11 @@ export function StageViewport({
   // forcing the whole application to re-render.
   const [displayLocalTime, setDisplayLocalTime] = useState(localTimeSecProp);
   const displayTimeRef = useRef(localTimeSecProp);
+  const prevSceneIdRef = useRef(scene.id);
+  const effectiveSceneDuration = sceneDurationSec ?? scene.durationSec;
+  const previousSceneEffectiveDuration = previousScene
+    ? Math.max(0.05, previousSceneLocalTimeSec || previousScene.durationSec || 0.05)
+    : 0;
   // Waktu dari props hanya diperbarui setiap ~100 ms (throttle UI). Simpan di ref
   // agar loop animasi tidak di-restart tiap kali props berubah (penyebab patah-patah).
   const localTimePropRef = useRef(localTimeSecProp);
@@ -384,40 +466,53 @@ export function StageViewport({
     setDisplayLocalTime(local);
   }, [isPlaying, localTimeSecProp, globalTimeRef, sceneStartSec, sceneDurationSec]);
   useLayoutEffect(() => {
+    prevSceneIdRef.current = scene.id;
+  }, [scene.id]);
+  useLayoutEffect(() => {
     if (!isPlaying) return;
     let raf = 0;
     let transitionWasAnimating = false;
     let lastUiSync = 0;
+    const scDur = sceneDurationSec ?? scene.durationSec;
     const updateLayers = (local: number) => {
       for (const layer of scene.layers) {
         if (!layer.visible) continue;
         const el = layerRefs.current.get(layer.id);
         if (!el) continue;
-        const tr = evaluateLayerAtTime(
-          layer,
-          scene,
-          local,
-          sceneDurationSec ?? scene.durationSec
-        );
-        // Perluasan layer cover dibawa masuk ke transform scale, bukan ke lebar/
-        // tinggi, supaya gambar tidak di-re-layout dan di-repaint tiap frame.
-        // Perluasan cover tetap (tidak ikut posisi) supaya menggeser objek
-        // tidak mengubah ukurannya.
+        const from = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
+        const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
+        if (local < from || (to !== null && local > to)) {
+          el.style.display = 'none';
+          continue;
+        }
+        el.style.display = '';
+        const tr = evaluateLayerAtTime(layer, scene, local, scDur);
+        const objTr = evaluateObjectTransitionAtTime({
+          timeSec: local,
+          visibleFromSec: layer.visibleFromSec,
+          visibleToSec: layer.visibleToSec,
+          sceneDurationSec: scDur,
+          transitionIn: layer.transitionIn,
+          transitionOut: layer.transitionOut,
+        });
         const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
-        // Posisi juga ikut ke transform (bukan left/top) agar tiap frame hanya
-        // compositing: tanpa layout/paint ulang, gerakan tidak terasa patah.
-        // Persen translate mengacu ke ukuran elemen, jadi dikonversi dari skala
-        // panggung (100% untuk cover, 78% untuk contain).
         const posK = layer.fitMode === 'cover' ? 1 : 100 / 78;
+        const xPct = tr.xPct + objTr.offsetXPct;
+        const yPct = tr.yPct + objTr.offsetYPct;
+        const scale = tr.scale * overscan * objTr.scale;
+        const opacity = Math.max(0, Math.min(1, tr.opacity * objTr.opacity));
         el.style.left = '0';
         el.style.top = '0';
-        el.style.opacity = `${tr.opacity}`;
-        el.style.transform = `translate3d(${(tr.xPct * posK - 50).toFixed(3)}%, ${(
-          tr.yPct * posK -
+        el.style.opacity = `${opacity}`;
+        el.style.clipPath = objTr.clipInset
+          ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
+          : '';
+        el.style.transform = `translate3d(${(xPct * posK - 50).toFixed(3)}%, ${(
+          yPct * posK -
           50
-        ).toFixed(3)}%, 0) rotate(${tr.rotationDeg}deg) scale(${(tr.scale * overscan * tr.scaleX).toFixed(
+        ).toFixed(3)}%, 0) rotate(${tr.rotationDeg}deg) scale(${(scale * tr.scaleX).toFixed(
           5
-        )}, ${(tr.scale * overscan * tr.scaleY).toFixed(5)})`;
+        )}, ${(scale * tr.scaleY).toFixed(5)})`;
       }
     };
     const updateTexts = (local: number) => {
@@ -442,14 +537,27 @@ export function StageViewport({
           : (t as any);
         const layout = layoutTitleCard(effective, ss, measureTextBrowser);
         if (!layout) continue;
+        const objTr = evaluateObjectTransitionAtTime({
+          timeSec: local,
+          visibleFromSec: t.visibleFromSec,
+          visibleToSec: t.visibleToSec,
+          sceneDurationSec: scDur,
+          transitionIn: t.transitionIn,
+          transitionOut: t.transitionOut,
+        });
         el.style.left = `${layout.boxX}px`;
         el.style.top = `${layout.boxY}px`;
-        const scale = Math.max(0.1, kf?.scale ?? 1);
+        const dxPx = (objTr.offsetXPct / 100) * ss.width;
+        const dyPx = (objTr.offsetYPct / 100) * ss.height;
+        const scale = Math.max(0.05, (kf?.scale ?? 1) * objTr.scale);
         const scaleXRatio = kf?.scaleX ?? 1;
         const scaleYRatio = kf?.scaleY ?? 1;
         const rotation = kf?.rotationDeg ?? 0;
-        const kfOpacity = kf?.opacity ?? 1;
-        el.style.transform = `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`;
+        const kfOpacity = Math.max(0, Math.min(1, (kf?.opacity ?? 1) * objTr.opacity));
+        el.style.clipPath = objTr.clipInset
+          ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
+          : '';
+        el.style.transform = `translate3d(${dxPx.toFixed(2)}px, ${dyPx.toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`;
         el.style.opacity = `${kfOpacity}`;
       }
     };
@@ -495,22 +603,51 @@ export function StageViewport({
         const kfs = s.keyframes || [];
         const kf =
           kfs.length > 0 ? evaluateKeyframesAtTime(kfs, local) : null;
-        const x = kf?.xPct ?? s.xPct;
-        const y = kf?.yPct ?? s.yPct;
-        const scale = (s.scale ?? 1) * (kf?.scale ?? 1);
+        const objTr = evaluateObjectTransitionAtTime({
+          timeSec: local,
+          visibleFromSec: s.visibleFromSec,
+          visibleToSec: s.visibleToSec,
+          sceneDurationSec: scDur,
+          transitionIn: s.transitionIn,
+          transitionOut: s.transitionOut,
+        });
+        const x = (kf?.xPct ?? s.xPct) + objTr.offsetXPct;
+        const y = (kf?.yPct ?? s.yPct) + objTr.offsetYPct;
+        const scale = (s.scale ?? 1) * (kf?.scale ?? 1) * objTr.scale;
         const rotation = (s.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
-        const opacity = kf?.opacity ?? 1;
+        const opacity = Math.max(0, Math.min(1, (kf?.opacity ?? 1) * objTr.opacity));
         el.style.left = `${x}%`;
         el.style.top = `${y}%`;
         el.style.opacity = `${opacity}`;
+        el.style.clipPath = objTr.clipInset
+          ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
+          : '';
         el.style.transform = `translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
       }
     };
+    const updateCamera = (local: number) => {
+      const el = sceneCameraWrapRef.current;
+      if (!el) return;
+      const ss = stageSizeRef.current;
+      const frameWidth = ss.width > 0 ? ss.width : isPortrait ? 9 : 16;
+      const frameHeight = ss.height > 0 ? ss.height : isPortrait ? 16 : 9;
+      const cam = resolveFrameCamera(evaluateCameraAtTime(scene, local), frameWidth, frameHeight);
+      el.style.transform = `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate(${cam.panX}%, ${cam.panY}%)`;
+    };
+    const transCfg = resolveSceneTransition(scene.transition);
+    const transDur = previousScene
+      ? Math.min(
+          transCfg.durationSec,
+          Math.max(0.05, scDur),
+          previousSceneEffectiveDuration
+        )
+      : 0;
     const tick = (now: number) => {
       const global = globalTimeRef?.current ?? localTimePropRef.current + sceneStartSec;
       const dur = sceneDurationSec ?? Math.max(0.1, localTimePropRef.current || 1);
       const local = Math.max(0, Math.min(dur, global - sceneStartSec));
       displayTimeRef.current = local;
+      updateCamera(local);
       updateLayers(local);
       updateTexts(local);
       updateShapes(local);
@@ -519,9 +656,8 @@ export function StageViewport({
       // Transisi harus ikut beranimasi tiap frame. State waktu normalnya hanya
       // diperbarui saat pause, jadi selama jendela transisi kita dorong state
       // agar React menghitung ulang frame transisi dengan mulus.
-      const trans = resolveSceneTransition(scene.transition);
       const inTransitionWindow =
-        Boolean(previousScene) && trans.mode !== 'none' && local < trans.durationSec;
+        Boolean(previousScene) && transCfg.mode !== 'none' && transDur > 0 && local < transDur;
       if (inTransitionWindow) {
         transitionWasAnimating = true;
         setDisplayLocalTime(local);
@@ -540,19 +676,39 @@ export function StageViewport({
 
       raf = requestAnimationFrame(tick);
     };
-    // Apply first frame synchronously to avoid an initial jump.
+    // Apply first frame synchronously to avoid an initial jump or 1-frame flash.
     const initialGlobal = globalTimeRef?.current ?? localTimePropRef.current + sceneStartSec;
     const initialDur = sceneDurationSec ?? Math.max(0.1, localTimePropRef.current || 1);
     const initialLocal = Math.max(0, Math.min(initialDur, initialGlobal - sceneStartSec));
     displayTimeRef.current = initialLocal;
+    setDisplayLocalTime(initialLocal);
+    updateCamera(initialLocal);
     updateLayers(initialLocal);
     updateTexts(initialLocal);
     updateShapes(initialLocal);
     updateTitle(initialLocal);
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, globalTimeRef, sceneStartSec, sceneDurationSec, scene, previousScene]);
-  const localTimeSec = displayLocalTime;
+  }, [
+    isPlaying,
+    globalTimeRef,
+    sceneStartSec,
+    sceneDurationSec,
+    scene,
+    previousScene,
+    previousSceneEffectiveDuration,
+    isPortrait,
+  ]);
+  const localTimeSec =
+    prevSceneIdRef.current !== scene.id
+      ? Math.max(
+          0,
+          Math.min(
+            effectiveSceneDuration,
+            (globalTimeRef?.current ?? localTimeSecProp + sceneStartSec) - sceneStartSec
+          )
+        )
+      : displayLocalTime;
 
   // Video layer mengikuti kecepatan putar editor.
   useEffect(() => {
@@ -614,18 +770,25 @@ export function StageViewport({
   }, []);
 
   const transition = resolveSceneTransition(scene.transition);
+  const effectiveTransitionDuration = previousScene
+    ? Math.min(
+        transition.durationSec,
+        Math.max(0.05, effectiveSceneDuration),
+        previousSceneEffectiveDuration
+      )
+    : 0;
   const transitionActive = Boolean(
     previousScene &&
       transition.mode !== 'none' &&
-      transition.durationSec > 0 &&
-      localTimeSec < transition.durationSec &&
+      effectiveTransitionDuration > 0 &&
+      localTimeSec < effectiveTransitionDuration &&
       // Saat editor diam di awal adegan, tampilkan adegan aktif (bukan adegan
       // sebelumnya) agar pengeditan tidak membingungkan. Transisi tetap tampil
       // saat diputar atau saat playhead digeser ke dalam jendela transisi.
       (isPlaying || localTimeSec > 0.001)
   );
   const transitionProgress = transitionActive
-    ? Math.max(0, Math.min(1, localTimeSec / transition.durationSec))
+    ? Math.max(0, Math.min(1, localTimeSec / effectiveTransitionDuration))
     : 1;
   const transitionFrame = computeTransitionFrame(transition.mode, transitionProgress);
 
@@ -642,19 +805,23 @@ export function StageViewport({
     ).toFixed(1)}deg)`;
   };
 
-  const cameraTransform = (sc: ComicScene) => {
-    // Zoom ikut dinaikkan bila perlu supaya geseran kamera tidak membuka
-    // celah latar di tepi kanvas.
+  const cameraTransform = (sc: ComicScene, timeSec = localTimeSec) => {
     const frameWidth = stageSize.width > 0 ? stageSize.width : isPortrait ? 9 : 16;
     const frameHeight = stageSize.height > 0 ? stageSize.height : isPortrait ? 16 : 9;
-    const cam = resolveFrameCamera(sc.camera, frameWidth, frameHeight);
-    return `translate(${cam.panX}%, ${cam.panY}%) scale(${cam.zoom}) rotate(${cam.tilt}deg)`;
+    const cam = resolveFrameCamera(evaluateCameraAtTime(sc, timeSec), frameWidth, frameHeight);
+    return `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate(${cam.panX}%, ${cam.panY}%)`;
   };
 
-  const frameStyle = (frame: TransitionFrameStyle, sc: ComicScene): CSSProperties => ({
+  const transitionWrapStyle = (
+    frame: TransitionFrameStyle,
+    irisRadiusRatio?: number
+  ): CSSProperties => ({
     opacity: frame.opacity,
-    filter: colorGradingFilter(sc),
-    transform: `translate3d(${frame.translateX * 100}%, ${frame.translateY * 100}%, 0) scale(${frame.scale}) ${cameraTransform(sc)}`,
+    transform: `translate3d(${frame.translateX * 100}%, ${frame.translateY * 100}%, 0) scale(${frame.scale})`,
+    clipPath:
+      typeof irisRadiusRatio === 'number'
+        ? `circle(${(Math.max(0, Math.min(1, irisRadiusRatio)) * 78).toFixed(2)}% at 50% 50%)`
+        : undefined,
   });
 
   // Jarak snap dalam piksel layar; dikonversi ke persen panggung per sumbu.
@@ -1773,8 +1940,12 @@ export function StageViewport({
     raw: any,
     interactive: boolean,
     layout: TitleLayout,
-    kf: any
+    kf: any,
+    tSec: number,
+    scDuration: number,
+    inRange: boolean
   ) => {
+    const useRaf = isPlaying && interactive;
     const alignClass =
       layout.textAlign === 'center'
         ? 'items-center text-center'
@@ -1787,15 +1958,29 @@ export function StageViewport({
       ((text.id === selectedTextId && activeTab === 'text') ||
         (activeTab === 'group' && !!selectedGroupId && text.groupId === selectedGroupId) ||
         isMultiSelected('text', text.id));
-    const scale = Math.max(0.1, kf?.scale ?? 1);
+    const objTr = evaluateObjectTransitionAtTime({
+      timeSec: tSec,
+      visibleFromSec: raw?.visibleFromSec,
+      visibleToSec: raw?.visibleToSec,
+      sceneDurationSec: scDuration,
+      transitionIn: raw?.transitionIn,
+      transitionOut: raw?.transitionOut,
+    });
+    const dxPx = (objTr.offsetXPct / 100) * Math.max(1, stageSize.width);
+    const dyPx = (objTr.offsetYPct / 100) * Math.max(1, stageSize.height);
+    const scale = Math.max(0.05, (kf?.scale ?? 1) * objTr.scale);
     const scaleXRatio = kf?.scaleX ?? 1;
     const scaleYRatio = kf?.scaleY ?? 1;
     const rotation = kf?.rotationDeg ?? 0;
-    const kfOpacity = kf?.opacity ?? 1;
+    const kfOpacity = Math.max(0, Math.min(1, (kf?.opacity ?? 1) * objTr.opacity));
+    const clipPathStr = objTr.clipInset
+      ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
+      : undefined;
     return (
       <div
-        key={text.id}
+        key={`${sc.id}-${text.id}`}
         ref={(el) => {
+          if (!interactive) return;
           if (el) textRefs.current.set(text.id, el);
           else textRefs.current.delete(text.id);
         }}
@@ -1808,9 +1993,6 @@ export function StageViewport({
             return;
           }
           onSelectText(text.id);
-          const scale = Math.max(0.1, kf?.scale ?? 1);
-          const scaleXRatio = kf?.scaleX ?? 1;
-          const scaleYRatio = kf?.scaleY ?? 1;
           const halfW =
             stageSize.width > 0
               ? ((layout.boxWidth * scale * scaleXRatio) / 2 / stageSize.width) * 100
@@ -1849,8 +2031,9 @@ export function StageViewport({
           });
         }}
         style={{
-          left: isPlaying ? undefined : `${layout.boxX}px`,
-          top: isPlaying ? undefined : `${layout.boxY}px`,
+          display: inRange ? undefined : 'none',
+          left: useRaf ? undefined : `${layout.boxX}px`,
+          top: useRaf ? undefined : `${layout.boxY}px`,
           width: `${layout.boxWidth}px`,
           padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
           boxSizing: 'border-box',
@@ -1861,9 +2044,12 @@ export function StageViewport({
               ? `${layout.borderPx}px solid ${layout.borderColorCss}`
               : undefined,
           borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
-          transform: isPlaying ? undefined : `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
+          transform: useRaf
+            ? undefined
+            : `translate3d(${dxPx.toFixed(2)}px, ${dyPx.toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
           transformOrigin: 'center center',
-          opacity: isPlaying ? undefined : kfOpacity,
+          opacity: useRaf ? undefined : kfOpacity,
+          clipPath: useRaf ? undefined : clipPathStr,
         }}
         className={`group absolute flex touch-none flex-col ${alignClass} ${
           interactive && !subtitleFocus
@@ -1951,10 +2137,14 @@ export function StageViewport({
   // Bentuk dekoratif: SVG agar bentuk segitiga/garis tetap tajam dan bisa
   // diberi garis luar. Posisi & ukuran memakai persen frame.
   const renderShape = (
+    sc: ComicScene,
     shape: SceneShapeOverlay,
     interactive: boolean,
-    tSec: number
+    tSec: number,
+    scDuration: number,
+    inRange: boolean
   ) => {
+    const useRaf = isPlaying && interactive;
     const isSelected =
       interactive &&
       !subtitleFocus &&
@@ -1966,11 +2156,22 @@ export function StageViewport({
       shapeKfs.length > 0
         ? evaluateKeyframesAtTime(shapeKfs, tSec)
         : null;
-    const shapeX = shapeKf?.xPct ?? shape.xPct;
-    const shapeY = shapeKf?.yPct ?? shape.yPct;
-    const shapeScale = (shape.scale ?? 1) * (shapeKf?.scale ?? 1);
+    const objTr = evaluateObjectTransitionAtTime({
+      timeSec: tSec,
+      visibleFromSec: shape.visibleFromSec,
+      visibleToSec: shape.visibleToSec,
+      sceneDurationSec: scDuration,
+      transitionIn: shape.transitionIn,
+      transitionOut: shape.transitionOut,
+    });
+    const shapeX = (shapeKf?.xPct ?? shape.xPct) + objTr.offsetXPct;
+    const shapeY = (shapeKf?.yPct ?? shape.yPct) + objTr.offsetYPct;
+    const shapeScale = (shape.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale;
     const shapeRotation = (shape.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0);
-    const shapeOpacity = shapeKf?.opacity ?? 1;
+    const shapeOpacity = Math.max(0, Math.min(1, (shapeKf?.opacity ?? 1) * objTr.opacity));
+    const clipPathStr = objTr.clipInset
+      ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
+      : undefined;
     const fillOpacity = Math.max(0, Math.min(1, shape.fillOpacity ?? 1));
     const strokeOpacity = Math.max(0, Math.min(1, shape.strokeOpacity ?? 1));
     const strokeWidth = Math.max(0, shape.strokeWidth || 0);
@@ -1987,8 +2188,9 @@ export function StageViewport({
         : { stroke: 'none' as const };
     return (
       <div
-        key={shape.id}
+        key={`${sc.id}-${shape.id}`}
         ref={(el) => {
+          if (!interactive) return;
           if (el) shapeRefs.current.set(shape.id, el);
           else shapeRefs.current.delete(shape.id);
         }}
@@ -2020,12 +2222,14 @@ export function StageViewport({
           });
         }}
         style={{
-          left: isPlaying ? undefined : `${shapeX}%`,
-          top: isPlaying ? undefined : `${shapeY}%`,
+          display: inRange ? undefined : 'none',
+          left: useRaf ? undefined : `${shapeX}%`,
+          top: useRaf ? undefined : `${shapeY}%`,
           width: `${shape.widthPct}%`,
           height: `${shape.heightPct}%`,
-          opacity: isPlaying ? undefined : shapeOpacity,
-          transform: isPlaying ? undefined : `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
+          opacity: useRaf ? undefined : shapeOpacity,
+          clipPath: useRaf ? undefined : clipPathStr,
+          transform: useRaf ? undefined : `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
         }}
         className={`group absolute touch-none ${
           interactive && !subtitleFocus
@@ -2103,18 +2307,25 @@ export function StageViewport({
     interactive: boolean,
     opacity: number
   ) => {
-    const visibleShapes = (sc.shapes || []).filter((shape) => {
-      const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
-      const to = shape.visibleToSec ?? null;
-      return tSec >= from && (to === null || tSec <= to);
-    });
-    if (visibleShapes.length === 0) return null;
+    const useRaf = isPlaying && interactive;
+    const scDur = sc.id === scene.id ? effectiveSceneDuration : sc.durationSec;
+    const shapeEntries = (sc.shapes || [])
+      .map((shape) => {
+        const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
+        const to = shape.visibleToSec ?? null;
+        const inRange = tSec >= from && (to === null || tSec <= to);
+        return { shape, inRange };
+      })
+      .filter(({ inRange }) => useRaf || inRange);
+    if (shapeEntries.length === 0) return null;
     return (
       <div
         className="pointer-events-none absolute inset-0"
         style={{ opacity: Math.max(0, Math.min(1, opacity)) }}
       >
-        {visibleShapes.map((shape) => renderShape(shape, interactive, tSec))}
+        {shapeEntries.map(({ shape, inRange }) =>
+          renderShape(sc, shape, interactive, tSec, scDur, inRange)
+        )}
       </div>
     );
   };
@@ -2125,6 +2336,8 @@ export function StageViewport({
     interactive: boolean,
     opacity: number
   ) => {
+    const useRaf = isPlaying && interactive;
+    const scDur = sc.id === scene.id ? effectiveSceneDuration : sc.durationSec;
     const subtitleLayout = layoutSubtitle(
       sc.subtitle,
       stageSize,
@@ -2137,8 +2350,9 @@ export function StageViewport({
     const textOverlays = (sc.textOverlays || []).map((t) => {
       const from = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
       const to = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
-      if (tSec < from || (to !== null && tSec > to)) {
-        return { t, raw: t, layout: null, kf: null };
+      const inRange = tSec >= from && (to === null || tSec <= to);
+      if (!inRange && !useRaf) {
+        return { t, raw: t, layout: null, kf: null, inRange };
       }
       const kf = t.keyframes && t.keyframes.length > 0
         ? evaluateKeyframesAtTime(t.keyframes, tSec)
@@ -2147,7 +2361,7 @@ export function StageViewport({
         ? ({ ...t, xPct: kf.xPct, yPct: kf.yPct } as any)
         : (t as any);
       const layout = layoutTitleCard(effective, stageSize, measureTextBrowser);
-      return { t: effective, raw: t, layout, kf };
+      return { t: effective, raw: t, layout, kf, inRange };
     });
     if (!subtitleLayout && textOverlays.every((x) => !x.layout)) return null;
     return (
@@ -2155,9 +2369,8 @@ export function StageViewport({
         className="pointer-events-none absolute inset-0"
         style={{ opacity: Math.max(0, Math.min(1, opacity)) }}
       >
-
-        {textOverlays.map(({ t, raw, layout, kf }) =>
-          layout ? renderTextObject(sc, t, raw, interactive, layout, kf) : null
+        {textOverlays.map(({ t, raw, layout, kf, inRange }) =>
+          layout ? renderTextObject(sc, t, raw, interactive, layout, kf, tSec, scDur, inRange) : null
         )}
         {subtitleLayout && renderSubtitle(sc, interactive, subtitleLayout)}
       </div>
@@ -2166,6 +2379,8 @@ export function StageViewport({
 
   // Renders one scene's stage content (layers, particles, vignette).
   const renderSceneContent = (sc: ComicScene, tSec: number, interactive: boolean) => {
+    const useRaf = isPlaying && interactive;
+    const scDur = sc.id === scene.id ? effectiveSceneDuration : sc.durationSec;
     return (
       <>
         {/* Empty scene state */}
@@ -2185,21 +2400,34 @@ export function StageViewport({
           if (!layer.visible) return null;
           const from = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
           const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
-          if (tSec < from || (to !== null && tSec > to)) return null;
+          const inRange = tSec >= from && (to === null || tSec <= to);
+          if (!useRaf && !inRange) return null;
           const tr = evaluateLayerAtTime(
             layer,
             sc,
             tSec,
-            sc.id === scene.id ? (sceneDurationSec ?? sc.durationSec) : undefined
+            scDur
           );
-          // Perluasan layer cover ikut ke transform scale (lihat updateLayers),
-          // jadi ukuran elemen tetap dan animasi keyframe tetap mulus.
+          const objTr = evaluateObjectTransitionAtTime({
+            timeSec: tSec,
+            visibleFromSec: layer.visibleFromSec,
+            visibleToSec: layer.visibleToSec,
+            sceneDurationSec: scDur,
+            transitionIn: layer.transitionIn,
+            transitionOut: layer.transitionOut,
+          });
           const layerOverscan = layer.fitMode === 'cover' ? 1.3 : 1;
           const layerSizePct = (layer.fitMode === 'cover' ? 100 : 78).toFixed(2);
-          // Sama dengan updateLayers: posisi lewat transform, bukan left/top.
           const layerPosK = layer.fitMode === 'cover' ? 1 : 100 / 78;
-          const layerTx = (tr.xPct * layerPosK - 50).toFixed(3);
-          const layerTy = (tr.yPct * layerPosK - 50).toFixed(3);
+          const layerX = tr.xPct + objTr.offsetXPct;
+          const layerY = tr.yPct + objTr.offsetYPct;
+          const layerTx = (layerX * layerPosK - 50).toFixed(3);
+          const layerTy = (layerY * layerPosK - 50).toFixed(3);
+          const layerScale = tr.scale * layerOverscan * objTr.scale;
+          const layerOpacity = Math.max(0, Math.min(1, tr.opacity * objTr.opacity));
+          const clipPathStr = objTr.clipInset
+            ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
+            : undefined;
           const isSelected =
             interactive &&
             !subtitleFocus &&
@@ -2219,17 +2447,10 @@ export function StageViewport({
               containW = mediaAspect * (100 / boxAspect);
             }
           }
-          // Cover tidak memakai object-fit: cover. Gambar ditampilkan utuh
-          // (object-contain) lalu diperbesar lewat transform scale agar menutupi
-          // frame. Dengan begitu seluruh isi gambar tetap ada dan hanya tepi
-          // kanvas yang memotongnya.
           const coverScale =
             layer.fitMode === 'cover' && mediaAspect
               ? Math.max(mediaAspect / boxAspect, boxAspect / mediaAspect)
               : 1;
-          // Kotak media dibuat seukuran isi gambar asli (rasio media), lalu
-          // diperbesar coverScale. Hasil akhirnya = kotak objek, sehingga baik
-          // handle maupun area geser mengikuti ukuran objek yang sebenarnya.
           const mediaBoxW = mediaAspect
             ? (mediaAspect >= boxAspect ? 100 : (mediaAspect / boxAspect) * 100).toFixed(4)
             : '100';
@@ -2254,8 +2475,9 @@ export function StageViewport({
 
           return (
             <div
-              key={layer.id}
+              key={`${sc.id}-${layer.id}`}
               ref={(el) => {
+                if (!interactive) return;
                 if (el) layerRefs.current.set(layer.id, el);
                 else layerRefs.current.delete(layer.id);
               }}
@@ -2286,8 +2508,9 @@ export function StageViewport({
                 });
               }}
               style={
-                isPlaying
+                useRaf
                   ? {
+                      display: inRange ? undefined : 'none',
                       left: 0,
                       top: 0,
                       width: `${layerSizePct}%`,
@@ -2295,21 +2518,23 @@ export function StageViewport({
                       mixBlendMode: layer.blendMode,
                     }
                   : {
+                      display: inRange ? undefined : 'none',
                       left: 0,
                       top: 0,
                       width: `${layerSizePct}%`,
                       height: `${layerSizePct}%`,
-                      opacity: tr.opacity,
+                      opacity: layerOpacity,
                       mixBlendMode: layer.blendMode,
+                      clipPath: clipPathStr,
                       transform: `translate3d(${layerTx}%, ${layerTy}%, 0) rotate(${tr.rotationDeg}deg) scale(${(
-                        tr.scale * layerOverscan * tr.scaleX
-                      ).toFixed(5)}, ${(tr.scale * layerOverscan * tr.scaleY).toFixed(5)})`,
+                        layerScale * tr.scaleX
+                      ).toFixed(5)}, ${(layerScale * tr.scaleY).toFixed(5)})`,
                     }
               }
               className={`absolute touch-none ${
                 subtitleFocus ? 'pointer-events-none' : 'cursor-move'
               } ${
-                isPlaying ? 'will-change-transform' : ''
+                useRaf ? 'will-change-transform' : ''
               } ${
                 isSelected && (layer.fitMode === 'cover' || !mediaAspect)
                   ? 'ring-2 ring-inset ring-indigo-400'
@@ -2424,44 +2649,65 @@ export function StageViewport({
         {/* Semua isi kanvas dipotong di bingkai; handle seleksi dirender di
             luarnya agar tetap mengikuti tepi objek walau objek keluar frame. */}
         <div className="absolute inset-0 overflow-hidden">
-        {/* Outgoing scene during the transition into this scene */}
-        {transitionActive && previousScene && (
+          {/* Outgoing scene during the transition into this scene */}
+          {transitionActive && previousScene && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 will-change-transform"
+              style={transitionWrapStyle(transitionFrame.outgoing)}
+            >
+              <div
+                className="absolute inset-0"
+                style={{
+                  filter: colorGradingFilter(previousScene),
+                  transform: cameraTransform(previousScene, previousSceneLocalTimeSec),
+                }}
+              >
+                {renderSceneContent(previousScene, previousSceneLocalTimeSec, false)}
+              </div>
+              {renderShapes(previousScene, previousSceneLocalTimeSec, false, 1)}
+              {renderTextOverlays(previousScene, previousSceneLocalTimeSec, false, 1)}
+            </div>
+          )}
+
+          {/* Active / incoming scene (scene transition wraps camera + shapes + texts + subtitle cohesively) */}
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 will-change-transform"
-            style={frameStyle(transitionFrame.outgoing, previousScene)}
+            className={`absolute inset-0 ${transitionActive ? 'will-change-transform' : ''}`}
+            style={
+              transitionActive
+                ? transitionWrapStyle(transitionFrame.incoming, transitionFrame.irisRadiusRatio)
+                : undefined
+            }
           >
-            {renderSceneContent(previousScene, previousSceneLocalTimeSec, false)}
+            <div
+              ref={sceneCameraWrapRef}
+              className="absolute inset-0"
+              style={{
+                filter: colorGradingFilter(scene),
+                transform: cameraTransform(scene, localTimeSec),
+              }}
+            >
+              {renderSceneContent(scene, localTimeSec, true)}
+            </div>
+
+            {/* Bentuk dekoratif — di atas layer, di bawah teks */}
+            {renderShapes(scene, localTimeSec, true, 1)}
+
+            {/* Judul & subtitle — di luar transformasi kamera, dapat digeser terpisah */}
+            {renderTextOverlays(scene, localTimeSec, true, 1)}
           </div>
-        )}
 
-        <div
-          className={`absolute inset-0 ${transitionActive ? 'will-change-transform' : ''}`}
-          style={
-            transitionActive
-              ? frameStyle(transitionFrame.incoming, scene)
-              : { filter: colorGradingFilter(scene), transform: cameraTransform(scene) }
-          }
-        >
-          {renderSceneContent(scene, localTimeSec, true)}
-        </div>
-
-        {/* Bentuk dekoratif — di atas layer, di bawah teks */}
-        {renderShapes(
-          scene,
-          localTimeSec,
-          true,
-          transitionActive ? transitionFrame.incoming.opacity : 1
-        )}
-
-        {/* Judul & subtitle — di luar transformasi kamera, dapat digeser terpisah */}
-        {renderTextOverlays(
-          scene,
-          localTimeSec,
-          true,
-          transitionActive ? transitionFrame.incoming.opacity : 1
-        )}
-
+          {/* Veil gelap untuk transisi fade-black */}
+          {transitionActive && transitionFrame.veilOpacity > 0.001 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                backgroundColor: transitionFrame.veilColor,
+                opacity: transitionFrame.veilOpacity,
+              }}
+            />
+          )}
         </div>
 
         {/* Pegangan skala/ukuran di luar overflow-hidden untuk semua objek terpilih */}
@@ -2831,6 +3077,36 @@ export function StageViewport({
               opacity: transitionFrame.veilOpacity,
             }}
           />
+        )}
+
+        {/* Interactive Camera Framing Overlay */}
+        {cameraEditMode && !subtitleFocus && (
+          <div
+            ref={cameraOverlayRef}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              const cam = evaluateCameraAtTime(scene, localTimeSec);
+              cameraDragRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                basePanX: cam.panX,
+                basePanY: cam.panY,
+                zoom: cam.zoom,
+              };
+            }}
+            className="absolute inset-0 z-40 cursor-grab touch-none border-2 border-dashed border-sky-400/75 bg-sky-500/[0.03] active:cursor-grabbing"
+            title="Mode Kamera Kanvas: Seret untuk Pan X/Y · Scroll untuk Zoom"
+          >
+            <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1.5 rounded border border-sky-400/60 bg-[#090B10]/85 px-2 py-1 font-mono text-[10px] text-sky-200 shadow-lg backdrop-blur-xs">
+              <Camera className="h-3 w-3 text-sky-400" />
+              <span>
+                Kamera · P {cameraEvalNow.panX.toFixed(0)}%,{cameraEvalNow.panY.toFixed(0)}% · Z{' '}
+                {cameraEvalNow.zoom.toFixed(2)}x · {cameraEvalNow.tilt.toFixed(1)}°
+              </span>
+              <span className="hidden text-slate-400 sm:inline">· Seret Pan · Scroll Zoom</span>
+            </div>
+          </div>
         )}
       </div>
     </div>

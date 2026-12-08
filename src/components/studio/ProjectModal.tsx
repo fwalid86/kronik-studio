@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, Copy, FolderOpen, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Bookmark, Copy, FileText, FolderOpen, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
 import type { AspectRatioMode, ComicProject, ProviderStatus } from '../../shared/comicTypes';
 import {
   deleteTemplateOnServer,
@@ -36,6 +36,12 @@ interface ProjectModalProps {
     sceneCount: number,
     aspectRatio: AspectRatioMode
   ) => Promise<void>;
+  onCreateFromPlainNarration?: (opts: {
+    title: string;
+    rawText: string;
+    aspectRatio: AspectRatioMode;
+    autoGenerateTts?: boolean;
+  }) => Promise<void>;
   onDuplicateProject: (project: ComicProject) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
   activeProject?: ComicProject;
@@ -53,6 +59,7 @@ export function ProjectModal({
   onCreateBlankProject,
   onCreateTemplateProject,
   onCreateAiProject,
+  onCreateFromPlainNarration,
   onDuplicateProject,
   onDeleteProject,
   activeProject,
@@ -63,6 +70,8 @@ export function ProjectModal({
   const [newRatio, setNewRatio] = useState<AspectRatioMode>('9:16');
   const [aiTopic, setAiTopic] = useState('');
   const [aiSceneCount, setAiSceneCount] = useState(4);
+  const [narrationText, setNarrationText] = useState('');
+  const [narrationAutoTts, setNarrationAutoTts] = useState(true);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [templates, setTemplates] = useState<SavedTemplate[]>([]);
@@ -171,6 +180,35 @@ export function ProjectModal({
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat proyek AI.');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleCreateFromNarration = async () => {
+    if (!onCreateFromPlainNarration) return;
+    if (!narrationText.trim()) {
+      setErrorMsg('Tempel naskah narasi polos terlebih dahulu.');
+      return;
+    }
+    setErrorMsg(null);
+    setBusyMsg(
+      narrationAutoTts
+        ? 'Menyusun adegan, shot, subtitle & membuat suara TTS...'
+        : 'Menyusun adegan, shot & subtitle dari narasi...'
+    );
+    try {
+      await onCreateFromPlainNarration({
+        title: newTitle.trim() || 'Proyek Narasi Cepat',
+        rawText: narrationText.trim(),
+        aspectRatio: newRatio,
+        autoGenerateTts: narrationAutoTts,
+      });
+      setNarrationText('');
+      setNewTitle('');
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat proyek dari narasi.');
     } finally {
       setBusyMsg(null);
     }
@@ -485,6 +523,44 @@ export function ProjectModal({
                 </div>
               )}
             </div>
+
+            {onCreateFromPlainNarration && (
+              <div className="space-y-2.5 border-t border-slate-800 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-emerald-200">
+                    Dari Narasi Polos (1-Klik)
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    Otomatis pecah adegan, shot, sub & kamera
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  value={narrationText}
+                  onChange={(e) => setNarrationText(e.target.value)}
+                  placeholder="Tempel teks narasi polos di sini (pisahkan paragraf dengan baris kosong untuk tiap adegan)..."
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500"
+                />
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={narrationAutoTts}
+                    onChange={(e) => setNarrationAutoTts(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-emerald-500"
+                  />
+                  <span>Langsung generate suara TTS & sinkron timing subtitle/shot</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={Boolean(busyMsg) || !narrationText.trim()}
+                  onClick={() => void handleCreateFromNarration()}
+                  className="flex w-full min-h-[38px] items-center justify-center gap-2 rounded bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Buat Proyek dari Narasi (1-Klik)</span>
+                </button>
+              </div>
+            )}
 
             {/* Optional AI Storyboard Wizard */}
             <div className="space-y-3 border-t border-slate-800 pt-4">

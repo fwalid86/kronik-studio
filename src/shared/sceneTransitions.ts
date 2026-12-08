@@ -1,4 +1,9 @@
-import type { SceneTransitionMode, SceneTransitionConfig } from './comicTypes';
+import type {
+  ObjectTransitionConfig,
+  ObjectTransitionMode,
+  SceneTransitionConfig,
+  SceneTransitionMode,
+} from './comicTypes.ts';
 
 export interface SceneTransitionOption {
   id: SceneTransitionMode;
@@ -82,6 +87,8 @@ export interface TransitionFrame {
   outgoing: TransitionFrameStyle;
   veilOpacity: number;
   veilColor: string;
+  /** Radius 0..1 untuk transisi iris melingkar (undefined bila bukan iris). */
+  irisRadiusRatio?: number;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -193,16 +200,16 @@ export function computeTransitionFrame(mode: SceneTransitionMode, progress: numb
       };
 
     case 'iris': {
-      // Iris is rendered as a veil-like effect by using zoom+opacity + a dark veil that shrinks (approximated)
-      // For DOM/canvas we approximate with scale+opacity; true circular mask is handled in renderer when possible.
-      const inScale = lerp(0.2, 1, e);
-      const outScale = lerp(1, 1.1, e);
+      // Iris membuka lingkaran dari tengah (ditambah sedikit skala agar terasa hidup).
+      const inScale = lerp(0.92, 1, e);
+      const outScale = lerp(1, 1.06, e);
       return {
         ...base,
-        incoming: { ...base.incoming, opacity: e, scale: inScale },
-        outgoing: { ...base.outgoing, opacity: 1 - e * 0.8, scale: outScale },
+        incoming: { ...base.incoming, opacity: clamp01(e * 1.4), scale: inScale },
+        outgoing: { ...base.outgoing, opacity: 1 - e * 0.5, scale: outScale },
         veilOpacity: 0,
         veilColor: '#020617',
+        irisRadiusRatio: e,
       };
     }
 
@@ -236,4 +243,225 @@ export function computeTransitionFrame(mode: SceneTransitionMode, progress: numb
     default:
       return { ...base, outgoing: { ...base.outgoing, opacity: 0 } };
   }
+}
+
+export interface ObjectTransitionOption {
+  id: ObjectTransitionMode;
+  label: string;
+}
+
+export const OBJECT_TRANSITION_OPTIONS: ObjectTransitionOption[] = [
+  { id: 'none', label: 'Tanpa Transisi' },
+  { id: 'fade', label: 'Fade (Opasitas)' },
+  { id: 'slide-left', label: 'Geser Kiri' },
+  { id: 'slide-right', label: 'Geser Kanan' },
+  { id: 'slide-up', label: 'Geser Atas' },
+  { id: 'slide-down', label: 'Geser Bawah' },
+  { id: 'zoom-in', label: 'Zoom Masuk' },
+  { id: 'zoom-out', label: 'Zoom Keluar' },
+  { id: 'wipe-left', label: 'Sapu Kiri (Wipe)' },
+  { id: 'wipe-right', label: 'Sapu Kanan (Wipe)' },
+];
+
+export const DEFAULT_OBJECT_TRANSITION: ObjectTransitionConfig = {
+  mode: 'none',
+  durationSec: 0.4,
+};
+
+export const MIN_OBJECT_TRANSITION_SEC = 0.1;
+export const MAX_OBJECT_TRANSITION_SEC = 3.0;
+
+const VALID_OBJECT_MODES = new Set<ObjectTransitionMode>(
+  OBJECT_TRANSITION_OPTIONS.map((o) => o.id)
+);
+
+export function resolveObjectTransition(
+  transition: ObjectTransitionConfig | undefined | null
+): ObjectTransitionConfig {
+  if (!transition || typeof transition !== 'object') {
+    return { ...DEFAULT_OBJECT_TRANSITION };
+  }
+  const mode = VALID_OBJECT_MODES.has(transition.mode)
+    ? transition.mode
+    : DEFAULT_OBJECT_TRANSITION.mode;
+  const durationSec = Number.isFinite(transition.durationSec)
+    ? Math.max(MIN_OBJECT_TRANSITION_SEC, Math.min(MAX_OBJECT_TRANSITION_SEC, transition.durationSec))
+    : DEFAULT_OBJECT_TRANSITION.durationSec;
+  return { mode, durationSec };
+}
+
+export interface EvaluatedObjectTransition {
+  opacity: number;
+  offsetXPct: number;
+  offsetYPct: number;
+  scale: number;
+  /** Inset clip dalam persen [top, right, bottom, left] untuk efek wipe, atau null. */
+  clipInset: [number, number, number, number] | null;
+}
+
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp01(t), 3);
+const easeInCubic = (t: number) => {
+  const c = clamp01(t);
+  return c * c * c;
+};
+
+export function getEffectiveObjectTransitionDurations(params: {
+  visibleFromSec?: number;
+  visibleToSec?: number | null;
+  sceneDurationSec: number;
+  transitionIn?: ObjectTransitionConfig;
+  transitionOut?: ObjectTransitionConfig;
+}): { inDur: number; outDur: number; startSec: number; endSec: number; spanSec: number } {
+  const startSec =
+    typeof params.visibleFromSec === 'number' && Number.isFinite(params.visibleFromSec)
+      ? Math.max(0, params.visibleFromSec)
+      : 0;
+  const rawEnd =
+    typeof params.visibleToSec === 'number' && Number.isFinite(params.visibleToSec)
+      ? params.visibleToSec
+      : params.sceneDurationSec;
+  const endSec = Math.max(startSec, rawEnd);
+  const spanSec = Math.max(0, endSec - startSec);
+  const inCfg = resolveObjectTransition(params.transitionIn);
+  const outCfg = resolveObjectTransition(params.transitionOut);
+
+  let inDur = inCfg.mode !== 'none' && spanSec > 0 ? Math.min(inCfg.durationSec, spanSec) : 0;
+  let outDur = outCfg.mode !== 'none' && spanSec > 0 ? Math.min(outCfg.durationSec, spanSec) : 0;
+  if (inDur + outDur > spanSec && inDur + outDur > 0) {
+    const k = spanSec / (inDur + outDur);
+    inDur *= k;
+    outDur *= k;
+  }
+  return { inDur, outDur, startSec, endSec, spanSec };
+}
+
+export function evaluateObjectTransitionAtTime(params: {
+  timeSec: number;
+  visibleFromSec?: number;
+  visibleToSec?: number | null;
+  sceneDurationSec: number;
+  transitionIn?: ObjectTransitionConfig;
+  transitionOut?: ObjectTransitionConfig;
+}): EvaluatedObjectTransition {
+  const { timeSec, transitionIn, transitionOut } = params;
+  const inCfg = resolveObjectTransition(transitionIn);
+  const outCfg = resolveObjectTransition(transitionOut);
+
+  if (inCfg.mode === 'none' && outCfg.mode === 'none') {
+    return { opacity: 1, offsetXPct: 0, offsetYPct: 0, scale: 1, clipInset: null };
+  }
+
+  const { inDur, outDur, startSec, endSec, spanSec } =
+    getEffectiveObjectTransitionDurations(params);
+  if (spanSec <= 0.001) {
+    return { opacity: 1, offsetXPct: 0, offsetYPct: 0, scale: 1, clipInset: null };
+  }
+
+  let opacity = 1;
+  let offsetXPct = 0;
+  let offsetYPct = 0;
+  let scale = 1;
+  let clipTop = 0;
+  let clipRight = 0;
+  let clipBottom = 0;
+  let clipLeft = 0;
+  let hasClip = false;
+
+  const SLIDE_DIST_PCT = 18;
+
+  if (inDur > 0.001 && timeSec < startSec + inDur) {
+    const p = clamp01((timeSec - startSec) / inDur);
+    const e = easeOutCubic(p);
+    switch (inCfg.mode) {
+      case 'fade':
+        opacity *= e;
+        break;
+      case 'slide-left':
+        offsetXPct += (1 - e) * SLIDE_DIST_PCT;
+        opacity *= lerp(0.15, 1, e);
+        break;
+      case 'slide-right':
+        offsetXPct += (1 - e) * -SLIDE_DIST_PCT;
+        opacity *= lerp(0.15, 1, e);
+        break;
+      case 'slide-up':
+        offsetYPct += (1 - e) * SLIDE_DIST_PCT;
+        opacity *= lerp(0.15, 1, e);
+        break;
+      case 'slide-down':
+        offsetYPct += (1 - e) * -SLIDE_DIST_PCT;
+        opacity *= lerp(0.15, 1, e);
+        break;
+      case 'zoom-in':
+        scale *= lerp(0.72, 1, e);
+        opacity *= e;
+        break;
+      case 'zoom-out':
+        scale *= lerp(1.28, 1, e);
+        opacity *= e;
+        break;
+      case 'wipe-left':
+        hasClip = true;
+        clipLeft = Math.max(clipLeft, (1 - e) * 100);
+        break;
+      case 'wipe-right':
+        hasClip = true;
+        clipRight = Math.max(clipRight, (1 - e) * 100);
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (outDur > 0.001 && timeSec > endSec - outDur) {
+    const p = clamp01((timeSec - (endSec - outDur)) / outDur);
+    const e = easeInCubic(p);
+    switch (outCfg.mode) {
+      case 'fade':
+        opacity *= 1 - e;
+        break;
+      case 'slide-left':
+        offsetXPct += -SLIDE_DIST_PCT * e;
+        opacity *= lerp(1, 0, e);
+        break;
+      case 'slide-right':
+        offsetXPct += SLIDE_DIST_PCT * e;
+        opacity *= lerp(1, 0, e);
+        break;
+      case 'slide-up':
+        offsetYPct += -SLIDE_DIST_PCT * e;
+        opacity *= lerp(1, 0, e);
+        break;
+      case 'slide-down':
+        offsetYPct += SLIDE_DIST_PCT * e;
+        opacity *= lerp(1, 0, e);
+        break;
+      case 'zoom-in':
+        scale *= lerp(1, 1.28, e);
+        opacity *= 1 - e;
+        break;
+      case 'zoom-out':
+        scale *= lerp(1, 0.72, e);
+        opacity *= 1 - e;
+        break;
+      case 'wipe-left':
+        hasClip = true;
+        clipRight = Math.max(clipRight, e * 100);
+        break;
+      case 'wipe-right':
+        hasClip = true;
+        clipLeft = Math.max(clipLeft, e * 100);
+        break;
+      default:
+        break;
+    }
+  }
+
+  return {
+    opacity: clamp01(opacity),
+    offsetXPct,
+    offsetYPct,
+    scale: Math.max(0.05, scale),
+    clipInset: hasClip ? [clipTop, clipRight, clipBottom, clipLeft] : null,
+  };
 }

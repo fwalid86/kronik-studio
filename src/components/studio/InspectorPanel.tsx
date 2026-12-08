@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Bold,
   Camera,
+  ClipboardPaste,
   Copy,
   Globe,
   Image as ImageIcon,
@@ -30,11 +31,16 @@ import {
 import type {
   AiImageProviderId,
   AtmosphereType,
+  CameraKeyframe,
+  CameraRig,
   ColorGrading,
   ComicProject,
   ComicScene,
+  KeyframeEasing,
   LayerKeyframe,
   LayerMotionPreset,
+  ObjectTransitionConfig,
+  ObjectTransitionMode,
   ProviderStatus,
   SceneGroup,
   SceneLayer,
@@ -45,11 +51,15 @@ import type {
   TitleConfig,
 } from '../../shared/comicTypes';
 import { resolveLayerMediaType } from '../../shared/layerMedia';
-import { evaluateKeyframesAtTime } from '../../shared/motionEngine';
+import { evaluateCameraAtTime, evaluateKeyframesAtTime } from '../../shared/motionEngine';
 import {
+  MAX_OBJECT_TRANSITION_SEC,
   MAX_SCENE_TRANSITION_SEC,
+  MIN_OBJECT_TRANSITION_SEC,
   MIN_SCENE_TRANSITION_SEC,
+  OBJECT_TRANSITION_OPTIONS,
   SCENE_TRANSITION_OPTIONS,
+  resolveObjectTransition,
   resolveSceneTransition,
 } from '../../shared/sceneTransitions';
 import {
@@ -58,6 +68,8 @@ import {
   SUBTITLE_SAFE_ZONE_PRESETS,
 } from '../../utils/subtitleWorkspaceHelpers';
 import { InspectorSection, PropertySliderField } from './InspectorControls';
+import { BezierCurveEditor } from './BezierCurveEditor';
+import { isShotPlaceholderSrc } from '../../shared/storyBlueprint';
 
 /** Dropdown kecil untuk memasukkan objek ke grup objek adegan. */
 function GroupAssignment({
@@ -84,6 +96,132 @@ function GroupAssignment({
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/** Kontrol transisi masuk & keluar objek di awal/akhir waktu tampil (shot). */
+function ObjectTransitionFields({
+  transitionIn,
+  transitionOut,
+  onChangeIn,
+  onChangeOut,
+  onApplyToScene,
+  onApplyToProject,
+}: {
+  transitionIn?: ObjectTransitionConfig;
+  transitionOut?: ObjectTransitionConfig;
+  onChangeIn: (next: ObjectTransitionConfig) => void;
+  onChangeOut: (next: ObjectTransitionConfig) => void;
+  onApplyToScene?: () => void;
+  onApplyToProject?: () => void;
+}) {
+  const inCfg = resolveObjectTransition(transitionIn);
+  const outCfg = resolveObjectTransition(transitionOut);
+  return (
+    <div className="space-y-2.5 border-t border-[#242938]/80 pt-2.5">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[11px] text-slate-300">Transisi Masuk (Awal Shot)</label>
+          {inCfg.mode !== 'none' && (
+            <span className="font-mono text-[10px] tabular-nums text-amber-300">
+              {inCfg.durationSec.toFixed(1)}s
+            </span>
+          )}
+        </div>
+        <select
+          value={inCfg.mode}
+          onChange={(e) =>
+            onChangeIn({
+              mode: e.target.value as ObjectTransitionMode,
+              durationSec: inCfg.durationSec,
+            })
+          }
+          className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+        >
+          {OBJECT_TRANSITION_OPTIONS.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        {inCfg.mode !== 'none' && (
+          <PropertySliderField
+            label="Durasi Masuk"
+            value={inCfg.durationSec}
+            min={MIN_OBJECT_TRANSITION_SEC}
+            max={MAX_OBJECT_TRANSITION_SEC}
+            step={0.1}
+            decimals={1}
+            unit="s"
+            defaultValue={0.4}
+            onChange={(v) => onChangeIn({ mode: inCfg.mode, durationSec: v })}
+          />
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[11px] text-slate-300">Transisi Keluar (Akhir Shot)</label>
+          {outCfg.mode !== 'none' && (
+            <span className="font-mono text-[10px] tabular-nums text-emerald-300">
+              {outCfg.durationSec.toFixed(1)}s
+            </span>
+          )}
+        </div>
+        <select
+          value={outCfg.mode}
+          onChange={(e) =>
+            onChangeOut({
+              mode: e.target.value as ObjectTransitionMode,
+              durationSec: outCfg.durationSec,
+            })
+          }
+          className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+        >
+          {OBJECT_TRANSITION_OPTIONS.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        {outCfg.mode !== 'none' && (
+          <PropertySliderField
+            label="Durasi Keluar"
+            value={outCfg.durationSec}
+            min={MIN_OBJECT_TRANSITION_SEC}
+            max={MAX_OBJECT_TRANSITION_SEC}
+            step={0.1}
+            decimals={1}
+            unit="s"
+            defaultValue={0.4}
+            onChange={(v) => onChangeOut({ mode: outCfg.mode, durationSec: v })}
+          />
+        )}
+      </div>
+
+      {(onApplyToScene || onApplyToProject) && (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {onApplyToScene && (
+            <button
+              type="button"
+              onClick={onApplyToScene}
+              className="flex-1 rounded border border-[#242938] bg-[#181C27] px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap"
+            >
+              Terapkan ke Semua Shot (Adegan)
+            </button>
+          )}
+          {onApplyToProject && (
+            <button
+              type="button"
+              onClick={onApplyToProject}
+              className="flex-1 rounded border border-[#242938] bg-[#181C27] px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap"
+            >
+              Semua Shot (Proyek)
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -120,6 +258,22 @@ interface InspectorPanelProps {
   onUpsertKeyframeAtTime: (layerId: string, patch: Partial<LayerKeyframe>) => void;
   onUpdateKeyframeTime?: (layerId: string, keyframeId: string, timeSec: number) => void;
   onResetKeyframes: (layerId: string) => void;
+  onSelectKeyframe?: (kfId: string) => void;
+  onDeleteKeyframe?: (kfId: string) => void;
+  onUpdateObjectKeyframes?: (objectId: string, keyframes: LayerKeyframe[]) => void;
+  cameraEditMode?: boolean;
+  onToggleCameraEditMode?: () => void;
+  selectedCameraKfId?: string | null;
+  autoKeyframe?: boolean;
+  onScrubLocal?: (timeSec: number) => void;
+  onSelectCameraKeyframe?: (kfId: string | null) => void;
+  onUpsertCameraKeyframe?: (
+    patch?: Partial<CameraRig> & { easing?: KeyframeEasing; bezierCp?: [number, number, number, number] },
+    timeOverride?: number,
+    forceCreate?: boolean
+  ) => void;
+  onDeleteCameraKeyframe?: (kfId: string) => void;
+  onClearCameraKeyframes?: () => void;
   onUpdateSubtitle: (patch: Partial<SubtitleConfig>) => void;
   onApplySubtitleGlobal: () => void;
   onSelectText: (textId: string) => void;
@@ -148,6 +302,13 @@ interface InspectorPanelProps {
   onPreviewTransition?: () => void;
   onDuplicateLayer?: (layerId: string) => void;
   onApplyLayerMotionToAll?: (layerId: string) => void;
+  onApplyObjectTransitionsToAll?: (
+    scope: 'scene' | 'project',
+    transitionIn?: ObjectTransitionConfig,
+    transitionOut?: ObjectTransitionConfig
+  ) => void;
+  onGenerateVisualForLayer?: (layerId: string, mode?: 'ai' | 'free-stock') => void;
+  onSyncSceneWithTts?: (sceneId?: string) => void;
   onGenerateSceneTts: () => void;
   onGenerateTtsForScene?: (sceneId: string) => void;
   onUploadSceneVo: (file: File) => void;
@@ -234,6 +395,18 @@ export function InspectorPanel({
   onDeleteLayer,
   onUpsertKeyframeAtTime,
   onResetKeyframes,
+  onSelectKeyframe,
+  onDeleteKeyframe,
+  onUpdateObjectKeyframes,
+  cameraEditMode = false,
+  onToggleCameraEditMode,
+  selectedCameraKfId = null,
+  autoKeyframe = true,
+  onScrubLocal,
+  onSelectCameraKeyframe,
+  onUpsertCameraKeyframe,
+  onDeleteCameraKeyframe,
+  onClearCameraKeyframes,
   onUpdateSubtitle,
   onApplySubtitleGlobal,
   onUpdateTextOverlay,
@@ -255,6 +428,9 @@ export function InspectorPanel({
   onPreviewTransition,
   onDuplicateLayer,
   onApplyLayerMotionToAll,
+  onApplyObjectTransitionsToAll,
+  onGenerateVisualForLayer,
+  onSyncSceneWithTts,
   onGenerateSceneTts,
   onAddAudioObject,
   onUpdateAudioObject,
@@ -299,6 +475,12 @@ export function InspectorPanel({
   const [narrationSelection, setNarrationSelection] = useState('');
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
   const [narrationPlaying, setNarrationPlaying] = useState(false);
+  const [copiedCameraKf, setCopiedCameraKf] = useState<Omit<CameraKeyframe, 'id' | 'time'> | null>(
+    null
+  );
+  const [copiedObjectKf, setCopiedObjectKf] = useState<Omit<LayerKeyframe, 'id' | 'time'> | null>(
+    null
+  );
 
   const selectedLayer =
     scene.layers.find((l) => l.id === selectedLayerId) ?? scene.layers[0] ?? null;
@@ -431,6 +613,170 @@ export function InspectorPanel({
   const evalTextKf = selectedText
     ? evaluateKeyframesAtTime(selectedText.keyframes || [], effectiveTimeSec)
     : null;
+
+  const renderObjectKeyframeList = (
+    objectId: string,
+    keyframes: LayerKeyframe[],
+    evaluated: {
+      xPct: number;
+      yPct: number;
+      scale: number;
+      scaleX?: number;
+      scaleY?: number;
+      rotationDeg: number;
+      opacity: number;
+    } | null
+  ) => {
+    const sorted = [...keyframes].sort((a, b) => a.time - b.time);
+    const activeKf =
+      sorted.find((k) => k.id === selectedKeyframeId) ??
+      sorted.find((k) => Math.abs(k.time - effectiveTimeSec) < 0.08) ??
+      sorted[sorted.length - 1] ??
+      null;
+
+    const copyCurrentKf = () => {
+      if (activeKf && Math.abs(activeKf.time - effectiveTimeSec) < 0.15) {
+        setCopiedObjectKf({
+          x: activeKf.x,
+          y: activeKf.y,
+          scale: activeKf.scale,
+          scaleX: activeKf.scaleX,
+          scaleY: activeKf.scaleY,
+          rotation: activeKf.rotation,
+          opacity: activeKf.opacity,
+          easing: activeKf.easing,
+          bezierCp: activeKf.bezierCp,
+        });
+      } else if (evaluated) {
+        setCopiedObjectKf({
+          x: Math.round(evaluated.xPct * 10) / 10,
+          y: Math.round(evaluated.yPct * 10) / 10,
+          scale: Math.round(evaluated.scale * 100) / 100,
+          scaleX: Math.round((evaluated.scaleX ?? 1) * 100) / 100,
+          scaleY: Math.round((evaluated.scaleY ?? 1) * 100) / 100,
+          rotation: Math.round(evaluated.rotationDeg),
+          opacity: Math.round(evaluated.opacity * 100) / 100,
+          easing: activeKf?.easing ?? 'easeInOut',
+          bezierCp: activeKf?.bezierCp,
+        });
+      }
+    };
+
+    const pasteKfAtPlayhead = () => {
+      if (!copiedObjectKf) return;
+      onUpsertKeyframeAtTime(objectId, copiedObjectKf);
+    };
+
+    const updateKfProps = (kfId: string, patch: Partial<LayerKeyframe>) => {
+      if (!onUpdateObjectKeyframes) return;
+      onUpdateObjectKeyframes(
+        objectId,
+        keyframes.map((item) => (item.id === kfId ? { ...item, ...patch } : item))
+      );
+    };
+
+    return (
+      <div className="space-y-2 border-t border-[#242938] pt-2">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="text-[10px] font-medium text-slate-400">
+            Titik Keyframe ({sorted.length})
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={copyCurrentKf}
+              title="Salin nilai keyframe pada playhead/pilihan"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-indigo-500/60 hover:text-indigo-200"
+            >
+              <Copy className="h-3 w-3" />
+              <span>Salin KF</span>
+            </button>
+            <button
+              type="button"
+              disabled={!copiedObjectKf}
+              onClick={pasteKfAtPlayhead}
+              title="Tempel keyframe tersalin ke waktu playhead saat ini"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ClipboardPaste className="h-3 w-3" />
+              <span>Tempel KF</span>
+            </button>
+          </div>
+        </div>
+
+        {sorted.length > 0 && (
+          <div className="space-y-1">
+            {sorted.map((kf) => {
+              const isActive = kf.id === activeKf?.id;
+              return (
+                <div
+                  key={kf.id}
+                  className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] ${
+                    isActive
+                      ? 'border-indigo-400/60 bg-indigo-500/15 text-indigo-100'
+                      : 'border-[#242938] bg-[#090B10] text-slate-300'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectKeyframe?.(kf.id);
+                      onScrubLocal?.(kf.time);
+                    }}
+                    className="shrink-0 rounded bg-[#181C27] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/20"
+                    title="Lompat ke waktu keyframe ini"
+                  >
+                    {kf.time.toFixed(2)}s
+                  </button>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-slate-400">
+                    ({kf.x.toFixed(0)}%,{kf.y.toFixed(0)}%) · {kf.scale.toFixed(2)}x
+                  </span>
+                  <select
+                    value={kf.easing}
+                    aria-label="Easing keyframe"
+                    onChange={(e) => {
+                      const easing = e.target.value as KeyframeEasing;
+                      onSelectKeyframe?.(kf.id);
+                      updateKfProps(kf.id, {
+                        easing,
+                        ...(easing === 'bezier' && !kf.bezierCp
+                          ? { bezierCp: [0.42, 0, 0.58, 1] }
+                          : {}),
+                      });
+                    }}
+                    className="rounded border border-[#242938] bg-[#181C27] px-1 py-0.5 text-[9px] text-slate-200 focus:border-indigo-400 focus:outline-none"
+                  >
+                    <option value="linear">Linear</option>
+                    <option value="easeInOut">Ease InOut</option>
+                    <option value="easeOut">Ease Out</option>
+                    <option value="easeIn">Ease In</option>
+                    <option value="bezier">Bezier</option>
+                  </select>
+                  {onDeleteKeyframe && sorted.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteKeyframe(kf.id)}
+                      title="Hapus keyframe ini"
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-rose-950/60 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {activeKf && activeKf.easing === 'bezier' && (
+          <BezierCurveEditor
+            value={activeKf.bezierCp}
+            onChange={(cp) => updateKfProps(activeKf.id, { easing: 'bezier', bezierCp: cp })}
+          />
+        )}
+      </div>
+    );
+  };
 
   const transition = resolveSceneTransition(scene.transition);
 
@@ -614,8 +960,13 @@ export function InspectorPanel({
                   onPreviewTransition && (
                     <button
                       type="button"
-                      disabled={transition.mode === 'none'}
+                      disabled={transition.mode === 'none' || project.scenes[0]?.id === scene.id}
                       onClick={onPreviewTransition}
+                      title={
+                        project.scenes[0]?.id === scene.id
+                          ? 'Transisi masuk adegan berlaku dari adegan sebelumnya'
+                          : 'Pratinjau transisi masuk adegan'
+                      }
                       className="inline-flex h-6 items-center gap-1 rounded border border-indigo-700/60 bg-indigo-950/40 px-2 text-[10px] font-semibold text-indigo-200 transition-colors hover:bg-indigo-900/50 disabled:opacity-40"
                     >
                       <Play className="h-3 w-3" />
@@ -666,15 +1017,31 @@ export function InspectorPanel({
               <InspectorSection
                 title="Naskah Narasi & VO"
                 action={
-                  <button
-                    type="button"
-                    disabled={Boolean(busyMessage) || !scene.narrationText?.trim()}
-                    onClick={onGenerateSceneTts}
-                    className="inline-flex h-6 items-center gap-1 rounded bg-[#6366F1] px-2 text-[10px] font-semibold text-white transition-colors hover:bg-[#4F46E5] disabled:opacity-40 whitespace-nowrap"
-                  >
-                    <Mic className="h-3 w-3" />
-                    <span>Buat VO TTS</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {onSyncSceneWithTts && (
+                      <button
+                        type="button"
+                        disabled={
+                          Boolean(busyMessage) ||
+                          (!scene.narrationText?.trim() && !scene.audio?.src)
+                        }
+                        onClick={() => onSyncSceneWithTts(scene.id)}
+                        title="Sinkronkan cue subtitle, patokan sub, dan shot dengan audio VO"
+                        className="inline-flex h-6 items-center gap-1 rounded border border-emerald-700/60 bg-emerald-950/40 px-2 text-[10px] font-medium text-emerald-200 transition-colors hover:bg-emerald-900/50 disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <span>Sinkron Sub & Shot</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMessage) || !scene.narrationText?.trim()}
+                      onClick={onGenerateSceneTts}
+                      className="inline-flex h-6 items-center gap-1 rounded bg-[#6366F1] px-2 text-[10px] font-semibold text-white transition-colors hover:bg-[#4F46E5] disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Mic className="h-3 w-3" />
+                      <span>Buat VO TTS</span>
+                    </button>
+                  </div>
                 }
               >
                 <textarea
@@ -783,25 +1150,57 @@ export function InspectorPanel({
             <>
               <InspectorSection
                 title="Framing Kamera Virtual"
+                description={
+                  (scene.cameraKeyframes?.length ?? 0) > 0
+                    ? `Mode keyframe aktif · posisi pada ${effectiveTimeSec.toFixed(1)}s`
+                    : 'Atur framing statis atau tambahkan keyframe di bawah untuk menganimasikan kamera.'
+                }
                 action={
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateScene({
-                        camera: { panX: 0, panY: 0, zoom: 1, tilt: 0 },
-                        cameraSweepX: 0,
-                        cameraSweepY: 0,
-                      })
-                    }
-                    className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-slate-600"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>Reset</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {onToggleCameraEditMode && (
+                      <button
+                        type="button"
+                        onClick={onToggleCameraEditMode}
+                        aria-pressed={cameraEditMode}
+                        title="Aktifkan kontrol Kamera langsung di kanvas Monitor (Seret = Pan, Scroll = Zoom)"
+                        className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-semibold transition-colors ${
+                          cameraEditMode
+                            ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                            : 'border-[#242938] bg-[#181C27] text-slate-200 hover:border-sky-500/50 hover:text-sky-200'
+                        }`}
+                      >
+                        <Camera className="h-3 w-3" />
+                        <span>{cameraEditMode ? 'Kanvas ON' : 'Atur di Kanvas'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateScene({
+                          camera: { panX: 0, panY: 0, zoom: 1, tilt: 0 },
+                          cameraKeyframes: [],
+                          cameraSweepX: 0,
+                          cameraSweepY: 0,
+                        })
+                      }
+                      className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-slate-600"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
                 }
               >
                 {(() => {
-                  const cam = scene.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+                  const cam = evaluateCameraAtTime(scene, effectiveTimeSec);
+                  const hasKfs = (scene.cameraKeyframes?.length ?? 0) > 0;
+                  const updateCam = (patch: Partial<CameraRig>) => {
+                    if (hasKfs && onUpsertCameraKeyframe) {
+                      onUpsertCameraKeyframe(patch, effectiveTimeSec, false);
+                    } else {
+                      onUpdateScene({ camera: { ...cam, ...patch } });
+                    }
+                  };
                   return (
                     <>
                       <PropertySliderField
@@ -812,7 +1211,7 @@ export function InspectorPanel({
                         step={1}
                         unit="%"
                         defaultValue={0}
-                        onChange={(v) => onUpdateScene({ camera: { ...cam, panX: v } })}
+                        onChange={(v) => updateCam({ panX: v })}
                       />
                       <PropertySliderField
                         label="Pan Y"
@@ -822,7 +1221,7 @@ export function InspectorPanel({
                         step={1}
                         unit="%"
                         defaultValue={0}
-                        onChange={(v) => onUpdateScene({ camera: { ...cam, panY: v } })}
+                        onChange={(v) => updateCam({ panY: v })}
                       />
                       <PropertySliderField
                         label="Zoom"
@@ -833,7 +1232,7 @@ export function InspectorPanel({
                         decimals={2}
                         unit="x"
                         defaultValue={1}
-                        onChange={(v) => onUpdateScene({ camera: { ...cam, zoom: v } })}
+                        onChange={(v) => updateCam({ zoom: v })}
                       />
                       <PropertySliderField
                         label="Tilt"
@@ -844,9 +1243,265 @@ export function InspectorPanel({
                         decimals={1}
                         unit="°"
                         defaultValue={0}
-                        onChange={(v) => onUpdateScene({ camera: { ...cam, tilt: v } })}
+                        onChange={(v) => updateCam({ tilt: v })}
                       />
                     </>
+                  );
+                })()}
+              </InspectorSection>
+
+              <InspectorSection
+                title="Animasi Keyframe Kamera"
+                description={
+                  (scene.cameraKeyframes?.length ?? 0) > 0
+                    ? `${scene.cameraKeyframes!.length} titik keyframe · Auto-KF ${autoKeyframe ? 'ON' : 'OFF'}`
+                    : 'Buat animasi Pan, Zoom, dan Tilt sepanjang durasi adegan.'
+                }
+                action={
+                  onUpsertCameraKeyframe && (
+                    <button
+                      type="button"
+                      onClick={() => onUpsertCameraKeyframe({}, effectiveTimeSec, true)}
+                      className="inline-flex h-6 items-center gap-1 rounded border border-sky-500/50 bg-sky-500/15 px-2 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>KF {effectiveTimeSec.toFixed(1)}s</span>
+                    </button>
+                  )
+                }
+              >
+                {(() => {
+                  const camKfs = [...(scene.cameraKeyframes ?? [])].sort((a, b) => a.time - b.time);
+                  const endT = Math.max(1, Math.round((scene.durationSec || 6) * 100) / 100);
+                  const applyCamPreset = (
+                    start: Omit<CameraKeyframe, 'id' | 'time'>,
+                    end: Omit<CameraKeyframe, 'id' | 'time'>
+                  ) => {
+                    const kf1: CameraKeyframe = {
+                      id: `cam-kf-${Date.now()}-a`,
+                      time: 0,
+                      ...start,
+                    };
+                    const kf2: CameraKeyframe = {
+                      id: `cam-kf-${Date.now()}-b`,
+                      time: endT,
+                      ...end,
+                    };
+                    onUpdateScene({ cameraKeyframes: [kf1, kf2] });
+                    onSelectCameraKeyframe?.(kf2.id);
+                  };
+
+                  return (
+                    <div className="space-y-2.5">
+                      <div>
+                        <p className="mb-1.5 text-[10px] font-medium text-slate-400">
+                          Preset Cepat Keyframe Kamera
+                        </p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applyCamPreset(
+                                { panX: 0, panY: 0, zoom: 1, tilt: 0, easing: 'easeInOut' },
+                                { panX: 0, panY: 0, zoom: 1.25, tilt: 0, easing: 'easeInOut' }
+                              )
+                            }
+                            className="rounded border border-[#242938] bg-[#181C27] px-2 py-1.5 text-[10px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-200"
+                          >
+                            Zoom In Halus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applyCamPreset(
+                                { panX: 0, panY: 0, zoom: 1.25, tilt: 0, easing: 'easeInOut' },
+                                { panX: 0, panY: 0, zoom: 1, tilt: 0, easing: 'easeInOut' }
+                              )
+                            }
+                            className="rounded border border-[#242938] bg-[#181C27] px-2 py-1.5 text-[10px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-200"
+                          >
+                            Zoom Out
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applyCamPreset(
+                                { panX: -12, panY: 0, zoom: 1.15, tilt: 0, easing: 'easeInOut' },
+                                { panX: 12, panY: 0, zoom: 1.15, tilt: 0, easing: 'easeInOut' }
+                              )
+                            }
+                            className="rounded border border-[#242938] bg-[#181C27] px-2 py-1.5 text-[10px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-200"
+                          >
+                            Pan Kiri → Kanan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applyCamPreset(
+                                { panX: 0, panY: 4, zoom: 1.08, tilt: -2.5, easing: 'easeInOut' },
+                                { panX: 0, panY: -4, zoom: 1.22, tilt: 2.5, easing: 'easeInOut' }
+                              )
+                            }
+                            className="rounded border border-[#242938] bg-[#181C27] px-2 py-1.5 text-[10px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-200"
+                          >
+                            Tilt Dramatis
+                          </button>
+                        </div>
+                      </div>
+
+                      {camKfs.length > 0 && (
+                        <div className="space-y-1.5 border-t border-[#242938] pt-2">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[10px] font-medium text-slate-400">
+                              Titik Keyframe ({camKfs.length})
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const activeCamKf =
+                                    camKfs.find((k) => k.id === selectedCameraKfId) ??
+                                    camKfs.find((k) => Math.abs(k.time - effectiveTimeSec) < 0.08);
+                                  const camNow = evaluateCameraAtTime(scene, effectiveTimeSec);
+                                  setCopiedCameraKf({
+                                    panX: activeCamKf?.panX ?? Math.round(camNow.panX * 10) / 10,
+                                    panY: activeCamKf?.panY ?? Math.round(camNow.panY * 10) / 10,
+                                    zoom: activeCamKf?.zoom ?? Math.round(camNow.zoom * 100) / 100,
+                                    tilt: activeCamKf?.tilt ?? Math.round(camNow.tilt * 10) / 10,
+                                    easing: activeCamKf?.easing ?? 'easeInOut',
+                                    bezierCp: activeCamKf?.bezierCp,
+                                  });
+                                }}
+                                title="Salin nilai kamera dari keyframe terpilih / playhead"
+                                className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200"
+                              >
+                                <Copy className="h-3 w-3" />
+                                <span>Salin KF</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!copiedCameraKf || !onUpsertCameraKeyframe}
+                                onClick={() => {
+                                  if (!copiedCameraKf || !onUpsertCameraKeyframe) return;
+                                  const atPlayhead = camKfs.some(
+                                    (k) => Math.abs(k.time - effectiveTimeSec) < 0.08
+                                  );
+                                  onUpsertCameraKeyframe(
+                                    copiedCameraKf,
+                                    effectiveTimeSec,
+                                    !atPlayhead
+                                  );
+                                }}
+                                title="Tempel nilai kamera tersalin ke waktu playhead saat ini"
+                                className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <ClipboardPaste className="h-3 w-3" />
+                                <span>Tempel KF</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {camKfs.map((kf) => {
+                            const active = kf.id === selectedCameraKfId;
+                            return (
+                              <div
+                                key={kf.id}
+                                className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] ${
+                                  active
+                                    ? 'border-sky-400/60 bg-sky-500/15 text-sky-100'
+                                    : 'border-[#242938] bg-[#090B10] text-slate-300'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectCameraKeyframe?.(kf.id);
+                                    onScrubLocal?.(kf.time);
+                                  }}
+                                  className="shrink-0 rounded bg-[#181C27] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                                  title="Lompat ke waktu keyframe ini"
+                                >
+                                  {kf.time.toFixed(2)}s
+                                </button>
+                                <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-slate-400">
+                                  Z {kf.zoom.toFixed(2)}x · P {kf.panX.toFixed(0)}%,{kf.panY.toFixed(0)}% · {kf.tilt.toFixed(1)}°
+                                </span>
+                                <select
+                                  value={kf.easing}
+                                  aria-label="Easing keyframe kamera"
+                                  onChange={(e) => {
+                                    const easing = e.target.value as KeyframeEasing;
+                                    onSelectCameraKeyframe?.(kf.id);
+                                    onUpdateScene({
+                                      cameraKeyframes: camKfs.map((item) =>
+                                        item.id === kf.id
+                                          ? {
+                                              ...item,
+                                              easing,
+                                              ...(easing === 'bezier' && !item.bezierCp
+                                                ? { bezierCp: [0.42, 0, 0.58, 1] }
+                                                : {}),
+                                            }
+                                          : item
+                                      ),
+                                    });
+                                  }}
+                                  className="rounded border border-[#242938] bg-[#181C27] px-1 py-0.5 text-[9px] text-slate-200 focus:border-sky-400 focus:outline-none"
+                                >
+                                  <option value="linear">Linear</option>
+                                  <option value="easeInOut">Ease InOut</option>
+                                  <option value="easeOut">Ease Out</option>
+                                  <option value="easeIn">Ease In</option>
+                                  <option value="bezier">Bezier</option>
+                                </select>
+                                {onDeleteCameraKeyframe && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteCameraKeyframe(kf.id)}
+                                    title="Hapus keyframe kamera ini"
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-rose-950/60 hover:text-rose-300"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          {(() => {
+                            const activeCamKf =
+                              camKfs.find((k) => k.id === selectedCameraKfId) ??
+                              camKfs.find((k) => k.easing === 'bezier') ??
+                              null;
+                            if (!activeCamKf || activeCamKf.easing !== 'bezier') return null;
+                            return (
+                              <BezierCurveEditor
+                                value={activeCamKf.bezierCp}
+                                onChange={(cp) =>
+                                  onUpdateScene({
+                                    cameraKeyframes: camKfs.map((item) =>
+                                      item.id === activeCamKf.id
+                                        ? { ...item, easing: 'bezier', bezierCp: cp }
+                                        : item
+                                    ),
+                                  })
+                                }
+                              />
+                            );
+                          })()}
+
+                          {onClearCameraKeyframes && (
+                            <button
+                              type="button"
+                              onClick={onClearCameraKeyframes}
+                              className="w-full rounded border border-red-900/60 bg-red-950/30 px-2 py-1 text-[10px] font-medium text-red-300 hover:border-red-500/60 hover:text-red-200"
+                            >
+                              Hapus Semua Keyframe Kamera
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   );
                 })()}
               </InspectorSection>
@@ -1266,6 +1921,32 @@ export function InspectorPanel({
                             onAssignObjectToGroup?.('layer', selectedLayer.id, groupId)
                           }
                         />
+                        {onGenerateVisualForLayer && isShotPlaceholderSrc(selectedLayer.imageSrc) && (
+                          <div className="space-y-2 rounded border border-amber-500/30 bg-amber-950/20 p-2.5">
+                            <p className="text-[10px] leading-relaxed text-amber-200">
+                              Layer ini masih berupa placeholder shot otomatis. Isi visualnya langsung dengan 1 klik:
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                disabled={Boolean(busyMessage)}
+                                onClick={() => onGenerateVisualForLayer(selectedLayer.id, 'ai')}
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-[#4F46E5] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#4338CA] disabled:opacity-40 whitespace-nowrap"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>Buat Gambar AI Shot Ini</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(busyMessage)}
+                                onClick={() => onGenerateVisualForLayer(selectedLayer.id, 'free-stock')}
+                                className="inline-flex flex-1 items-center justify-center rounded border border-[#242938] bg-[#181C27] px-2 py-1.5 text-[10px] font-medium text-slate-200 hover:border-slate-600 disabled:opacity-40 whitespace-nowrap"
+                              >
+                                Cari Foto Gratis
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </InspectorSection>
 
                       {evalKf && (
@@ -1466,6 +2147,37 @@ export function InspectorPanel({
                             />
                           </div>
                         </div>
+
+                        <ObjectTransitionFields
+                          transitionIn={selectedLayer.transitionIn}
+                          transitionOut={selectedLayer.transitionOut}
+                          onChangeIn={(next) =>
+                            onUpdateLayer(selectedLayer.id, { transitionIn: next })
+                          }
+                          onChangeOut={(next) =>
+                            onUpdateLayer(selectedLayer.id, { transitionOut: next })
+                          }
+                          onApplyToScene={
+                            onApplyObjectTransitionsToAll
+                              ? () =>
+                                  onApplyObjectTransitionsToAll(
+                                    'scene',
+                                    selectedLayer.transitionIn,
+                                    selectedLayer.transitionOut
+                                  )
+                              : undefined
+                          }
+                          onApplyToProject={
+                            onApplyObjectTransitionsToAll
+                              ? () =>
+                                  onApplyObjectTransitionsToAll(
+                                    'project',
+                                    selectedLayer.transitionIn,
+                                    selectedLayer.transitionOut
+                                  )
+                              : undefined
+                          }
+                        />
                       </InspectorSection>
                     </>
                   )}
@@ -1521,6 +2233,39 @@ export function InspectorPanel({
                             Terapkan Gerak ke Semua Layer
                           </button>
                         )}
+                      </InspectorSection>
+
+                      <InspectorSection title="Transisi Awal & Akhir Shot">
+                        <ObjectTransitionFields
+                          transitionIn={selectedLayer.transitionIn}
+                          transitionOut={selectedLayer.transitionOut}
+                          onChangeIn={(next) =>
+                            onUpdateLayer(selectedLayer.id, { transitionIn: next })
+                          }
+                          onChangeOut={(next) =>
+                            onUpdateLayer(selectedLayer.id, { transitionOut: next })
+                          }
+                          onApplyToScene={
+                            onApplyObjectTransitionsToAll
+                              ? () =>
+                                  onApplyObjectTransitionsToAll(
+                                    'scene',
+                                    selectedLayer.transitionIn,
+                                    selectedLayer.transitionOut
+                                  )
+                              : undefined
+                          }
+                          onApplyToProject={
+                            onApplyObjectTransitionsToAll
+                              ? () =>
+                                  onApplyObjectTransitionsToAll(
+                                    'project',
+                                    selectedLayer.transitionIn,
+                                    selectedLayer.transitionOut
+                                  )
+                              : undefined
+                          }
+                        />
                       </InspectorSection>
 
                       <InspectorSection
@@ -1597,8 +2342,9 @@ export function InspectorPanel({
                         <p className="text-[10px] leading-snug text-slate-500">
                           {resolveLayerMediaType(selectedLayer) === 'video'
                             ? 'Layer video memutar klip secara otomatis sesuai durasi adegan.'
-                            : 'Kelola titik waktu dan easing keyframe langsung di Timeline bawah.'}
+                            : 'Kelola titik waktu dan easing keyframe langsung di sini atau Timeline bawah.'}
                         </p>
+                        {renderObjectKeyframeList(selectedLayer.id, selectedLayer.keyframes || [], evalKf)}
                       </InspectorSection>
                     </>
                   )}
@@ -2044,6 +2790,16 @@ export function InspectorPanel({
                             />
                           </div>
                         </div>
+                        <ObjectTransitionFields
+                          transitionIn={selectedText.transitionIn}
+                          transitionOut={selectedText.transitionOut}
+                          onChangeIn={(next) =>
+                            onUpdateTextOverlay(selectedText.id, { transitionIn: next })
+                          }
+                          onChangeOut={(next) =>
+                            onUpdateTextOverlay(selectedText.id, { transitionOut: next })
+                          }
+                        />
                       </InspectorSection>
 
                       <InspectorSection
@@ -2122,6 +2878,7 @@ export function InspectorPanel({
                                 defaultValue={100}
                                 onChange={(v) => patchKf({ opacity: v / 100 })}
                               />
+                              {renderObjectKeyframeList(selectedText.id, selectedText.keyframes || [], kf)}
                             </>
                           );
                         })()}
@@ -2355,6 +3112,16 @@ export function InspectorPanel({
                             />
                           </div>
                         </div>
+                        <ObjectTransitionFields
+                          transitionIn={selectedShape.transitionIn}
+                          transitionOut={selectedShape.transitionOut}
+                          onChangeIn={(next) =>
+                            onUpdateShape?.(selectedShape.id, { transitionIn: next })
+                          }
+                          onChangeOut={(next) =>
+                            onUpdateShape?.(selectedShape.id, { transitionOut: next })
+                          }
+                        />
                       </InspectorSection>
                     </>
                   )}
@@ -2520,6 +3287,7 @@ export function InspectorPanel({
                           onUpsertKeyframeAtTime(selectedShape.id, { opacity: v / 100 })
                         }
                       />
+                      {renderObjectKeyframeList(selectedShape.id, selectedShape.keyframes || [], evalShapeKf)}
                     </InspectorSection>
                   )}
                 </>

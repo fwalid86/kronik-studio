@@ -46,6 +46,7 @@ interface SubtitleWorkspacePaneProps {
   onUpdateProject: (patch: Partial<ComicProject>) => void;
   onUpdateSubtitle: (patch: Partial<SubtitleConfig>) => void;
   onApplySubtitleGlobal: () => void;
+  onSyncSubtitleWithAudio?: () => void;
   onToggleSafeZones: () => void;
   onExportSrt: () => void;
   onExportVtt: () => void;
@@ -118,6 +119,7 @@ export function SubtitleWorkspacePane({
   onUpdateProject,
   onUpdateSubtitle,
   onApplySubtitleGlobal,
+  onSyncSubtitleWithAudio,
   onToggleSafeZones,
   onExportSrt,
   onExportVtt,
@@ -488,6 +490,18 @@ export function SubtitleWorkspacePane({
                       <Sparkles className="h-3 w-3 text-indigo-300" />
                       <span>Pecah Kalimat</span>
                     </button>
+                    {onSyncSubtitleWithAudio && (
+                      <button
+                        type="button"
+                        onClick={onSyncSubtitleWithAudio}
+                        disabled={!scene.narrationText?.trim() && !scene.audio?.src}
+                        title="Sinkronkan cue subtitle, patokan sub, dan potongan shot dengan waktu audio VO"
+                        className="inline-flex h-6 items-center gap-1 rounded border border-emerald-700/60 bg-emerald-950/40 px-2 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <Captions className="h-3 w-3 text-emerald-300" />
+                        <span>Sinkron ke Audio</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleCopyCues}

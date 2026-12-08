@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TtsCachePanel } from './TtsCachePanel';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Clapperboard, ClipboardPaste, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, LayoutTemplate, Image as ImageIcon, Layers, Mic, MoreVertical, PanelLeftClose, Plus, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Clapperboard, ClipboardPaste, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, LayoutTemplate, Image as ImageIcon, Layers, Mic, MoreVertical, PanelLeftClose, Plus, Sparkles, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
 import {
   deleteAssetFromLibrary,
   fetchAssetLibrary,
@@ -11,6 +11,7 @@ import {
 import type { AspectRatioMode, ComicProject, ComicScene, ProviderStatus, TtsProviderId } from '../../shared/comicTypes';
 import { getEffectiveSceneDuration } from '../../shared/motionEngine';
 import { isVideoSrc } from '../../shared/layerMedia';
+import { countShotPlaceholders } from '../../shared/narrationHelpers';
 
 const ALL_ASSET_FOLDERS = '__all__';
 const NO_ASSET_FOLDER = '__none__';
@@ -73,6 +74,11 @@ interface SceneRailProps {
   onBatchDeleteEmpty?: () => void;
   onCollapseSidebar?: () => void;
   onGenerateTtsForScene?: (sceneId: string) => void;
+  onBatchGenerateAllTts?: (onlyMissing?: boolean) => void;
+  onBatchGenerateAllVisuals?: (mode?: 'ai' | 'free-stock') => void;
+  onSyncAllScenesWithTts?: () => void;
+  batchRunning?: boolean;
+  onCancelBatch?: () => void;
   onUpdateProject: (patch: Partial<ComicProject>) => void;
   onUseAsset?: (asset: AssetLibraryItem) => void;
 }
@@ -133,6 +139,11 @@ export function SceneRail({
   onBatchDeleteEmpty,
   onCollapseSidebar,
   onGenerateTtsForScene,
+  onBatchGenerateAllTts,
+  onBatchGenerateAllVisuals,
+  onSyncAllScenesWithTts,
+  batchRunning,
+  onCancelBatch,
   onUpdateProject,
   onUseAsset,
 }: SceneRailProps) {
@@ -387,8 +398,17 @@ export function SceneRail({
         </button>
       </div>
       {busyMessage && (
-        <div className="border-b border-indigo-700/40 bg-indigo-950/50 px-3 py-1.5 text-xs text-indigo-200">
-          {busyMessage}
+        <div className="flex items-center justify-between gap-2 border-b border-indigo-700/40 bg-indigo-950/50 px-3 py-1.5 text-xs text-indigo-200">
+          <span className="min-w-0 truncate">{busyMessage}</span>
+          {batchRunning && onCancelBatch && (
+            <button
+              type="button"
+              onClick={onCancelBatch}
+              className="shrink-0 rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/70"
+            >
+              Batalkan
+            </button>
+          )}
         </div>
       )}
 
@@ -423,6 +443,36 @@ export function SceneRail({
 
       {tab === 'scenes' && (
         <>
+          {(() => {
+            const visualStats = countShotPlaceholders(scenes);
+            if (visualStats.totalNeeded <= 0 || !onBatchGenerateAllVisuals) return null;
+            return (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[#242938] bg-[#141824] px-3 py-1.5">
+                <span className="text-[10px] font-medium text-amber-200">
+                  Slot visual kosong: {visualStats.totalNeeded}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyMessage)}
+                    onClick={() => onBatchGenerateAllVisuals('ai')}
+                    className="inline-flex h-6 items-center gap-1 rounded bg-[#4F46E5] px-2 text-[10px] font-semibold text-white hover:bg-[#4338CA] disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>Isi Visual AI</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyMessage)}
+                    onClick={() => onBatchGenerateAllVisuals('free-stock')}
+                    className="inline-flex h-6 items-center rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-slate-600 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Foto Gratis
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
           {/* Scene Tree */}
           <div className="studio-scroll min-h-0 space-y-2 overflow-y-auto p-2.5 lg:flex-1">
             {scenes.map((scene, idx) => {
@@ -1375,7 +1425,41 @@ export function SceneRail({
           </div>
 
           <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
-            <span className="font-semibold text-slate-200">Suara per Adegan</span>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="font-semibold text-slate-200">Suara per Adegan</span>
+              <div className="flex flex-wrap items-center gap-1">
+                {onBatchGenerateAllTts && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMessage)}
+                      onClick={() => onBatchGenerateAllTts(true)}
+                      className="rounded bg-[#6366F1] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-40 whitespace-nowrap"
+                    >
+                      Generate Semua TTS
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMessage)}
+                      onClick={() => onBatchGenerateAllTts(false)}
+                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      Ulangi Semua
+                    </button>
+                  </>
+                )}
+                {onSyncAllScenesWithTts && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyMessage)}
+                    onClick={onSyncAllScenesWithTts}
+                    className="rounded border border-emerald-700/60 bg-emerald-950/50 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Sinkron Semua Sub & Shot
+                  </button>
+                )}
+              </div>
+            </div>
             <p className="text-[10px] text-slate-500">
               Putar atau hasilkan suara narasi untuk tiap adegan dengan pengaturan suara proyek.
             </p>

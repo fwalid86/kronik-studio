@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -40,9 +41,13 @@ import {
 } from 'lucide-react';
 import type {
   AspectRatioMode,
+  CameraKeyframe,
+  CameraRig,
   ComicProject,
   ComicScene,
+  KeyframeEasing,
   LayerKeyframe,
+  ObjectTransitionConfig,
   ProviderStatus,
   SceneGroup,
   SceneLayer,
@@ -53,7 +58,18 @@ import type {
 } from './shared/comicTypes';
 import { isVideoSrc } from './shared/layerMedia';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
-import { blueprintToProject, isStoryBlueprint } from './shared/storyBlueprint';
+import {
+  blueprintToProject,
+  buildCameraKeyframesFromShots,
+  isShotPlaceholderSrc,
+  isStoryBlueprint,
+  normalizeAtmosphere,
+  normalizeSceneTransitionMode,
+  objectTransitionForShot,
+  shotPlaceholderLayer,
+  BLUEPRINT_MARKER_COLORS,
+} from './shared/storyBlueprint';
+import { plainNarrationToProject, syncSceneFromWordTimings } from './shared/narrationHelpers';
 import {
   createBlankProject,
   createBlankScene,
@@ -63,6 +79,7 @@ import {
   createLeningradSeedProject,
 } from './shared/defaultProject';
 import {
+  evaluateCameraAtTime,
   evaluateKeyframesAtTime,
   evaluateLayerAtTime,
   getEffectiveSceneDuration,
@@ -229,6 +246,7 @@ export default function App() {
   const [clipboardPayload, setClipboardPayload] = useState<ObjectClipPayload | null>(null);
   const [objectTemplates, setObjectTemplates] = useState<ObjectTemplate[]>(readObjectTemplates);
   const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
+  const [selectedCameraKfId, setSelectedCameraKfId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
     'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group'
   >('scene');
@@ -259,6 +277,8 @@ export default function App() {
   const [globalTimeSec, setGlobalTimeSec] = useState(0);
 
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const batchCancelRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saveLabel, setSaveLabel] = useState<'Tersimpan' | 'Menyimpan...' | 'Gagal simpan'>('Tersimpan');
 
@@ -270,7 +290,12 @@ export default function App() {
   const topMenuRef = useRef<HTMLDivElement | null>(null);
   const [promptModalOpen, setPromptModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importTab, setImportTab] = useState<'json' | 'narration'>('json');
   const [importText, setImportText] = useState('');
+  const [narrationImportTitle, setNarrationImportTitle] = useState('');
+  const [narrationImportText, setNarrationImportText] = useState('');
+  const [narrationImportRatio, setNarrationImportRatio] = useState<AspectRatioMode>('9:16');
+  const [narrationImportAutoTts, setNarrationImportAutoTts] = useState(true);
   const [promptCopyStatus, setPromptCopyStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [promptCopyNote, setPromptCopyNote] = useState<string | null>(null);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
@@ -314,6 +339,10 @@ export default function App() {
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspacePresetId>(() =>
     readInitialWorkspace(readLayoutMode())
   );
+  const activeWorkspaceRef = useRef(activeWorkspace);
+  activeWorkspaceRef.current = activeWorkspace;
+  const [timelineShowAllTracks, setTimelineShowAllTracks] = useState(false);
+  const [cameraEditMode, setCameraEditMode] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const [projectModalSection, setProjectModalSection] = useState<'list' | 'create'>(
     'list'
@@ -362,6 +391,7 @@ export default function App() {
   const enterSubtitleWorkspace = useCallback(() => {
     setLayoutMode('default');
     setActiveWorkspace('subtitle');
+    setTimelineShowAllTracks(false);
     setActiveTab('subtitle');
     setSelectedLayerId(null);
     setSelectedTextId(null);
@@ -1100,23 +1130,71 @@ export default function App() {
   );
 
   const handleAddMarkerAtTime = useCallback(
-    (timeSec: number) => {
+    (timeSec: number, kind: 'shot' | 'subtitle' = 'shot') => {
       if (!activeScene) return;
       const sceneDuration =
         activeSpan?.durationSec ??
         getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
       const t = Math.round(Math.max(0, Math.min(sceneDuration, timeSec)) * 100) / 100;
       const current = activeScene.markers ?? [];
-      if (current.some((m) => Math.abs(m.timeSec - t) < 0.04)) return;
+      if (current.some((m) => (m.kind ?? 'shot') === kind && Math.abs(m.timeSec - t) < 0.04)) return;
+      const sameKindCount = current.filter((m) => (m.kind ?? 'shot') === kind).length;
       const next: SceneMarker = {
         id: `marker-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         timeSec: t,
-        label: `Patokan ${current.length + 1}`,
-        color: MARKER_COLORS[current.length % MARKER_COLORS.length],
+        label:
+          kind === 'subtitle'
+            ? `Patokan Sub ${sameKindCount + 1}`
+            : `Patokan ${sameKindCount + 1}`,
+        color:
+          kind === 'subtitle'
+            ? '#38BDF8'
+            : MARKER_COLORS[sameKindCount % MARKER_COLORS.length],
+        kind,
       };
       updateActiveScene({
         markers: [...current, next].sort((a, b) => a.timeSec - b.timeSec),
       });
+    },
+    [activeScene, activeProject.audioSettings.autoFitSceneDuration, activeSpan, updateActiveScene]
+  );
+
+  const handleAddMarkersBatch = useCallback(
+    (items: Array<{ timeSec: number; kind?: 'shot' | 'subtitle'; label?: string }>) => {
+      if (!activeScene || items.length === 0) return;
+      const sceneDuration =
+        activeSpan?.durationSec ??
+        getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
+      const nextList = [...(activeScene.markers ?? [])];
+      let added = 0;
+      for (const item of items) {
+        const kind = item.kind ?? 'subtitle';
+        const t = Math.round(Math.max(0, Math.min(sceneDuration, item.timeSec)) * 100) / 100;
+        if (nextList.some((m) => (m.kind ?? 'shot') === kind && Math.abs(m.timeSec - t) < 0.08)) {
+          continue;
+        }
+        const sameKindCount = nextList.filter((m) => (m.kind ?? 'shot') === kind).length;
+        nextList.push({
+          id: `marker-${Date.now()}-${added}-${Math.random().toString(36).slice(2, 5)}`,
+          timeSec: t,
+          label:
+            item.label ??
+            (kind === 'subtitle'
+              ? `Patokan Sub ${sameKindCount + 1}`
+              : `Patokan ${sameKindCount + 1}`),
+          color:
+            kind === 'subtitle'
+              ? '#38BDF8'
+              : MARKER_COLORS[sameKindCount % MARKER_COLORS.length],
+          kind,
+        });
+        added += 1;
+      }
+      if (added > 0) {
+        updateActiveScene({
+          markers: nextList.sort((a, b) => a.timeSec - b.timeSec),
+        });
+      }
     },
     [activeScene, activeProject.audioSettings.autoFitSceneDuration, activeSpan, updateActiveScene]
   );
@@ -1143,7 +1221,7 @@ export default function App() {
     [activeScene, updateActiveScene]
   );
 
-  // Tekan M untuk membuat patokan di playhead tanpa menghentikan narasi.
+  // Tekan M untuk patokan shot (atau patokan subtitle di mode Subtitle); Shift+M selalu patokan subtitle.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -1176,7 +1254,9 @@ export default function App() {
       const liveLocal = span
         ? Math.max(0, Math.min(span.durationSec, globalTimeRef.current - span.startSec))
         : 0;
-      handleAddMarkerAtTime(liveLocal);
+      const markerKind =
+        event.shiftKey || activeWorkspaceRef.current === 'subtitle' ? 'subtitle' : 'shot';
+      handleAddMarkerAtTime(liveLocal, markerKind);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -1316,6 +1396,11 @@ export default function App() {
   }, [isPlaying, activeProject, spans, totalDurationSec]);
 
   const handleScrubGlobal = (t: number) => {
+    if (previewTransitionTimerRef.current) {
+      window.clearTimeout(previewTransitionTimerRef.current);
+      previewTransitionTimerRef.current = null;
+      previewTransitionStartRef.current = null;
+    }
     const clamped = Math.max(0, Math.min(totalDurationSec, t));
     // Sinkronkan ref langsung agar play-loop tidak "menyentak balik" ke posisi lama.
     globalTimeRef.current = clamped;
@@ -1345,6 +1430,7 @@ export default function App() {
     setSelectedAudioId(null);
     setSelectedShapeId(null);
     setSelectedGroupId(null);
+    setSelectedCameraKfId(null);
     setMultiSelection([]);
     const sp = spans[idx];
     if (sp) {
@@ -1402,7 +1488,7 @@ export default function App() {
     [handleSelectScene]
   );
 
-  // Pratinjau transisi: mulai sedikit sebelum batas adegan agar animasi terlihat utuh.
+  // Pratinjau transisi: mulai tepat di awal adegan aktif agar animasi transisi masuk terlihat utuh.
   const handlePreviewTransition = useCallback(() => {
     if (!activeSpan || activeSceneIndex <= 0) return;
     const trans = resolveSceneTransition(activeScene?.transition);
@@ -1411,23 +1497,33 @@ export default function App() {
       window.clearTimeout(previewTransitionTimerRef.current);
       previewTransitionTimerRef.current = null;
     }
-    const startAt = Math.max(0, activeSpan.startSec - 0.05);
+    const prevSpan = spans[activeSceneIndex - 1];
+    const effectiveDur = Math.min(
+      trans.durationSec,
+      activeSpan.durationSec,
+      prevSpan?.durationSec ?? trans.durationSec
+    );
+    const startAt = activeSpan.startSec;
     setIsPlaying(false);
     setGlobalTimeSec(startAt);
     globalTimeRef.current = startAt;
     previewTransitionStartRef.current = startAt;
+    const rate = Math.max(0.25, playbackRateRef.current || 1);
     window.setTimeout(() => {
       setIsPlaying(true);
       previewTransitionTimerRef.current = window.setTimeout(() => {
         setIsPlaying(false);
-        const endAt = activeSpan.startSec + trans.durationSec + 0.05;
+        const endAt = Math.min(
+          totalDurationSec,
+          activeSpan.startSec + Math.min(activeSpan.durationSec, effectiveDur + 0.15)
+        );
         setGlobalTimeSec(endAt);
         globalTimeRef.current = endAt;
         previewTransitionTimerRef.current = null;
         previewTransitionStartRef.current = null;
-      }, Math.round((trans.durationSec + 0.4) * 1000));
-    }, 60);
-  }, [activeScene, activeSceneIndex, activeSpan]);
+      }, Math.round(((effectiveDur + 0.35) / rate) * 1000));
+    }, 40);
+  }, [activeScene, activeSceneIndex, activeSpan, spans, totalDurationSec]);
 
   // Putar ulang adegan aktif dari awal.
   const handleReplayScene = useCallback(() => {
@@ -2043,6 +2139,7 @@ export default function App() {
         rotation: patch.rotation ?? Math.round(base.rotation),
         opacity: patch.opacity ?? Math.round(base.opacity * 100) / 100,
         easing: patch.easing ?? base.easing,
+        ...(patch.bezierCp ? { bezierCp: patch.bezierCp } : {}),
       };
       const nextKfs = [...keyframes, newKf].sort((a, b) => a.time - b.time);
       applyKfs(nextKfs);
@@ -2127,6 +2224,29 @@ export default function App() {
       setSelectedKeyframeId(nextKfs[0]?.id ?? null);
     }
   };
+
+  const handleUpdateObjectKeyframes = useCallback(
+    (objectId: string, nextKeyframes: LayerKeyframe[]) => {
+      if (!activeScene) return;
+      const sorted = [...nextKeyframes].sort((a, b) => a.time - b.time);
+      if (activeScene.layers.some((l) => l.id === objectId)) {
+        handleUpdateLayer(objectId, { keyframes: sorted });
+      } else if ((activeScene.textOverlays || []).some((t) => t.id === objectId)) {
+        updateActiveScene({
+          textOverlays: (activeScene.textOverlays || []).map((t) =>
+            t.id === objectId ? { ...t, keyframes: sorted } : t
+          ),
+        });
+      } else if ((activeScene.shapes || []).some((sh) => sh.id === objectId)) {
+        updateActiveScene({
+          shapes: (activeScene.shapes || []).map((sh) =>
+            sh.id === objectId ? { ...sh, keyframes: sorted } : sh
+          ),
+        });
+      }
+    },
+    [activeScene, handleUpdateLayer, updateActiveScene]
+  );
 
   const handleResetKeyframes = (objectId: string) => {
     if (!activeScene) return;
@@ -2228,6 +2348,139 @@ export default function App() {
       setSelectedKeyframeId(kept.id);
     }
   }, [activeScene, selectedLayerId, selectedShapeId, selectedTextId, localTimeSec]);
+
+  const handleUpsertCameraKeyframeAtTime = useCallback(
+    (
+      patch: Partial<CameraRig> & {
+        easing?: KeyframeEasing;
+        bezierCp?: [number, number, number, number];
+      } = {},
+      timeOverride?: number,
+      forceCreate = false
+    ) => {
+      if (!activeScene) return;
+      const sceneDuration =
+        activeSpan?.durationSec ??
+        getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
+      const roundedT =
+        Math.round(Math.max(0, Math.min(sceneDuration, timeOverride ?? localTimeSec)) * 10) / 10;
+      const kfs = [...(activeScene.cameraKeyframes ?? [])].sort((a, b) => a.time - b.time);
+
+      if (!autoKeyframeRef.current && !forceCreate && kfs.length > 0) {
+        const selectedKf = selectedCameraKfId
+          ? kfs.find((k) => k.id === selectedCameraKfId)
+          : undefined;
+        if (selectedKf) {
+          updateActiveScene({
+            cameraKeyframes: kfs.map((k) => (k.id === selectedKf.id ? { ...k, ...patch } : k)),
+          });
+          setSelectedCameraKfId(selectedKf.id);
+        } else {
+          updateActiveScene({
+            cameraKeyframes: kfs.map((k) => ({ ...k, ...patch })),
+          });
+        }
+        return;
+      }
+
+      const existing = !forceCreate
+        ? kfs.find((k) => Math.abs(k.time - roundedT) < 0.04)
+        : undefined;
+      if (existing) {
+        updateActiveScene({
+          cameraKeyframes: kfs.map((k) => (k.id === existing.id ? { ...k, ...patch } : k)),
+        });
+        setSelectedCameraKfId(existing.id);
+        return;
+      }
+
+      const evaluated = evaluateCameraAtTime(activeScene, roundedT);
+      const baseRig = activeScene.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+      const initialList: CameraKeyframe[] =
+        kfs.length === 0 && roundedT > 0.05
+          ? [
+              {
+                id: `cam-kf-${Date.now()}-0`,
+                time: 0,
+                panX: baseRig.panX,
+                panY: baseRig.panY,
+                zoom: baseRig.zoom,
+                tilt: baseRig.tilt,
+                easing: 'easeInOut',
+              },
+            ]
+          : kfs;
+
+      const newKf: CameraKeyframe = {
+        id: `cam-kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        time: roundedT,
+        panX: patch.panX ?? Math.round(evaluated.panX * 10) / 10,
+        panY: patch.panY ?? Math.round(evaluated.panY * 10) / 10,
+        zoom: patch.zoom ?? Math.round(evaluated.zoom * 100) / 100,
+        tilt: patch.tilt ?? Math.round(evaluated.tilt * 10) / 10,
+        easing: patch.easing ?? 'easeInOut',
+        ...(patch.bezierCp ? { bezierCp: patch.bezierCp } : {}),
+      };
+
+      const nextKfs = [...initialList, newKf].sort((a, b) => a.time - b.time);
+      updateActiveScene({ cameraKeyframes: nextKfs });
+      setSelectedCameraKfId(newKf.id);
+    },
+    [
+      activeScene,
+      activeSpan,
+      activeProject.audioSettings.autoFitSceneDuration,
+      localTimeSec,
+      selectedCameraKfId,
+      updateActiveScene,
+    ]
+  );
+
+  const handleUpdateCameraKeyframeTime = useCallback(
+    (kfId: string, timeSec: number) => {
+      if (!activeScene) return;
+      const sceneDuration =
+        activeSpan?.durationSec ??
+        getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
+      const clamped = Math.round(Math.max(0, Math.min(sceneDuration, timeSec)) * 100) / 100;
+      const nextKfs = (activeScene.cameraKeyframes ?? [])
+        .map((k) => (k.id === kfId ? { ...k, time: clamped } : k))
+        .sort((a, b) => a.time - b.time);
+      updateActiveScene({ cameraKeyframes: nextKfs });
+    },
+    [activeScene, activeSpan, activeProject.audioSettings.autoFitSceneDuration, updateActiveScene]
+  );
+
+  const handleDeleteCameraKeyframe = useCallback(
+    (kfId: string) => {
+      if (!activeScene) return;
+      const nextKfs = (activeScene.cameraKeyframes ?? []).filter((k) => k.id !== kfId);
+      updateActiveScene({ cameraKeyframes: nextKfs });
+      if (selectedCameraKfId === kfId) {
+        setSelectedCameraKfId(nextKfs[0]?.id ?? null);
+      }
+    },
+    [activeScene, selectedCameraKfId, updateActiveScene]
+  );
+
+  const handleClearCameraKeyframes = useCallback(() => {
+    if (!activeScene) return;
+    updateActiveScene({ cameraKeyframes: [] });
+    setSelectedCameraKfId(null);
+  }, [activeScene, updateActiveScene]);
+
+  const handleUpdateCameraDirect = useCallback(
+    (patch: Partial<CameraRig>) => {
+      if (!activeScene) return;
+      if ((activeScene.cameraKeyframes?.length ?? 0) > 0) {
+        handleUpsertCameraKeyframeAtTime(patch, undefined, false);
+      } else {
+        const base = activeScene.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+        updateActiveScene({ camera: { ...base, ...patch } });
+      }
+    },
+    [activeScene, handleUpsertCameraKeyframeAtTime, updateActiveScene]
+  );
 
   const handleUpdateSubtitle = (patch: Partial<SubtitleConfig>) => {
     if (!activeScene) return;
@@ -3608,10 +3861,60 @@ export default function App() {
     shortcutHelpOpen,
   ]);
 
-  // Pintasan NLE: K = tambah keyframe di playhead, [ / ] = geser playhead ±0.1d (Shift ±1d).
+  const handleJumpTimelineStop = useCallback(
+    (direction: -1 | 1) => {
+      if (!activeScene) return;
+      const span = activeSpanRef.current;
+      const liveLocal = span
+        ? Math.max(0, Math.min(span.durationSec, globalTimeRef.current - span.startSec))
+        : localTimeSec;
+      const stops = new Set<number>();
+      for (const m of activeScene.markers ?? []) {
+        if (activeWorkspaceRef.current === 'subtitle' && !timelineShowAllTracks) {
+          if (m.kind === 'subtitle') stops.add(m.timeSec);
+        } else {
+          stops.add(m.timeSec);
+        }
+      }
+      if (activeWorkspaceRef.current !== 'subtitle' || timelineShowAllTracks) {
+        for (const ck of activeScene.cameraKeyframes ?? []) {
+          stops.add(ck.time);
+        }
+        const selectedObj =
+          (selectedShapeId && (activeScene.shapes || []).find((s) => s.id === selectedShapeId)) ||
+          (selectedTextId && (activeScene.textOverlays || []).find((t) => t.id === selectedTextId)) ||
+          (selectedLayerId && activeScene.layers.find((l) => l.id === selectedLayerId));
+        if (selectedObj && 'keyframes' in selectedObj && Array.isArray(selectedObj.keyframes)) {
+          for (const kf of selectedObj.keyframes) {
+            stops.add(kf.time);
+          }
+        }
+      }
+      const sorted = Array.from(stops).sort((a, b) => a - b);
+      if (sorted.length === 0) return;
+      if (direction < 0) {
+        const prev = [...sorted].reverse().find((t) => t < liveLocal - 0.03);
+        if (prev !== undefined) handleScrubLocal(prev);
+      } else {
+        const next = sorted.find((t) => t > liveLocal + 0.03);
+        if (next !== undefined) handleScrubLocal(next);
+      }
+    },
+    [
+      activeScene,
+      localTimeSec,
+      timelineShowAllTracks,
+      selectedShapeId,
+      selectedTextId,
+      selectedLayerId,
+      handleScrubLocal,
+    ]
+  );
+
+  // Pintasan NLE: K = tambah keyframe di playhead, [ / ] = geser playhead ±0.1d (Shift ±1d), Alt + [ / ] = lompat patokan/KF.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.ctrlKey || event.metaKey) return;
       const target = event.target as HTMLElement | null;
       const isInput =
         target?.tagName === 'INPUT' ||
@@ -3629,16 +3932,35 @@ export default function App() {
       ) {
         return;
       }
+      if (event.altKey) {
+        if (event.key === '[' || event.code === 'BracketLeft') {
+          event.preventDefault();
+          handleJumpTimelineStop(-1);
+        } else if (event.key === ']' || event.code === 'BracketRight') {
+          event.preventDefault();
+          handleJumpTimelineStop(1);
+        }
+        return;
+      }
       const key = event.key.toLowerCase();
       if (key === 'k') {
         const targetId = selectedShapeId ?? selectedTextId ?? selectedLayerId;
-        if (!targetId) return;
-        event.preventDefault();
         const span = activeSpanRef.current;
         const liveLocal = span
           ? Math.max(0, Math.min(span.durationSec, globalTimeRef.current - span.startSec))
           : 0;
-        handleUpsertKeyframeAtTime(targetId, {}, liveLocal, true);
+        if (targetId) {
+          event.preventDefault();
+          handleUpsertKeyframeAtTime(targetId, {}, liveLocal, true);
+        } else if (
+          activeTab === 'scene' &&
+          !selectedAudioId &&
+          !selectedGroupId
+        ) {
+          event.preventDefault();
+          handleUpsertCameraKeyframeAtTime({}, liveLocal, true);
+          setOpenAnimationNonce((n) => n + 1);
+        }
       } else if (event.key === '[' || event.key === ']') {
         event.preventDefault();
         const step = event.shiftKey ? 1.0 : 0.1;
@@ -3656,8 +3978,13 @@ export default function App() {
     selectedLayerId,
     selectedTextId,
     selectedShapeId,
+    selectedAudioId,
+    selectedGroupId,
+    activeTab,
     handleUpsertKeyframeAtTime,
+    handleUpsertCameraKeyframeAtTime,
     handleScrubLocal,
+    handleJumpTimelineStop,
     projectModalOpen,
     renderModalOpen,
     importModalOpen,
@@ -3892,6 +4219,130 @@ export default function App() {
     }));
   };
 
+  const handleApplyObjectTransitionsToAll = (
+    scope: 'scene' | 'project',
+    transitionIn?: ObjectTransitionConfig,
+    transitionOut?: ObjectTransitionConfig
+  ) => {
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc, idx) => {
+        if (scope === 'scene' && idx !== activeSceneIndex) return sc;
+        return {
+          ...sc,
+          layers: sc.layers.map((l) => ({
+            ...l,
+            ...(transitionIn ? { transitionIn: { ...transitionIn } } : {}),
+            ...(transitionOut ? { transitionOut: { ...transitionOut } } : {}),
+          })),
+        };
+      }),
+    }));
+  };
+
+  const handleSyncSceneWithTts = (sceneId?: string) => {
+    const targetId = sceneId ?? activeScene?.id;
+    if (!targetId) return;
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc) =>
+        sc.id === targetId
+          ? syncSceneFromWordTimings(sc, {
+              fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+            })
+          : sc
+      ),
+    }));
+  };
+
+  const handleSyncAllScenesWithTts = () => {
+    updateActiveProject((proj) => ({
+      ...proj,
+      scenes: proj.scenes.map((sc) =>
+        syncSceneFromWordTimings(sc, {
+          fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+        })
+      ),
+    }));
+  };
+
+  const handleGenerateVisualForLayer = async (
+    layerId: string,
+    mode: 'ai' | 'free-stock' = 'ai',
+    sceneIdOverride?: string
+  ) => {
+    const projNow = activeProjectRef.current;
+    if (!projNow) return;
+    const targetScene =
+      (sceneIdOverride
+        ? projNow.scenes.find((s) => s.id === sceneIdOverride)
+        : activeScene) ?? projNow.scenes.find((s) => s.layers.some((l) => l.id === layerId));
+    if (!targetScene) return;
+    const targetLayer = targetScene.layers.find((l) => l.id === layerId);
+    if (!targetLayer) return;
+
+    const matchedShot = (targetScene.shots || []).find(
+      (sh) => sh.placeholderLayerId === layerId || targetLayer.name.startsWith(`Shot ${sh.label}`)
+    );
+    const promptSubject =
+      matchedShot?.visualDescription ||
+      matchedShot?.narration ||
+      targetScene.narrationText ||
+      targetScene.title;
+
+    setErrorMessage(null);
+    setBusyMessage(
+      mode === 'free-stock'
+        ? `Mencari gambar gratis untuk ${targetLayer.name}...`
+        : `Membuat visual AI untuk ${targetLayer.name}...`
+    );
+    try {
+      let imageUrl = '';
+      if (mode === 'free-stock') {
+        const free = await searchFreeImageOnServer({ query: promptSubject });
+        imageUrl = free.imageUrl;
+      } else {
+        const aiRes = await generateComicImageOnServer({
+          projectId: projNow.id,
+          sceneId: targetScene.id,
+          narrationText: targetScene.narrationText,
+          customVisualPrompt: promptSubject,
+          stylePrompt: projNow.comicStylePrompt,
+          aspectRatio: projNow.aspectRatio,
+          provider: projNow.aiImageProvider,
+        });
+        imageUrl = aiRes.imageUrl;
+      }
+      if (!imageUrl) throw new Error('Tidak memperoleh gambar.');
+      const wasPlaceholder = isShotPlaceholderSrc(targetLayer.imageSrc);
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) =>
+          sc.id === targetScene.id
+            ? {
+                ...sc,
+                layers: sc.layers.map((l) =>
+                  l.id === layerId
+                    ? {
+                        ...l,
+                        imageSrc: imageUrl,
+                        mediaType: 'image',
+                        visible: true,
+                        fitMode: wasPlaceholder ? 'cover' : l.fitMode,
+                      }
+                    : l
+                ),
+              }
+            : sc
+        ),
+      }));
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Gagal membuat visual shot.');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
   // TTS & Audio Upload handlers
   const handleGenerateTtsForScene = async (sceneId: string) => {
     const targetScene = activeProject.scenes.find((s) => s.id === sceneId);
@@ -3913,23 +4364,30 @@ export default function App() {
 
       updateActiveProject((proj) => ({
         ...proj,
-        scenes: proj.scenes.map((sc) =>
-          sc.id === sceneId
-            ? {
-                ...sc,
-                durationSec: nextDuration,
-                audio: {
-                  src: res.audioUrl,
-                  durationSec: res.durationSec,
-                  volume: 1,
-                  sourceType: 'tts',
-                  provider: res.provider,
-                  voice: res.voice,
-                  wordTimings: res.wordTimings,
-                },
-              }
-            : sc
-        ),
+        scenes: proj.scenes.map((sc) => {
+          if (sc.id !== sceneId) return sc;
+          const updated: ComicScene = {
+            ...sc,
+            durationSec: nextDuration,
+            audio: {
+              src: res.audioUrl,
+              durationSec: res.durationSec,
+              volume: 1,
+              sourceType: 'tts',
+              provider: res.provider,
+              voice: res.voice,
+              wordTimings: res.wordTimings,
+            },
+          };
+          const shouldAutoSync =
+            (Array.isArray(res.wordTimings) && res.wordTimings.length > 0) ||
+            !sc.subtitle?.cues?.length;
+          return shouldAutoSync
+            ? syncSceneFromWordTimings(updated, {
+                fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+              })
+            : updated;
+        }),
       }));
     } catch (err) {
       setErrorMessage(
@@ -3957,18 +4415,33 @@ export default function App() {
         ? Math.max(activeScene.durationSec, Math.ceil((res.durationSec + 0.45) * 10) / 10)
         : activeScene.durationSec;
 
-      updateActiveScene({
-        durationSec: nextDuration,
-        audio: {
-          src: res.audioUrl,
-          durationSec: res.durationSec,
-          volume: 1,
-          sourceType: 'tts',
-          provider: res.provider,
-          voice: res.voice,
-          wordTimings: res.wordTimings,
-        },
-      });
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) => {
+          if (sc.id !== activeScene.id) return sc;
+          const updated: ComicScene = {
+            ...sc,
+            durationSec: nextDuration,
+            audio: {
+              src: res.audioUrl,
+              durationSec: res.durationSec,
+              volume: 1,
+              sourceType: 'tts',
+              provider: res.provider,
+              voice: res.voice,
+              wordTimings: res.wordTimings,
+            },
+          };
+          const shouldAutoSync =
+            (Array.isArray(res.wordTimings) && res.wordTimings.length > 0) ||
+            !sc.subtitle?.cues?.length;
+          return shouldAutoSync
+            ? syncSceneFromWordTimings(updated, {
+                fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+              })
+            : updated;
+        }),
+      }));
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Gagal menghasilkan suara narasi.'
@@ -3978,6 +4451,232 @@ export default function App() {
     }
   };
 
+  const handleBatchGenerateAllTts = async (onlyMissing = true) => {
+    const projNow = activeProjectRef.current;
+    if (!projNow || batchRunning) return;
+    const targets = projNow.scenes.filter((sc) => {
+      if (!sc.narrationText?.trim()) return false;
+      if (onlyMissing && sc.audio?.src) return false;
+      return true;
+    });
+    if (targets.length === 0) {
+      setErrorMessage(
+        onlyMissing
+          ? 'Semua adegan bernarasi sudah memiliki audio.'
+          : 'Tidak ada adegan yang memiliki teks narasi.'
+      );
+      return;
+    }
+
+    batchCancelRef.current = false;
+    setBatchRunning(true);
+    setErrorMessage(null);
+    let doneCount = 0;
+    let failCount = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (batchCancelRef.current) break;
+        const target = targets[i];
+        setBusyMessage(`Membuat suara TTS (${i + 1}/${targets.length}): ${target.title}...`);
+        try {
+          const latestProj = activeProjectRef.current ?? projNow;
+          const res = await generateTtsOnServer({
+            projectId: latestProj.id,
+            sceneId: target.id,
+            text: target.narrationText,
+            provider: latestProj.ttsProvider,
+            voice: latestProj.ttsVoice,
+          });
+          gaplessAudio.invalidateUrl(res.audioUrl);
+          updateActiveProject((proj) => ({
+            ...proj,
+            scenes: proj.scenes.map((sc) => {
+              if (sc.id !== target.id) return sc;
+              const nextDuration = proj.audioSettings.autoFitSceneDuration
+                ? Math.max(sc.durationSec, Math.ceil((res.durationSec + 0.45) * 10) / 10)
+                : sc.durationSec;
+              const updated: ComicScene = {
+                ...sc,
+                durationSec: nextDuration,
+                audio: {
+                  src: res.audioUrl,
+                  durationSec: res.durationSec,
+                  volume: 1,
+                  sourceType: 'tts',
+                  provider: res.provider,
+                  voice: res.voice,
+                  wordTimings: res.wordTimings,
+                },
+              };
+              return syncSceneFromWordTimings(updated, {
+                fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+              });
+            }),
+          }));
+          doneCount += 1;
+        } catch {
+          failCount += 1;
+        }
+      }
+      if (failCount > 0) {
+        setErrorMessage(
+          `Batch TTS selesai: ${doneCount} berhasil, ${failCount} gagal. Periksa koneksi atau panjang teks.`
+        );
+      }
+    } finally {
+      setBatchRunning(false);
+      setBusyMessage(null);
+    }
+  };
+
+  const handleBatchGenerateAllShotVisuals = async (mode: 'ai' | 'free-stock' = 'ai') => {
+    const projNow = activeProjectRef.current;
+    if (!projNow || batchRunning) return;
+
+    type VisualTask = {
+      sceneId: string;
+      sceneTitle: string;
+      layerId: string | null;
+      prompt: string;
+      narration: string;
+    };
+    const tasks: VisualTask[] = [];
+    for (const sc of projNow.scenes) {
+      const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
+      if (phLayers.length > 0) {
+        for (const l of phLayers) {
+          const matchedShot = (sc.shots || []).find(
+            (sh) => sh.placeholderLayerId === l.id || l.name.startsWith(`Shot ${sh.label}`)
+          );
+          tasks.push({
+            sceneId: sc.id,
+            sceneTitle: sc.title,
+            layerId: l.id,
+            prompt: matchedShot?.visualDescription || matchedShot?.narration || sc.narrationText || sc.title,
+            narration: sc.narrationText,
+          });
+        }
+      } else if (sc.layers.length === 0 && (sc.narrationText?.trim() || sc.title?.trim())) {
+        tasks.push({
+          sceneId: sc.id,
+          sceneTitle: sc.title,
+          layerId: null,
+          prompt: sc.narrationText || sc.title,
+          narration: sc.narrationText,
+        });
+      }
+    }
+
+    if (tasks.length === 0) {
+      setErrorMessage('Semua shot & adegan sudah memiliki visual.');
+      return;
+    }
+
+    batchCancelRef.current = false;
+    setBatchRunning(true);
+    setErrorMessage(null);
+    let doneCount = 0;
+    let fallbackCount = 0;
+    let failCount = 0;
+
+    try {
+      for (let i = 0; i < tasks.length; i++) {
+        if (batchCancelRef.current) break;
+        const task = tasks[i];
+        setBusyMessage(
+          mode === 'free-stock'
+            ? `Mencari foto gratis (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
+            : `Membuat visual AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
+        );
+        const latestProj = activeProjectRef.current ?? projNow;
+        let imageUrl = '';
+        if (mode === 'free-stock') {
+          try {
+            const free = await searchFreeImageOnServer({ query: task.prompt });
+            imageUrl = free.imageUrl;
+          } catch {
+            failCount += 1;
+            continue;
+          }
+        } else {
+          try {
+            const aiRes = await generateComicImageOnServer({
+              projectId: latestProj.id,
+              sceneId: task.sceneId,
+              narrationText: task.narration,
+              customVisualPrompt: task.prompt,
+              stylePrompt: latestProj.comicStylePrompt,
+              aspectRatio: latestProj.aspectRatio,
+              provider: latestProj.aiImageProvider,
+            });
+            imageUrl = aiRes.imageUrl;
+          } catch {
+            // Fallback ke foto gratis jika provider AI limit/gagal
+            try {
+              const free = await searchFreeImageOnServer({ query: task.prompt });
+              imageUrl = free.imageUrl;
+              fallbackCount += 1;
+            } catch {
+              failCount += 1;
+              continue;
+            }
+          }
+        }
+
+        if (!imageUrl) {
+          failCount += 1;
+          continue;
+        }
+
+        updateActiveProject((proj) => ({
+          ...proj,
+          scenes: proj.scenes.map((sc) => {
+            if (sc.id !== task.sceneId) return sc;
+            if (task.layerId) {
+              return {
+                ...sc,
+                layers: sc.layers.map((l) =>
+                  l.id === task.layerId
+                    ? {
+                        ...l,
+                        imageSrc: imageUrl,
+                        mediaType: 'image',
+                        visible: true,
+                        fitMode: isShotPlaceholderSrc(l.imageSrc) ? 'cover' : l.fitMode,
+                      }
+                    : l
+                ),
+              };
+            }
+            const newLayer = createDefaultLayer(
+              `batch-layer-${Date.now()}-${i}`,
+              `Visual (${sc.title})`,
+              imageUrl,
+              'cover',
+              'none',
+              'background'
+            );
+            return { ...sc, layers: [newLayer, ...sc.layers] };
+          }),
+        }));
+        doneCount += 1;
+
+        if (mode === 'ai' && i < tasks.length - 1 && !batchCancelRef.current) {
+          await new Promise((r) => setTimeout(r, 900));
+        }
+      }
+
+      if (fallbackCount > 0 || failCount > 0) {
+        setErrorMessage(
+          `Batch visual selesai: ${doneCount} terisi (${fallbackCount} memakai foto gratis cadangan, ${failCount} gagal).`
+        );
+      }
+    } finally {
+      setBatchRunning(false);
+      setBusyMessage(null);
+    }
+  };
 
   const handleUploadSceneVo = async (file: File) => {
     if (!activeScene) return;
@@ -3989,15 +4688,27 @@ export default function App() {
         ? Math.max(activeScene.durationSec, Math.ceil((res.durationSec + 0.45) * 10) / 10)
         : activeScene.durationSec;
 
-      updateActiveScene({
-        durationSec: nextDuration,
-        audio: {
-          src: res.url,
-          durationSec: res.durationSec,
-          volume: 1,
-          sourceType: 'uploaded',
-        },
-      });
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) => {
+          if (sc.id !== activeScene.id) return sc;
+          const updated: ComicScene = {
+            ...sc,
+            durationSec: nextDuration,
+            audio: {
+              src: res.url,
+              durationSec: res.durationSec,
+              volume: 1,
+              sourceType: 'uploaded',
+            },
+          };
+          return !sc.subtitle?.cues?.length
+            ? syncSceneFromWordTimings(updated, {
+                fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+              })
+            : updated;
+        }),
+      }));
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah VO.');
     } finally {
@@ -4358,6 +5069,74 @@ export default function App() {
     setGlobalTimeSec(0);
   };
 
+  const handleCreateFromPlainNarration = async (opts: {
+    title: string;
+    rawText: string;
+    aspectRatio: AspectRatioMode;
+    visualStyle?: string;
+    narrationGender?: 'male' | 'female';
+    autoGenerateTts?: boolean;
+  }) => {
+    await flushPendingSave();
+    const draft = plainNarrationToProject({
+      title: opts.title,
+      rawText: opts.rawText,
+      aspectRatio: opts.aspectRatio,
+      visualStyle: opts.visualStyle,
+      narrationGender: opts.narrationGender,
+      globalSubtitleEnabled: true,
+    });
+    const saved = await createProjectOnServer(draft.title, draft.aspectRatio, draft);
+    setProjects((prev) => [saved, ...prev]);
+    setActiveProjectId(saved.id);
+    setActiveSceneIndex(0);
+    setGlobalTimeSec(0);
+
+    if (!opts.autoGenerateTts) return;
+
+    batchCancelRef.current = false;
+    setBatchRunning(true);
+    const working = structuredClone(saved);
+    try {
+      for (let i = 0; i < working.scenes.length; i++) {
+        if (batchCancelRef.current) break;
+        const sc = working.scenes[i];
+        setBusyMessage(`Membuat suara narasi (${i + 1}/${working.scenes.length})...`);
+        try {
+          const tts = await generateTtsOnServer({
+            projectId: saved.id,
+            sceneId: sc.id,
+            text: sc.narrationText,
+            provider: working.ttsProvider,
+            voice: working.ttsVoice,
+          });
+          gaplessAudio.invalidateUrl(tts.audioUrl);
+          sc.audio = {
+            src: tts.audioUrl,
+            durationSec: tts.durationSec,
+            volume: 1,
+            sourceType: 'tts',
+            provider: tts.provider,
+            voice: tts.voice,
+            wordTimings: tts.wordTimings,
+          };
+          working.scenes[i] = syncSceneFromWordTimings(sc, {
+            fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+          });
+        } catch {
+          // Lanjutkan adegan berikutnya bila TTS gagal sebagian
+        }
+      }
+      const finalized = await saveProjectOnServer(working);
+      setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+    } catch {
+      setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+    } finally {
+      setBatchRunning(false);
+      setBusyMessage(null);
+    }
+  };
+
   const handleCreateAiProject = async (
     topic: string,
     sceneCount: number,
@@ -4372,19 +5151,93 @@ export default function App() {
       sc.narrationText = s.narrationText ?? '';
       sc.subtitle.text = s.comicCaption ?? s.narrationText?.slice(0, 120) ?? '';
       sc.subtitle.titleTag = `ADEGAN ${String(idx + 1).padStart(2, '0')} · ${(sc.yearLocation || 'KRONIK').toUpperCase()}`;
-      // Terapkan saran AI untuk suasana, transisi, kamera, vignette
-      if (typeof s.atmosphere === 'string' && ['none','rain','dust','fog','embers'].includes(s.atmosphere)) {
-        sc.atmosphere = s.atmosphere as any;
+      if (typeof s.atmosphere === 'string') {
+        sc.atmosphere = normalizeAtmosphere(s.atmosphere, 'none');
       }
-      if (s.transition && typeof s.transition === 'object' && typeof s.transition.type === 'string') {
-        sc.transition = s.transition;
-      } else if (typeof s.transition === 'string' && ['fade','slide','zoom','wipe'].includes(s.transition)) {
-        sc.transition = { mode: s.transition as any, durationSec: 0.8 };
+      if (s.transition && typeof s.transition === 'object' && typeof s.transition.mode === 'string') {
+        sc.transition = {
+          mode: normalizeSceneTransitionMode(s.transition.mode, 'dissolve'),
+          durationSec: typeof s.transition.durationSec === 'number' ? s.transition.durationSec : 0.6,
+        };
+      } else if (typeof s.transition === 'string') {
+        sc.transition = { mode: normalizeSceneTransitionMode(s.transition, 'dissolve'), durationSec: 0.6 };
       }
+      if (typeof s.cameraMotionPreset === 'string') sc.cameraMotionPreset = s.cameraMotionPreset as any;
       if (typeof s.cameraSweepX === 'number') sc.cameraSweepX = Math.max(-12, Math.min(12, s.cameraSweepX));
       if (typeof s.cameraSweepY === 'number') sc.cameraSweepY = Math.max(-8, Math.min(8, s.cameraSweepY));
       if (typeof s.vignetteIntensity === 'number') sc.vignetteIntensity = Math.max(0, Math.min(1, s.vignetteIntensity));
-      // Cue subtitle manual dari AI (jika ada)
+
+      // Bangun shots + placeholder layers + cameraKeyframes bila AI mengembalikan shots[]
+      if (Array.isArray(s.shots) && s.shots.length > 0) {
+        const wordCount = Math.max(1, (sc.narrationText || '').split(/\s+/).filter(Boolean).length);
+        sc.durationSec = Math.max(4, Math.round((wordCount / 2.4 + 0.6) * 10) / 10);
+        const totalShotWords = Math.max(
+          1,
+          s.shots.reduce((acc: number, sh: any) => acc + Math.max(1, String(sh?.narration || '').split(/\s+/).filter(Boolean).length), 0)
+        );
+        let cursor = 0;
+        const plans: any[] = [];
+        const layers: SceneLayer[] = [];
+        const markers: SceneMarker[] = [];
+
+        s.shots.forEach((rawShot: any, si: number) => {
+          const isLast = si === s.shots.length - 1;
+          const sw = Math.max(1, String(rawShot?.narration || '').split(/\s+/).filter(Boolean).length);
+          const endSec = isLast
+            ? sc.durationSec
+            : Math.round(Math.min(sc.durationSec - 0.3, cursor + Math.max(1.5, (sc.durationSec * sw) / totalShotWords)) * 100) / 100;
+          const shotNo = String(si + 1).padStart(2, '0');
+          const layerId = `layer-shot-${idx + 1}-${si + 1}`;
+          const accent = BLUEPRINT_MARKER_COLORS[si % BLUEPRINT_MARKER_COLORS.length];
+          plans.push({
+            id: `shot-${idx + 1}-${si + 1}`,
+            label: shotNo,
+            startSec: cursor,
+            endSec,
+            narration: String(rawShot?.narration || ''),
+            visualDescription: String(rawShot?.visualPrompt || s.visualPrompt || ''),
+            visualType: rawShot?.visualType,
+            cameraMovement: rawShot?.cameraMovement,
+            transitionOut: rawShot?.transitionOut,
+            placeholderLayerId: layerId,
+          });
+          layers.push(
+            shotPlaceholderLayer({
+              id: layerId,
+              shotNo,
+              visualLabel: 'Visual AI',
+              description: String(rawShot?.visualPrompt || s.visualPrompt || ''),
+              accent,
+              aspectRatio: ratio,
+              startSec: cursor,
+              endSec,
+              sceneDurationSec: sc.durationSec,
+              transitionIn: si > 0 ? { mode: 'fade', durationSec: 0.25 } : { mode: 'none', durationSec: 0 },
+              transitionOut: !isLast ? objectTransitionForShot(rawShot?.transitionOut) : { mode: 'none', durationSec: 0 },
+            })
+          );
+          if (cursor > 0.05 && cursor < sc.durationSec - 0.05) {
+            markers.push({
+              id: `marker-shot-${idx + 1}-${si + 1}`,
+              timeSec: cursor,
+              label: `Shot ${shotNo}`,
+              color: accent,
+              kind: 'shot',
+            });
+          }
+          cursor = endSec;
+        });
+
+        sc.shots = plans;
+        sc.layers = layers;
+        sc.markers = markers;
+        const kfs = buildCameraKeyframesFromShots(plans, sc.durationSec);
+        if (kfs.length > 0) {
+          sc.cameraKeyframes = kfs;
+          sc.cameraMotionPreset = 'none';
+        }
+      }
+
       if (Array.isArray(s.subtitleCues) && s.subtitleCues.length > 0) {
         const validCues = s.subtitleCues
           .filter((c: any) => c && typeof c.start === 'number' && typeof c.end === 'number' && typeof c.text === 'string')
@@ -4409,10 +5262,10 @@ export default function App() {
     setActiveSceneIndex(0);
     setGlobalTimeSec(0);
 
-    // Perkaya proyek: generate TTS & gambar komik per adegan (best-effort, tidak membatalkan pembuatan).
+    // Perkaya proyek: generate TTS, sinkronisasi word timings, & isi gambar per shot
     const working = structuredClone(saved);
     for (let i = 0; i < working.scenes.length; i++) {
-      const sc = working.scenes[i];
+      let sc = working.scenes[i];
       const draftScene: any = draft.scenes[i] ?? {};
       setBusyMessage(`Menghasilkan narasi suara adegan ${i + 1}/${working.scenes.length}...`);
       try {
@@ -4432,56 +5285,72 @@ export default function App() {
           voice: tts.voice,
           wordTimings: tts.wordTimings,
         };
-        if (tts.durationSec > 0) sc.durationSec = Math.max(sc.durationSec, tts.durationSec);
-        // Buat cue subtitle otomatis dari word timings bila belum ada cue manual.
-        if ((!sc.subtitle.cues || sc.subtitle.cues.length === 0) && Array.isArray(tts.wordTimings) && tts.wordTimings.length > 0) {
-          const words = tts.wordTimings;
-          const cueSize = 6;
-          const cues: Array<{ id: string; start: number; end: number; text: string }> = [];
-          for (let w = 0; w < words.length; w += cueSize) {
-            const chunk = words.slice(w, w + cueSize);
-            cues.push({
-              id: `cue-ai-${sc.id}-${w}`,
-              start: Math.round(chunk[0].start * 10) / 10,
-              end: Math.round(chunk[chunk.length - 1].end * 10) / 10,
-              text: chunk.map((x) => x.word).join(' '),
-            });
-          }
-          if (cues.length > 0) {
-            sc.subtitle.timelineMode = 'manual';
-            sc.subtitle.cues = cues;
-          }
-        }
+        sc = syncSceneFromWordTimings(sc, {
+          fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+        });
+        working.scenes[i] = sc;
       } catch {
         // Abaikan kegagalan TTS; pengguna dapat membuatnya manual.
       }
 
-      setBusyMessage(`Membuat ilustrasi adegan ${i + 1}/${working.scenes.length}...`);
-      try {
-        const img = await generateComicImageOnServer({
-          projectId: saved.id,
-          sceneId: sc.id,
-          narrationText: sc.narrationText,
-          customVisualPrompt: draftScene.visualPrompt,
-          stylePrompt: working.comicStylePrompt,
-          aspectRatio: working.aspectRatio,
-          provider: working.aiImageProvider,
-        });
-        const layerId = `ai-layer-${Date.now()}-${i}`;
-        const isMainBackground = !sc.layers.some(
-          (l: any) => l.layerRole === 'background' || (l.layerRole === undefined && l.fitMode === 'cover')
-        );
-        const newLayer = createDefaultLayer(
-          layerId,
-          `Ilustrasi AI (${sc.title})`,
-          img.imageUrl,
-          isMainBackground ? 'cover' : 'contain',
-          'none',
-          isMainBackground ? 'background' : 'object'
-        );
-        sc.layers = isMainBackground ? [newLayer, ...sc.layers] : [...sc.layers, newLayer];
-      } catch {
-        // Abaikan kegagalan gambar; pengguna dapat membuatnya manual.
+      const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
+      if (phLayers.length > 0) {
+        for (let pi = 0; pi < phLayers.length; pi++) {
+          const ph = phLayers[pi];
+          const shot = (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id);
+          const promptText = shot?.visualDescription || draftScene.visualPrompt || sc.narrationText;
+          setBusyMessage(`Membuat ilustrasi adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`);
+          let imgUrl = '';
+          try {
+            const img = await generateComicImageOnServer({
+              projectId: saved.id,
+              sceneId: sc.id,
+              narrationText: sc.narrationText,
+              customVisualPrompt: promptText,
+              stylePrompt: working.comicStylePrompt,
+              aspectRatio: working.aspectRatio,
+              provider: working.aiImageProvider,
+            });
+            imgUrl = img.imageUrl;
+          } catch {
+            try {
+              const free = await searchFreeImageOnServer({ query: promptText });
+              imgUrl = free.imageUrl;
+            } catch {
+              imgUrl = '';
+            }
+          }
+          if (imgUrl) {
+            sc.layers = sc.layers.map((l) =>
+              l.id === ph.id ? { ...l, imageSrc: imgUrl, mediaType: 'image', visible: true, fitMode: 'cover' } : l
+            );
+          }
+        }
+      } else {
+        setBusyMessage(`Membuat ilustrasi adegan ${i + 1}/${working.scenes.length}...`);
+        try {
+          const img = await generateComicImageOnServer({
+            projectId: saved.id,
+            sceneId: sc.id,
+            narrationText: sc.narrationText,
+            customVisualPrompt: draftScene.visualPrompt,
+            stylePrompt: working.comicStylePrompt,
+            aspectRatio: working.aspectRatio,
+            provider: working.aiImageProvider,
+          });
+          const layerId = `ai-layer-${Date.now()}-${i}`;
+          const newLayer = createDefaultLayer(
+            layerId,
+            `Ilustrasi AI (${sc.title})`,
+            img.imageUrl,
+            'cover',
+            'none',
+            'background'
+          );
+          sc.layers = [newLayer, ...sc.layers];
+        } catch {
+          // Abaikan kegagalan gambar; pengguna dapat membuatnya manual.
+        }
       }
     }
 
@@ -4489,7 +5358,6 @@ export default function App() {
       const finalized = await saveProjectOnServer(working);
       setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
     } catch {
-      // Simpan lokal saja jika gagal.
       setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
     }
     setBusyMessage(null);
@@ -4683,8 +5551,21 @@ export default function App() {
                     sc.subtitle = { ...sc.subtitle, enabled: true, text: String(action.patch.narrationText).slice(0, 180) };
                   }
                   if (typeof action.patch.durationSec === 'number') sc.durationSec = action.patch.durationSec;
-                  if (action.patch.atmosphere) sc.atmosphere = action.patch.atmosphere as any;
-                  if (action.patch.transition) sc.transition = action.patch.transition as any;
+                  if (action.patch.atmosphere) {
+                    sc.atmosphere = normalizeAtmosphere(action.patch.atmosphere, sc.atmosphere);
+                  }
+                  if (action.patch.transition) {
+                    sc.transition = {
+                      mode: normalizeSceneTransitionMode(action.patch.transition, 'dissolve'),
+                      durationSec: resolveSceneTransition(sc.transition).durationSec || 0.6,
+                    };
+                  }
+                  if (typeof action.patch.cameraMotionPreset === 'string') {
+                    sc.cameraMotionPreset = action.patch.cameraMotionPreset as any;
+                  }
+                  if (typeof action.patch.vignetteIntensity === 'number') {
+                    sc.vignetteIntensity = Math.max(0, Math.min(1, action.patch.vignetteIntensity));
+                  }
                 }
               }
               scenes[idx] = sc;
@@ -4693,7 +5574,6 @@ export default function App() {
             break;
           }
           case 'update_all_scenes': {
-            // Aksi massal, mis. "percepat semua adegan jadi 5 detik".
             const patch = action.patch ?? {};
             updateActiveProject((proj) => ({
               ...proj,
@@ -4702,26 +5582,59 @@ export default function App() {
                 if (typeof patch.durationSec === 'number') {
                   next.durationSec = Math.max(1.5, patch.durationSec);
                 }
-                if (patch.atmosphere) next.atmosphere = patch.atmosphere as any;
+                if (patch.atmosphere) {
+                  next.atmosphere = normalizeAtmosphere(patch.atmosphere, sc.atmosphere);
+                }
                 if (patch.transition) {
-                  const raw = String(patch.transition);
-                  const mapped: Record<string, string> = {
-                    fade: 'dissolve',
-                    slide: 'slide-left',
-                    zoom: 'zoom',
-                    wipe: 'slide-right',
-                    'camera-pan': 'camera-pan',
-                    'page-turn': 'page-turn',
-                  };
-                  const mode = (mapped[raw] ?? raw) as any;
                   next.transition = {
-                    mode,
-                    durationSec: resolveSceneTransition(sc.transition).durationSec,
+                    mode: normalizeSceneTransitionMode(patch.transition, 'dissolve'),
+                    durationSec: resolveSceneTransition(sc.transition).durationSec || 0.6,
                   };
+                }
+                if (typeof patch.cameraMotionPreset === 'string') {
+                  next.cameraMotionPreset = patch.cameraMotionPreset as any;
                 }
                 return next;
               }),
             }));
+            break;
+          }
+          case 'set_camera': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              const next = { ...sc };
+              if (action.camera && typeof action.camera === 'object') {
+                const cur = next.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+                next.camera = {
+                  panX: typeof action.camera.panX === 'number' ? action.camera.panX : cur.panX,
+                  panY: typeof action.camera.panY === 'number' ? action.camera.panY : cur.panY,
+                  zoom: typeof action.camera.zoom === 'number' ? action.camera.zoom : cur.zoom,
+                  tilt: typeof action.camera.tilt === 'number' ? action.camera.tilt : cur.tilt,
+                };
+              }
+              if (Array.isArray(action.cameraKeyframes) && action.cameraKeyframes.length > 0) {
+                next.cameraKeyframes = action.cameraKeyframes
+                  .map((k, ki) => ({
+                    id: `cam-kf-ai-${Date.now()}-${ki}`,
+                    time: Math.max(0, typeof k.time === 'number' ? k.time : ki * 2),
+                    panX: typeof k.panX === 'number' ? k.panX : 0,
+                    panY: typeof k.panY === 'number' ? k.panY : 0,
+                    zoom: typeof k.zoom === 'number' ? k.zoom : 1,
+                    tilt: typeof k.tilt === 'number' ? k.tilt : 0,
+                    easing: (k.easing as KeyframeEasing) || 'easeInOut',
+                  }))
+                  .sort((a, b) => a.time - b.time);
+              }
+              if (typeof action.cameraMotionPreset === 'string') {
+                next.cameraMotionPreset = action.cameraMotionPreset as any;
+              }
+              scenes[idx] = next;
+              return { ...proj, scenes };
+            });
             break;
           }
           case 'add_layer': {
@@ -4768,6 +5681,20 @@ export default function App() {
               );
               if (typeof (action as any).visible === 'boolean') newLayer.visible = (action as any).visible;
               if (typeof (action as any).blendMode === 'string') newLayer.blendMode = (action as any).blendMode as any;
+              if (typeof action.visibleFromSec === 'number') newLayer.visibleFromSec = Math.max(0, action.visibleFromSec);
+              if (action.visibleToSec !== undefined) newLayer.visibleToSec = action.visibleToSec;
+              if (action.transitionIn?.mode) {
+                newLayer.transitionIn = {
+                  mode: action.transitionIn.mode as any,
+                  durationSec: typeof action.transitionIn.durationSec === 'number' ? action.transitionIn.durationSec : 0.35,
+                };
+              }
+              if (action.transitionOut?.mode) {
+                newLayer.transitionOut = {
+                  mode: action.transitionOut.mode as any,
+                  durationSec: typeof action.transitionOut.durationSec === 'number' ? action.transitionOut.durationSec : 0.35,
+                };
+              }
               const xVal =
                 typeof (action as any).x === 'number'
                   ? (action as any).x
@@ -4790,7 +5717,7 @@ export default function App() {
                   scale: typeof k.scale === 'number' ? k.scale : (typeof (action as any).scale === 'number' ? (action as any).scale : defaultScale),
                   rotation: typeof k.rotation === 'number' ? k.rotation : (typeof (action as any).rotation === 'number' ? (action as any).rotation : 0),
                   opacity: typeof k.opacity === 'number' ? k.opacity : (typeof (action as any).opacity === 'number' ? (action as any).opacity : 1),
-                  easing: typeof k.easing === 'string' ? k.easing : 'ease-in-out',
+                  easing: typeof k.easing === 'string' ? k.easing : 'easeInOut',
                 }));
               } else {
                 kfs = [{
@@ -4801,7 +5728,7 @@ export default function App() {
                   scale: typeof (action as any).scale === 'number' ? (action as any).scale : defaultScale,
                   rotation: typeof (action as any).rotation === 'number' ? (action as any).rotation : 0,
                   opacity: typeof (action as any).opacity === 'number' ? (action as any).opacity : 1,
-                  easing: 'ease-in-out',
+                  easing: 'easeInOut',
                 }];
               }
               newLayer.keyframes = kfs.sort((a, b) => a.time - b.time);
@@ -4824,12 +5751,25 @@ export default function App() {
                   : sc.layers.findIndex((l) => l.id === action.layerId);
               if (li < 0 || li >= sc.layers.length) return proj;
               const layer = { ...sc.layers[li] };
-              const p = (action.layerPatch || {}) as Record<string, unknown>;
+              const p = (action.layerPatch || {}) as Record<string, any>;
               if (typeof p.name === 'string') layer.name = p.name;
               if (typeof p.visible === 'boolean') layer.visible = p.visible;
               if (p.fitMode === 'cover' || p.fitMode === 'contain') layer.fitMode = p.fitMode as any;
               if (typeof p.motionPreset === 'string') layer.motionPreset = p.motionPreset as any;
-              // Posisi/scale/opacity/rotation diterapkan lewat keyframe agar kanvas ikut berubah
+              if (typeof p.visibleFromSec === 'number') layer.visibleFromSec = Math.max(0, p.visibleFromSec);
+              if (p.visibleToSec !== undefined) layer.visibleToSec = p.visibleToSec;
+              if (p.transitionIn && typeof p.transitionIn === 'object' && p.transitionIn.mode) {
+                layer.transitionIn = {
+                  mode: p.transitionIn.mode,
+                  durationSec: typeof p.transitionIn.durationSec === 'number' ? p.transitionIn.durationSec : 0.35,
+                };
+              }
+              if (p.transitionOut && typeof p.transitionOut === 'object' && p.transitionOut.mode) {
+                layer.transitionOut = {
+                  mode: p.transitionOut.mode,
+                  durationSec: typeof p.transitionOut.durationSec === 'number' ? p.transitionOut.durationSec : 0.35,
+                };
+              }
               const kfPatch: Partial<import('./shared/comicTypes').LayerKeyframe> = {};
               if (typeof p.x === 'number') kfPatch.x = p.x;
               if (typeof p.y === 'number') kfPatch.y = p.y;
@@ -4843,7 +5783,7 @@ export default function App() {
                 if (idxK >= 0) {
                   existing[idxK] = { ...existing[idxK], ...kfPatch };
                 } else {
-                  const base = existing[0] || { id: `kf-${Date.now()}`, time: 0, x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, easing: 'ease-in-out' as const };
+                  const base = existing[0] || { id: `kf-${Date.now()}`, time: 0, x: 50, y: 50, scale: 1, rotation: 0, opacity: 1, easing: 'easeInOut' as const };
                   existing.push({ ...base, id: `kf-ai-${Date.now()}`, time: t, ...kfPatch });
                 }
                 layer.keyframes = existing.sort((a, b) => a.time - b.time);
@@ -5103,6 +6043,167 @@ export default function App() {
             }));
             break;
           }
+          case 'add_text': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              const ov = createDefaultTextOverlay(action.title || 'Teks', action.text || 'Teks Baru');
+              if (typeof action.xPct === 'number') ov.xPct = action.xPct;
+              if (typeof action.yPct === 'number') ov.yPct = action.yPct;
+              if (typeof action.fontSize === 'number') ov.fontSize = action.fontSize;
+              if (typeof action.visibleFromSec === 'number') ov.visibleFromSec = action.visibleFromSec;
+              if (action.visibleToSec !== undefined) ov.visibleToSec = action.visibleToSec;
+              sc.textOverlays = [...(sc.textOverlays || []), ov];
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'update_text': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              sc.textOverlays = (sc.textOverlays || []).map((t) =>
+                action.textId ? (t.id === action.textId ? { ...t, ...(action.patch || {}) } as any : t) : t
+              );
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'delete_text': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            if (!action.textId) break;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              sc.textOverlays = (sc.textOverlays || []).filter((t) => t.id !== action.textId);
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'add_shape': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              const shape: SceneShapeOverlay = {
+                id: `shape-ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                name: action.label || 'Bentuk AI',
+                shape: action.shape || 'rectangle',
+                xPct: typeof action.xPct === 'number' ? action.xPct : 50,
+                yPct: typeof action.yPct === 'number' ? action.yPct : 50,
+                widthPct: typeof action.widthPct === 'number' ? action.widthPct : 32,
+                heightPct: typeof action.heightPct === 'number' ? action.heightPct : 22,
+                rotationDeg: typeof action.rotation === 'number' ? action.rotation : 0,
+                scale: typeof action.scale === 'number' ? action.scale : 1,
+                fillColor: action.fillColor || '#4F46E5',
+                fillOpacity: typeof action.fillOpacity === 'number' ? action.fillOpacity : 0.85,
+                strokeColor: action.strokeColor || '#FFFFFF',
+                strokeWidth: typeof action.strokeWidth === 'number' ? action.strokeWidth : 0,
+                strokeOpacity: typeof action.strokeOpacity === 'number' ? action.strokeOpacity : 1,
+                borderRadius: typeof action.borderRadius === 'number' ? action.borderRadius : 16,
+                ...(typeof action.visibleFromSec === 'number' ? { visibleFromSec: action.visibleFromSec } : {}),
+                ...(action.visibleToSec !== undefined ? { visibleToSec: action.visibleToSec } : {}),
+              };
+              sc.shapes = [...(sc.shapes || []), shape];
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'update_shape': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              sc.shapes = (sc.shapes || []).map((sh) =>
+                sh.id === action.shapeId ? ({ ...sh, ...(action.patch || {}) } as any) : sh
+              );
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'delete_shape': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            if (!action.shapeId) break;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              sc.shapes = (sc.shapes || []).filter((sh) => sh.id !== action.shapeId);
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'add_marker': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              const kind = action.markerKind === 'subtitle' ? 'subtitle' : 'shot';
+              const nextMarker: SceneMarker = {
+                id: `marker-ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                timeSec: Math.max(0, Math.min(sc.durationSec, Number(action.timeSec) || 0)),
+                label: action.label || (kind === 'subtitle' ? 'Patokan Sub' : 'Patokan'),
+                color: action.color || (kind === 'subtitle' ? '#38BDF8' : '#F59E0B'),
+                kind,
+              };
+              sc.markers = [...(sc.markers || []), nextMarker].sort((a, b) => a.timeSec - b.timeSec);
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'delete_marker': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            if (!action.markerId) break;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              sc.markers = (sc.markers || []).filter((m) => m.id !== action.markerId);
+              scenes[idx] = sc;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'sync_subtitles_tts': {
+            if (typeof action.sceneIndex === 'number') {
+              const target = activeProjectRef.current?.scenes[action.sceneIndex];
+              if (target) handleSyncSceneWithTts(target.id);
+            } else {
+              handleSyncAllScenesWithTts();
+            }
+            break;
+          }
+          case 'batch_generate_tts': {
+            await handleBatchGenerateAllTts(action.onlyMissing ?? true);
+            break;
+          }
+          case 'batch_generate_visuals': {
+            await handleBatchGenerateAllShotVisuals(action.visualMode === 'free-stock' ? 'free-stock' : 'ai');
+            break;
+          }
           default:
             break;
         }
@@ -5199,6 +6300,11 @@ export default function App() {
               
               onCollapseSidebar={() => setLeftCollapsed(true)}
               onGenerateTtsForScene={handleGenerateTtsForScene}
+              onBatchGenerateAllTts={handleBatchGenerateAllTts}
+              onBatchGenerateAllVisuals={handleBatchGenerateAllShotVisuals}
+              onSyncAllScenesWithTts={handleSyncAllScenesWithTts}
+              batchRunning={batchRunning}
+              onCancelBatch={() => { batchCancelRef.current = true; }}
               onUpdateProject={(patch) =>
                 updateActiveProject((proj) => ({ ...proj, ...patch }))
               }
@@ -5272,6 +6378,33 @@ export default function App() {
               onUpsertKeyframeAtTime={handleUpsertKeyframeAtTime}
               onUpdateKeyframeTime={handleUpdateKeyframeTime}
               onResetKeyframes={handleResetKeyframes}
+              onSelectKeyframe={setSelectedKeyframeId}
+              onDeleteKeyframe={handleDeleteKeyframe}
+              onUpdateObjectKeyframes={handleUpdateObjectKeyframes}
+              cameraEditMode={cameraEditMode}
+              onToggleCameraEditMode={() => {
+                setCameraEditMode((v) => {
+                  const next = !v;
+                  if (next) {
+                    setMultiSelection([]);
+                    setSelectedLayerId(null);
+                    setSelectedTextId(null);
+                    setSelectedShapeId(null);
+                    setSelectedAudioId(null);
+                    setSelectedGroupId(null);
+                    setActiveTab('scene');
+                    setOpenAnimationNonce((n) => n + 1);
+                  }
+                  return next;
+                });
+              }}
+              selectedCameraKfId={selectedCameraKfId}
+              autoKeyframe={autoKeyframe}
+              onScrubLocal={handleScrubLocal}
+              onSelectCameraKeyframe={setSelectedCameraKfId}
+              onUpsertCameraKeyframe={handleUpsertCameraKeyframeAtTime}
+              onDeleteCameraKeyframe={handleDeleteCameraKeyframe}
+              onClearCameraKeyframes={handleClearCameraKeyframes}
               onUpdateSubtitle={handleUpdateSubtitle}
               onApplySubtitleGlobal={handleApplySubtitleGlobal}
               selectedTextId={selectedTextId}
@@ -5335,6 +6468,9 @@ export default function App() {
               onPreviewTransition={handlePreviewTransition}
               onDuplicateLayer={handleDuplicateLayer}
               onApplyLayerMotionToAll={handleApplyLayerMotionToAll}
+              onApplyObjectTransitionsToAll={handleApplyObjectTransitionsToAll}
+              onGenerateVisualForLayer={handleGenerateVisualForLayer}
+              onSyncSceneWithTts={handleSyncSceneWithTts}
               onGenerateSceneTts={handleGenerateSceneTts}
               onGenerateTtsForScene={handleGenerateTtsForScene}
               onUploadSceneVo={handleUploadSceneVo}
@@ -5360,7 +6496,9 @@ export default function App() {
     (workspace: WorkspacePresetId) => {
       setTimelineFullscreen(false);
       setActiveWorkspace(workspace);
+      setTimelineShowAllTracks(false);
       if (workspace === 'subtitle') {
+        setCameraEditMode(false);
         enterSubtitleWorkspace();
         return;
       }
@@ -5556,6 +6694,7 @@ export default function App() {
       }
       onUpdateSubtitle={handleUpdateSubtitle}
       onApplySubtitleGlobal={handleApplySubtitleGlobal}
+      onSyncSubtitleWithAudio={() => handleSyncSceneWithTts(activeScene?.id)}
       onToggleSafeZones={() => setShowSafeZones((v) => !v)}
       onExportSrt={handleExportSrt}
       onExportVtt={handleExportVtt}
@@ -5567,7 +6706,16 @@ export default function App() {
   const activeSceneEffectiveDuration =
     activeSpan?.durationSec ??
     getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
-  const canAddKeyframeFromTransport = Boolean(selectedShapeId || selectedTextId || selectedLayerId);
+  const isCameraSelected =
+    activeTab === 'scene' &&
+    !selectedLayerId &&
+    !selectedTextId &&
+    !selectedShapeId &&
+    !selectedAudioId &&
+    !selectedGroupId;
+  const canAddKeyframeFromTransport = Boolean(
+    selectedShapeId || selectedTextId || selectedLayerId || isCameraSelected
+  );
 
   const canvasNode = (
           <div
@@ -5631,6 +6779,37 @@ export default function App() {
                   <Frame className="h-3 w-3" />
                   <span className="hidden sm:inline">Safe</span>
                 </button>
+                {activeWorkspace !== 'subtitle' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCameraEditMode((v) => {
+                        const next = !v;
+                        if (next) {
+                          setMultiSelection([]);
+                          setSelectedLayerId(null);
+                          setSelectedTextId(null);
+                          setSelectedShapeId(null);
+                          setSelectedAudioId(null);
+                          setSelectedGroupId(null);
+                          setActiveTab('scene');
+                          setOpenAnimationNonce((n) => n + 1);
+                        }
+                        return next;
+                      });
+                    }}
+                    aria-pressed={cameraEditMode}
+                    title="Mode Kamera Kanvas: seret monitor untuk Pan X/Y dan scroll untuk Zoom"
+                    className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors ${
+                      cameraEditMode
+                        ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                        : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Camera className="h-3 w-3" />
+                    <span className="hidden sm:inline">Kamera</span>
+                  </button>
+                )}
                 <select
                   value={String(stageZoom)}
                   onChange={(e) => {
@@ -5687,6 +6866,8 @@ export default function App() {
                 showGuides={showGuides}
                 showSafeZones={showSafeZones}
                 subtitleFocus={activeWorkspace === 'subtitle'}
+                cameraEditMode={cameraEditMode}
+                onUpdateCameraDirect={handleUpdateCameraDirect}
                 onSelectLayer={(id) => {
                   setMultiSelection([]);
                   setSelectedLayerId(id);
@@ -5867,9 +7048,18 @@ export default function App() {
                         disabled={!canAddKeyframeFromTransport}
                         onClick={() => {
                           const targetId = selectedShapeId ?? selectedTextId ?? selectedLayerId;
-                          if (targetId) handleUpsertKeyframeAtTime(targetId, {}, localTimeSec, true);
+                          if (targetId) {
+                            handleUpsertKeyframeAtTime(targetId, {}, localTimeSec, true);
+                          } else if (isCameraSelected) {
+                            handleUpsertCameraKeyframeAtTime({}, localTimeSec, true);
+                            setOpenAnimationNonce((n) => n + 1);
+                          }
                         }}
-                        title="Tambah keyframe objek terpilih di playhead (K)"
+                        title={
+                          isCameraSelected
+                            ? 'Tambah keyframe kamera di playhead (K)'
+                            : 'Tambah keyframe objek terpilih di playhead (K)'
+                        }
                         className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-amber-300 transition-colors hover:border-amber-500/60 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
                       >
                         <Diamond className="h-3 w-3" />
@@ -5879,12 +7069,21 @@ export default function App() {
                   )}
                   <button
                     type="button"
-                    onClick={() => handleAddMarkerAtTime(localTimeSec)}
-                    title="Tambah patokan waktu di playhead (M)"
+                    onClick={() =>
+                      handleAddMarkerAtTime(
+                        localTimeSec,
+                        activeWorkspace === 'subtitle' ? 'subtitle' : 'shot'
+                      )
+                    }
+                    title={
+                      activeWorkspace === 'subtitle'
+                        ? 'Tambah patokan subtitle di playhead (M / Shift+M)'
+                        : 'Tambah patokan shot di playhead (M)'
+                    }
                     className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 transition-colors hover:border-amber-500/60 hover:text-amber-300 whitespace-nowrap shrink-0"
                   >
                     <Flag className="h-3 w-3" />
-                    <span>+ Patokan</span>
+                    <span>{activeWorkspace === 'subtitle' ? '+ Patokan Sub' : '+ Patokan'}</span>
                   </button>
                 </div>
               )}
@@ -6172,8 +7371,33 @@ export default function App() {
                 onUpdateSubtitleCues={handleUpdateSubtitleCues}
                 markers={activeScene?.markers ?? []}
                 onAddMarkerAtTime={handleAddMarkerAtTime}
+                onAddMarkersBatch={handleAddMarkersBatch}
                 onUpdateMarker={handleUpdateMarker}
                 onDeleteMarker={handleDeleteMarker}
+                onJumpStop={handleJumpTimelineStop}
+                isCameraSelected={isCameraSelected}
+                selectedCameraKfId={selectedCameraKfId}
+                onSelectCamera={() => {
+                  setMultiSelection([]);
+                  setSelectedLayerId(null);
+                  setSelectedTextId(null);
+                  setSelectedShapeId(null);
+                  setSelectedAudioId(null);
+                  setSelectedGroupId(null);
+                  setActiveTab('scene');
+                  setOpenAnimationNonce((n) => n + 1);
+                }}
+                onAddCameraKeyframeAtTime={(timeSec) => {
+                  handleUpsertCameraKeyframeAtTime({}, timeSec, true);
+                  setOpenAnimationNonce((n) => n + 1);
+                }}
+                onUpdateCameraKeyframeTime={handleUpdateCameraKeyframeTime}
+                onSelectCameraKeyframe={(kf) => {
+                  setSelectedCameraKfId(kf.id);
+                  setOpenAnimationNonce((n) => n + 1);
+                }}
+                onDeleteCameraKeyframe={handleDeleteCameraKeyframe}
+                onClearCameraKeyframes={handleClearCameraKeyframes}
                 onUpdateTransitionDuration={handleChangeTransitionDuration}
                 autoKeyframe={autoKeyframe}
                 onToggleAutoKeyframe={() => setAutoKeyframe((v) => !v)}
@@ -6187,7 +7411,25 @@ export default function App() {
                 onAddGroupKeyframeAtTime={handleAddGroupKeyframeAtTime}
                 onUpdateGroupKeyframeTime={handleUpdateGroupKeyframeTime}
                 onDeleteGroupKeyframeAtTime={handleDeleteGroupKeyframeAtTime}
-                subtitleOnly={activeWorkspace === 'subtitle'}
+                subtitleOnly={activeWorkspace === 'subtitle' && !timelineShowAllTracks}
+                workspaceFocusKind={
+                  activeWorkspace === 'subtitle'
+                    ? 'subtitle'
+                    : activeWorkspace === 'animation'
+                      ? 'animation'
+                      : null
+                }
+                focusMode={
+                  timelineShowAllTracks
+                    ? 'all'
+                    : activeWorkspace === 'subtitle'
+                      ? 'subtitle'
+                      : activeWorkspace === 'animation'
+                        ? 'animation'
+                        : 'all'
+                }
+                showAllTracks={timelineShowAllTracks}
+                onToggleShowAllTracks={() => setTimelineShowAllTracks((v) => !v)}
               />
             </div>
           </>
@@ -6722,6 +7964,7 @@ export default function App() {
         onCreateBlankProject={handleCreateBlankProject}
         onCreateTemplateProject={handleCreateTemplateProject}
         onCreateAiProject={handleCreateAiProject}
+        onCreateFromPlainNarration={handleCreateFromPlainNarration}
         onDuplicateProject={handleDuplicateProject}
         onDeleteProject={handleDeleteProject}
         activeProject={activeProject}
@@ -6815,7 +8058,30 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="flex w-full max-w-2xl flex-col rounded-lg border border-[#242938] bg-[#11141C] p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">Import Proyek dari JSON</h2>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportTab('json')}
+                  className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    importTab === 'json'
+                      ? 'bg-[#6366F1] text-white'
+                      : 'bg-[#181C27] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Impor JSON / Blueprint
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportTab('narration')}
+                  className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    importTab === 'narration'
+                      ? 'bg-[#6366F1] text-white'
+                      : 'bg-[#181C27] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Tempel Narasi Polos (1-Klik)
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setImportModalOpen(false)}
@@ -6824,36 +8090,101 @@ export default function App() {
                 ✕
               </button>
             </div>
-            <p className="mb-2 text-xs text-slate-400">
-              Tempel JSON proyek di bawah, atau pilih file .json. Naskah produksi
-              ("scenes" berisi "shots") otomatis diubah menjadi adegan, subtitle, dan patokan waktu.
-            </p>
-            <textarea
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              placeholder="{ ... }"
-              className="mb-3 h-64 w-full resize-none rounded border border-[#242938] bg-[#090B10] p-2 text-xs text-slate-200"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <input
-                ref={importFileRef}
-                type="file"
-                accept="application/json,.json"
-                className="text-xs text-slate-300"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleImportProjectJson(file);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => void importProjectFromText(importText)}
-                className="rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5]"
-              >
-                Import dari Teks
-              </button>
-            </div>
+            {importTab === 'json' ? (
+              <>
+                <p className="mb-2 text-xs text-slate-400">
+                  Tempel JSON proyek di bawah, atau pilih file .json. Naskah produksi
+                  (&quot;scenes&quot; berisi &quot;shots&quot;) otomatis diubah menjadi adegan, shot, kamera, subtitle, dan patokan waktu.
+                </p>
+                <textarea
+                  value={importText}
+                  onChange={(e) => setImportText(e.target.value)}
+                  placeholder="{ ... }"
+                  className="mb-3 h-64 w-full resize-none rounded border border-[#242938] bg-[#090B10] p-2 text-xs text-slate-200"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <input
+                    ref={importFileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="text-xs text-slate-300"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleImportProjectJson(file);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void importProjectFromText(importText)}
+                    className="rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5]"
+                  >
+                    Import dari Teks
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-400">
+                  Tempel teks narasi polos (pisahkan adegan dengan baris kosong/paragraf). Sistem otomatis memecah menjadi multi-adegan, multi-shot, cue subtitle, patokan waktu, dan animasi kamera.
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={narrationImportTitle}
+                    onChange={(e) => setNarrationImportTitle(e.target.value)}
+                    placeholder="Judul proyek (opsional)"
+                    className="sm:col-span-2 rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                  <select
+                    value={narrationImportRatio}
+                    onChange={(e) => setNarrationImportRatio(e.target.value as AspectRatioMode)}
+                    className="rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100"
+                  >
+                    <option value="9:16">9:16 Vertikal</option>
+                    <option value="16:9">16:9 Lanskap</option>
+                  </select>
+                </div>
+                <textarea
+                  value={narrationImportText}
+                  onChange={(e) => setNarrationImportText(e.target.value)}
+                  placeholder={"Paragraf 1...\n\nParagraf 2...\n\nParagraf 3..."}
+                  className="h-52 w-full resize-none rounded border border-[#242938] bg-[#090B10] p-2.5 text-xs leading-relaxed text-slate-200"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={narrationImportAutoTts}
+                      onChange={(e) => setNarrationImportAutoTts(e.target.checked)}
+                      className="rounded border-slate-600 bg-slate-900 text-indigo-500"
+                    />
+                    Langsung buat suara TTS &amp; sinkronkan cue subtitle
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!narrationImportText.trim() || batchRunning}
+                    onClick={async () => {
+                      const rawText = narrationImportText.trim();
+                      if (!rawText) return;
+                      const title = narrationImportTitle.trim() || 'Proyek Narasi Cepat';
+                      setImportModalOpen(false);
+                      setNarrationImportText('');
+                      setNarrationImportTitle('');
+                      await handleCreateFromPlainNarration({
+                        title,
+                        rawText,
+                        aspectRatio: narrationImportRatio,
+                        autoGenerateTts: narrationImportAutoTts,
+                      });
+                    }}
+                    className="rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-40"
+                  >
+                    Buat Proyek dari Narasi
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -11,15 +11,22 @@ import {
   drawAtmosphere,
   type AtmosphereParticle,
 } from '../src/shared/atmosphere.ts';
-import { drawSubtitleCanvas, getSubtitleDisplayDurationSec } from '../src/shared/subtitleLayout.ts';
+import {
+  drawSubtitleCanvas,
+  getSubtitleDisplayDurationSec,
+  hexToRgba,
+  roundedRectPath,
+} from '../src/shared/subtitleLayout.ts';
 import { drawTitleCanvas } from '../src/shared/titleLayout.ts';
 import {
+  evaluateCameraAtTime,
   evaluateKeyframesAtTime,
   evaluateLayerAtTime,
   getEffectiveSceneDuration,
 } from '../src/shared/motionEngine.ts';
 import {
   computeTransitionFrame,
+  evaluateObjectTransitionAtTime,
   resolveSceneTransition,
   type TransitionFrameStyle,
 } from '../src/shared/sceneTransitions.ts';
@@ -561,7 +568,7 @@ async function executeRenderJob(
 
       // Camera rig (matches the stage preview transform). Zoom dinaikkan bila
       // perlu agar geseran kamera tidak membuka celah di tepi frame.
-      const cam = resolveFrameCamera(scene.camera, width, height);
+      const cam = resolveFrameCamera(evaluateCameraAtTime(scene, localT), width, height);
       ctx.translate(width / 2, height / 2);
       ctx.scale(cam.zoom, cam.zoom);
       ctx.rotate((cam.tilt * Math.PI) / 180);
@@ -587,6 +594,14 @@ async function executeRenderJob(
         if (!img) continue;
 
         const tr = evaluateLayerAtTime(layer, scene, localT, item.durationSec);
+        const objTr = evaluateObjectTransitionAtTime({
+          timeSec: localT,
+          visibleFromSec: layer.visibleFromSec,
+          visibleToSec: layer.visibleToSec,
+          sceneDurationSec: item.durationSec,
+          transitionIn: layer.transitionIn,
+          transitionOut: layer.transitionOut,
+        });
         const imgRatio = img.width / img.height;
         const canvasRatio = width / height;
 
@@ -624,12 +639,27 @@ async function executeRenderJob(
         }
 
         ctx.save();
-        ctx.globalAlpha = globalAlpha * tr.opacity;
+        ctx.globalAlpha = globalAlpha * tr.opacity * objTr.opacity;
         ctx.globalCompositeOperation =
           layer.blendMode === 'normal' ? 'source-over' : layer.blendMode;
-        ctx.translate((tr.xPct / 100) * width, (tr.yPct / 100) * height);
+        ctx.translate(
+          ((tr.xPct + objTr.offsetXPct) / 100) * width,
+          ((tr.yPct + objTr.offsetYPct) / 100) * height
+        );
         ctx.rotate((tr.rotationDeg * Math.PI) / 180);
-        ctx.scale(tr.scale, tr.scale);
+        const finalScaleX = tr.scale * objTr.scale * (tr.scaleX ?? 1);
+        const finalScaleY = tr.scale * objTr.scale * (tr.scaleY ?? 1);
+        ctx.scale(finalScaleX, finalScaleY);
+        if (objTr.clipInset) {
+          const [topPct, rightPct, bottomPct, leftPct] = objTr.clipInset;
+          const cw = Math.max(0, drawW * (1 - (leftPct + rightPct) / 100));
+          const ch = Math.max(0, drawH * (1 - (topPct + bottomPct) / 100));
+          const cx = -drawW / 2 + (leftPct / 100) * drawW;
+          const cy = -drawH / 2 + (topPct / 100) * drawH;
+          ctx.beginPath();
+          ctx.rect(cx, cy, cw, ch);
+          ctx.clip();
+        }
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
@@ -671,16 +701,151 @@ async function executeRenderJob(
       ctx.restore();
 
       if (drawOverlays) {
+        // Bentuk dekoratif (di atas layer, di bawah teks)
+        for (const s of scene.shapes || []) {
+          const from = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
+          const to = typeof s.visibleToSec === 'number' ? s.visibleToSec : null;
+          if (localT < from || (to !== null && localT > to)) continue;
+          const shapeKfs = s.keyframes || [];
+          const shapeKf = shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, localT) : null;
+          const objTr = evaluateObjectTransitionAtTime({
+            timeSec: localT,
+            visibleFromSec: s.visibleFromSec,
+            visibleToSec: s.visibleToSec,
+            sceneDurationSec: item.durationSec,
+            transitionIn: s.transitionIn,
+            transitionOut: s.transitionOut,
+          });
+          const cx = (((shapeKf?.xPct ?? s.xPct) + objTr.offsetXPct) / 100) * width;
+          const cy = (((shapeKf?.yPct ?? s.yPct) + objTr.offsetYPct) / 100) * height;
+          const w = (s.widthPct / 100) * width;
+          const h = (s.heightPct / 100) * height;
+          const sc = (s.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale;
+          const rot = ((s.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0)) * (Math.PI / 180);
+          const objAlpha = globalAlpha * (shapeKf?.opacity ?? 1) * objTr.opacity;
+          if (objAlpha <= 0.001) continue;
+
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, objAlpha));
+          ctx.translate(cx, cy);
+          ctx.rotate(rot);
+          ctx.scale(sc, sc);
+          if (objTr.clipInset) {
+            const [topPct, rightPct, bottomPct, leftPct] = objTr.clipInset;
+            const cw = Math.max(0, w * (1 - (leftPct + rightPct) / 100));
+            const ch = Math.max(0, h * (1 - (topPct + bottomPct) / 100));
+            const rx = -w / 2 + (leftPct / 100) * w;
+            const ry = -h / 2 + (topPct / 100) * h;
+            ctx.beginPath();
+            ctx.rect(rx, ry, cw, ch);
+            ctx.clip();
+          }
+
+          const fillAlpha = Math.max(0, Math.min(1, s.fillOpacity ?? 1));
+          const strokeAlpha = Math.max(0, Math.min(1, s.strokeOpacity ?? 1));
+          const sw = Math.max(0, s.strokeWidth || 0) * (shortEdge / 720);
+          const lw = s.shape === 'line' ? Math.max(2 * (shortEdge / 720), sw) : sw;
+
+          if (s.shape === 'rectangle') {
+            const rad = Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
+            if (fillAlpha > 0.001) {
+              ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+              roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
+              ctx.fill();
+            }
+            if (sw > 0 && strokeAlpha > 0.001) {
+              ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+              ctx.lineWidth = sw;
+              roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
+              ctx.stroke();
+            }
+          } else if (s.shape === 'ellipse') {
+            ctx.beginPath();
+            ctx.ellipse(0, 0, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
+            if (fillAlpha > 0.001) {
+              ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+              ctx.fill();
+            }
+            if (sw > 0 && strokeAlpha > 0.001) {
+              ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+              ctx.lineWidth = sw;
+              ctx.stroke();
+            }
+          } else if (s.shape === 'triangle') {
+            ctx.beginPath();
+            ctx.moveTo(0, -h * 0.49);
+            ctx.lineTo(w * 0.49, h * 0.49);
+            ctx.lineTo(-w * 0.49, h * 0.49);
+            ctx.closePath();
+            if (fillAlpha > 0.001) {
+              ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+              ctx.fill();
+            }
+            if (sw > 0 && strokeAlpha > 0.001) {
+              ctx.lineJoin = 'round';
+              ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+              ctx.lineWidth = sw;
+              ctx.stroke();
+            }
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(-w / 2, 0);
+            ctx.lineTo(w / 2, 0);
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+            ctx.lineWidth = lw || 4;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
         // Judul adegan (legacy) — hanya jika belum dimigrasi ke object text
         if (scene.titleCard?.enabled && !(scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
-          const titleKf = scene.titleCard?.keyframes && scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(scene.titleCard.keyframes, localT) : null;
-          const effectiveTitle = titleKf ? ({ ...scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : scene.titleCard;
-          drawTitleCanvas(ctx, effectiveTitle, { width, height }, globalAlpha, titleKf ? { scale: titleKf.scale, rotation: titleKf.rotationDeg, opacity: titleKf.opacity } : undefined);
+          const from = typeof scene.titleCard.visibleFromSec === 'number' ? scene.titleCard.visibleFromSec : 0;
+          const to = typeof scene.titleCard.visibleToSec === 'number' ? scene.titleCard.visibleToSec : null;
+          if (localT >= from && (to === null || localT <= to)) {
+            const titleKf = scene.titleCard?.keyframes && scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(scene.titleCard.keyframes, localT) : null;
+            const objTr = evaluateObjectTransitionAtTime({
+              timeSec: localT,
+              visibleFromSec: scene.titleCard.visibleFromSec,
+              visibleToSec: scene.titleCard.visibleToSec,
+              sceneDurationSec: item.durationSec,
+              transitionIn: scene.titleCard.transitionIn,
+              transitionOut: scene.titleCard.transitionOut,
+            });
+            const effectiveTitle = titleKf ? ({ ...scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : scene.titleCard;
+            drawTitleCanvas(ctx, effectiveTitle, { width, height }, globalAlpha, {
+              scale: (titleKf?.scale ?? 1) * objTr.scale,
+              rotation: titleKf?.rotationDeg ?? 0,
+              opacity: (titleKf?.opacity ?? 1) * objTr.opacity,
+              offsetX: (objTr.offsetXPct / 100) * width,
+              offsetY: (objTr.offsetYPct / 100) * height,
+              clipInset: objTr.clipInset,
+            });
+          }
         }
         (scene.textOverlays || []).forEach((t: any) => {
+          const from = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
+          const to = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
+          if (localT < from || (to !== null && localT > to)) return;
           const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
+          const objTr = evaluateObjectTransitionAtTime({
+            timeSec: localT,
+            visibleFromSec: t.visibleFromSec,
+            visibleToSec: t.visibleToSec,
+            sceneDurationSec: item.durationSec,
+            transitionIn: t.transitionIn,
+            transitionOut: t.transitionOut,
+          });
           const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
-          drawTitleCanvas(ctx, effective, { width, height }, globalAlpha, kf ? { scale: kf.scale, rotation: kf.rotationDeg, opacity: kf.opacity } : undefined);
+          drawTitleCanvas(ctx, effective, { width, height }, globalAlpha, {
+            scale: (kf?.scale ?? 1) * objTr.scale,
+            rotation: kf?.rotationDeg ?? 0,
+            opacity: (kf?.opacity ?? 1) * objTr.opacity,
+            offsetX: (objTr.offsetXPct / 100) * width,
+            offsetY: (objTr.offsetYPct / 100) * height,
+            clipInset: objTr.clipInset,
+          });
         });
 
         // Subtitle — same layout as the editor preview
@@ -701,12 +866,18 @@ async function executeRenderJob(
       item: (typeof timeline)[number],
       localT: number,
       frame: TransitionFrameStyle,
-      drawOverlays = true
+      drawOverlays = true,
+      irisRadiusRatio?: number
     ) => {
       if (frame.opacity <= 0.001) return;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, 0, width, height);
+      if (typeof irisRadiusRatio === 'number') {
+        const maxR = Math.hypot(width / 2, height / 2) * 1.12;
+        ctx.arc(width / 2, height / 2, Math.max(0, maxR * irisRadiusRatio), 0, Math.PI * 2);
+      } else {
+        ctx.rect(0, 0, width, height);
+      }
       ctx.clip();
       ctx.translate(
         width / 2 + frame.translateX * width,
@@ -760,8 +931,14 @@ async function executeRenderJob(
           transition.mode,
           Math.max(0, Math.min(1, localT / transitionDuration))
         );
-        await drawTransitionFrame(prevItem, prevItem.durationSec, frame.outgoing, false);
-        await drawTransitionFrame(currentItem, localT, frame.incoming, false);
+        await drawTransitionFrame(prevItem, prevItem.durationSec, frame.outgoing, true);
+        await drawTransitionFrame(
+          currentItem,
+          localT,
+          frame.incoming,
+          true,
+          frame.irisRadiusRatio
+        );
 
         if (frame.veilOpacity > 0.001) {
           ctx.save();
@@ -770,61 +947,8 @@ async function executeRenderJob(
           ctx.fillRect(0, 0, width, height);
           ctx.restore();
         }
-
-        // Judul & subtitle milik adegan masuk, di luar transformasi transisi
-        // (sama seperti editor yang menempatkannya sebagai overlay absolut).
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, frame.incoming.opacity));
-        if (currentItem.scene.titleCard?.enabled && !(currentItem.scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
-          const titleKf = currentItem.scene.titleCard?.keyframes && currentItem.scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(currentItem.scene.titleCard.keyframes, localT) : null;
-          const effectiveTitle = titleKf ? ({ ...currentItem.scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : currentItem.scene.titleCard;
-          drawTitleCanvas(ctx, effectiveTitle, { width, height }, frame.incoming.opacity, titleKf ? { scale: titleKf.scale, rotation: titleKf.rotationDeg, opacity: titleKf.opacity } : undefined);
-        }
-        (currentItem.scene.textOverlays || []).forEach((t: any) => {
-          const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
-          const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
-          drawTitleCanvas(ctx, effective, { width, height }, frame.incoming.opacity, kf ? { scale: kf.scale, rotation: kf.rotationDeg, opacity: kf.opacity } : undefined);
-        });
-        drawSubtitleCanvas(
-          ctx,
-          currentItem.scene.subtitle,
-          { width, height },
-          frame.incoming.opacity,
-          localT,
-          getSubtitleDisplayDurationSec(
-            currentItem.scene.durationSec,
-            currentItem.scene.audio?.durationSec
-          ),
-          currentItem.scene.narrationText,
-          currentItem.scene.audio?.wordTimings
-        );
-        ctx.restore();
       } else {
-        await drawSceneFrame(currentItem, localT, 1, false);
-        // Judul & subtitle sebagai overlay (tidak ikut kamera).
-        if (currentItem.scene.titleCard?.enabled && !(currentItem.scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
-          const titleKf = currentItem.scene.titleCard?.keyframes && currentItem.scene.titleCard.keyframes.length > 0 ? evaluateKeyframesAtTime(currentItem.scene.titleCard.keyframes, localT) : null;
-          const effectiveTitle = titleKf ? ({ ...currentItem.scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : currentItem.scene.titleCard;
-          drawTitleCanvas(ctx, effectiveTitle, { width, height }, 1, titleKf ? { scale: titleKf.scale, rotation: titleKf.rotationDeg, opacity: titleKf.opacity } : undefined);
-        }
-        (currentItem.scene.textOverlays || []).forEach((t: any) => {
-          const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
-          const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
-          drawTitleCanvas(ctx, effective, { width, height }, 1, kf ? { scale: kf.scale, rotation: kf.rotationDeg, opacity: kf.opacity } : undefined);
-        });
-        drawSubtitleCanvas(
-          ctx,
-          currentItem.scene.subtitle,
-          { width, height },
-          1,
-          localT,
-          getSubtitleDisplayDurationSec(
-            currentItem.scene.durationSec,
-            currentItem.scene.audio?.durationSec
-          ),
-          currentItem.scene.narrationText,
-          currentItem.scene.audio?.wordTimings
-        );
+        await drawSceneFrame(currentItem, localT, 1, true);
       }
 
       const rgba = Buffer.from(ctx.getImageData(0, 0, width, height).data.buffer);

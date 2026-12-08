@@ -33,6 +33,23 @@ export interface SceneTransitionConfig {
   durationSec: number;
 }
 
+export type ObjectTransitionMode =
+  | 'none'
+  | 'fade'
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up'
+  | 'slide-down'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'wipe-left'
+  | 'wipe-right';
+
+export interface ObjectTransitionConfig {
+  mode: ObjectTransitionMode;
+  durationSec: number;
+}
+
 export type AtmosphereType =
   | 'none'
   | 'dust'
@@ -78,6 +95,13 @@ export interface CameraRig {
   tilt: number; // degrees
 }
 
+export interface CameraKeyframe extends CameraRig {
+  id: string;
+  time: number;
+  easing: KeyframeEasing;
+  bezierCp?: [number, number, number, number];
+}
+
 export type LayerMediaType = 'image' | 'video';
 
 export interface SceneLayer {
@@ -92,6 +116,10 @@ export interface SceneLayer {
   visibleFromSec?: number;
   /** Waktu akhir tampil (detik). null/undefined = sampai akhir adegan. */
   visibleToSec?: number | null;
+  /** Transisi masuk saat objek mulai tampil (visibleFromSec). */
+  transitionIn?: ObjectTransitionConfig;
+  /** Transisi keluar sebelum objek selesai tampil (visibleToSec / akhir adegan). */
+  transitionOut?: ObjectTransitionConfig;
   layerRole?: 'background' | 'object';
   fitMode: 'cover' | 'contain';
   motionPreset: LayerMotionPreset;
@@ -110,6 +138,9 @@ export interface TitleConfig {
   visibleFromSec?: number;
   /** Waktu akhir tampil (detik). null/undefined = sampai akhir adegan. */
   visibleToSec?: number | null;
+  /** Transisi masuk & keluar saat teks mulai/selesai tampil. */
+  transitionIn?: ObjectTransitionConfig;
+  transitionOut?: ObjectTransitionConfig;
   kicker: string;
   kickerFontFamily?: 'serif' | 'sans' | 'mono';
   kickerFontSize?: number;
@@ -152,13 +183,15 @@ export interface SceneGroup {
   collapsed?: boolean;
 }
 
-/** Patokan waktu di dalam satu adegan (penanda momentum/beat). */
+/** Patokan waktu di dalam satu adegan (penanda momentum/shot atau potongan subtitle). */
 export interface SceneMarker {
   id: string;
   timeSec: number;
   label: string;
   /** Warna garis patokan dalam format hex. */
   color: string;
+  /** Jenis patokan: 'shot' (default) atau 'subtitle'. */
+  kind?: 'shot' | 'subtitle';
 }
 
 /** Rencana shot dari naskah produksi, disimpan agar deskripsi visual tidak hilang. */
@@ -210,6 +243,8 @@ export interface SceneShapeOverlay {
   keyframes?: LayerKeyframe[];
   visibleFromSec?: number;
   visibleToSec?: number | null;
+  transitionIn?: ObjectTransitionConfig;
+  transitionOut?: ObjectTransitionConfig;
 }
 
 export interface SubtitleConfig {
@@ -288,6 +323,8 @@ export interface ComicScene {
   vignetteIntensity: number;
   colorGrading?: ColorGrading;
   camera?: CameraRig;
+  /** Keyframe animasi kamera virtual (panX, panY, zoom, tilt sepanjang waktu). */
+  cameraKeyframes?: CameraKeyframe[];
   cameraSweepX: number;
   cameraSweepY: number;
   /** Preset gerak kamera Ken Burns level adegan (bukan per objek). */
