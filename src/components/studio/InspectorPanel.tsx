@@ -1921,32 +1921,66 @@ export function InspectorPanel({
                             onAssignObjectToGroup?.('layer', selectedLayer.id, groupId)
                           }
                         />
-                        {onGenerateVisualForLayer && isShotPlaceholderSrc(selectedLayer.imageSrc) && (
-                          <div className="space-y-2 rounded border border-amber-500/30 bg-amber-950/20 p-2.5">
-                            <p className="text-[10px] leading-relaxed text-amber-200">
-                              Layer ini masih berupa placeholder shot otomatis. Isi visualnya langsung dengan 1 klik:
-                            </p>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                disabled={Boolean(busyMessage)}
-                                onClick={() => onGenerateVisualForLayer(selectedLayer.id, 'ai')}
-                                className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-[#4F46E5] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#4338CA] disabled:opacity-40 whitespace-nowrap"
-                              >
-                                <Sparkles className="h-3 w-3" />
-                                <span>Buat Gambar AI Shot Ini</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={Boolean(busyMessage)}
-                                onClick={() => onGenerateVisualForLayer(selectedLayer.id, 'free-stock')}
-                                className="inline-flex flex-1 items-center justify-center rounded border border-[#242938] bg-[#181C27] px-2 py-1.5 text-[10px] font-medium text-slate-200 hover:border-slate-600 disabled:opacity-40 whitespace-nowrap"
-                              >
-                                Cari Foto Gratis
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                        {(() => {
+                          const matchedShot = (scene.shots || []).find(
+                            (sh) =>
+                              sh.placeholderLayerId === selectedLayer.id ||
+                              selectedLayer.name.startsWith(`Shot ${sh.label}`)
+                          );
+                          const isPh = isShotPlaceholderSrc(selectedLayer.imageSrc);
+                          return (
+                            <>
+                              {matchedShot && (matchedShot.visualDescription?.trim() || matchedShot.narration?.trim()) && (
+                                <div className="space-y-1.5 rounded border border-[#242938] bg-[#090B10] p-2.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wide text-indigo-300">
+                                      Arahan Ilustrasi Shot {matchedShot.label}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                                      {matchedShot.startSec.toFixed(1)}–{matchedShot.endSec.toFixed(1)}d
+                                    </span>
+                                  </div>
+                                  {matchedShot.visualDescription?.trim() && (
+                                    <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200">
+                                      {matchedShot.visualDescription.trim()}
+                                    </p>
+                                  )}
+                                  {matchedShot.narration?.trim() && (
+                                    <p className="text-[10px] italic text-slate-400">
+                                      Narasi: &ldquo;{matchedShot.narration.trim()}&rdquo;
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                              {onGenerateVisualForLayer && isPh && (
+                                <div className="space-y-2 rounded border border-amber-500/30 bg-amber-950/20 p-2.5">
+                                  <p className="text-[10px] leading-relaxed text-amber-200">
+                                    Layer ini masih berupa placeholder shot otomatis. Isi visualnya langsung dengan 1 klik atau gunakan Ganti Media:
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyMessage)}
+                                      onClick={() => onGenerateVisualForLayer(selectedLayer.id, 'ai')}
+                                      className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-[#4F46E5] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#4338CA] disabled:opacity-40 whitespace-nowrap"
+                                    >
+                                      <Sparkles className="h-3 w-3" />
+                                      <span>Buat Gambar AI Shot Ini</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyMessage)}
+                                      onClick={() => onGenerateVisualForLayer(selectedLayer.id, 'free-stock')}
+                                      className="inline-flex flex-1 items-center justify-center rounded border border-[#242938] bg-[#181C27] px-2 py-1.5 text-[10px] font-medium text-slate-200 hover:border-slate-600 disabled:opacity-40 whitespace-nowrap"
+                                    >
+                                      Cari Foto Gratis
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </InspectorSection>
 
                       {evalKf && (

@@ -299,12 +299,23 @@ export interface AssistantAction {
     | 'add_marker'
     | 'delete_marker'
     | 'set_subtitle_position'
-    | 'set_title_position';
+    | 'set_title_position'
+    | 'set_shots';
   projectId?: string;
   title?: string;
   topic?: string;
   yearLocation?: string;
   narrationText?: string;
+  visualDescription?: string;
+  shots?: Array<{
+    label?: string;
+    narration?: string;
+    visualDescription?: string;
+    visualPrompt?: string;
+    visualType?: string;
+    cameraMovement?: string;
+    transitionOut?: string;
+  }>;
   aspectRatio?: '9:16' | '16:9';
   sceneCount?: number;
   sceneIndex?: number;
@@ -445,9 +456,10 @@ ATURAN AKSI:
 - Bahasa Indonesia, singkat, jelas.
 - sceneIndex berbasis 0 ("adegan 1" = 0). Default: activeSceneIndex.
 - Jika user minta membuat cerita/adegan baru dengan isi, WAJIB isi narasi, subtitle, dan judulnya.
-- create_project(title/topic/aspectRatio/sceneCount), delete_project, rename_project, update_project.
-- add_scene(sceneCount?, title?, text?, narrationText?, yearLocation?), select_scene, duplicate_scene, delete_scene, move_scene(direction:-1|1).
-- update_scene(sceneIndex?, patch:{title,yearLocation,narrationText,durationSec,atmosphere,transition,cameraMotionPreset,vignetteIntensity}) & update_all_scenes(patch).
+- create_project(title?, topic?, aspectRatio?, sceneCount?) — isi topic jika user meminta cerita/topik tertentu agar dibuatkan naskah multi-adegan, TTS, dan ilustrasi otomatis; isi title saja jika user hanya minta proyek kosong. delete_project, rename_project, update_project.
+- add_scene(sceneCount?, title?, text?, narrationText?, yearLocation?, visualDescription?, shots?), select_scene, duplicate_scene, delete_scene, move_scene(direction:-1|1).
+- update_scene(sceneIndex?, patch:{title,yearLocation,narrationText,durationSec,atmosphere,transition,cameraMotionPreset,vignetteIntensity}, visualDescription?, shots?) & update_all_scenes(patch).
+- set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,visualType?,cameraMovement?,transitionOut?}]) — WAJIB isi setiap kali user meminta rencana shot, daftar ilustrasi yang harus diunggah, atau instruksi visual per shot (tulis visualDescription dalam Bahasa Indonesia secara jelas: subjek utama, latar, komposisi, pencahayaan, dan suasana).
 - set_camera(sceneIndex?, camera:{panX,panY,zoom,tilt}?, cameraKeyframes?:[{time,panX,panY,zoom,tilt,easing}], cameraMotionPreset?) untuk mengatur atau menganimasikan kamera virtual adegan!
 - set_narration(text), set_subtitle(text), set_title(text), update_subtitle(patch), update_title_card(patch), set_subtitle_position, set_title_position.
 - add_layer(sceneIndex?, title?, imageSrc?, topic?, layerRole?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
@@ -472,7 +484,7 @@ ATURAN AKSI:
       async (key) => {
         const ai = createGeminiClient(key);
         return await ai.models.generateContent({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-4-hydrogen',
           contents,
       config: {
         responseMimeType: 'application/json',
@@ -491,6 +503,22 @@ ATURAN AKSI:
                   topic: { type: Type.STRING },
                   yearLocation: { type: Type.STRING },
                   narrationText: { type: Type.STRING },
+                  visualDescription: { type: Type.STRING },
+                  shots: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        label: { type: Type.STRING },
+                        narration: { type: Type.STRING },
+                        visualDescription: { type: Type.STRING },
+                        visualPrompt: { type: Type.STRING },
+                        visualType: { type: Type.STRING },
+                        cameraMovement: { type: Type.STRING },
+                        transitionOut: { type: Type.STRING },
+                      },
+                    },
+                  },
                   aspectRatio: { type: Type.STRING },
                   sceneCount: { type: Type.NUMBER },
                   sceneIndex: { type: Type.NUMBER },
@@ -693,7 +721,7 @@ export async function generateStoryboardFromTopic(params: {
   const response = await withKeyRotation('GEMINI_API_KEY', async (key) => {
     const ai = createGeminiClient(key);
     return await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
+      model: 'gemini-4-hydrogen',
     contents: `Buatlah naskah video narasi / komik bergerak sejarah atau fakta unik dalam Bahasa Indonesia tentang topik berikut: "${params.topic}".
 Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur penceritaan dramatis dan memikat sejak kalimat pertama.
 Untuk setiap adegan berikan:
@@ -701,12 +729,12 @@ Untuk setiap adegan berikan:
 - yearLocation: konteks waktu/tempat singkat
 - narrationText: paragraf narasi suara TTS Bahasa Indonesia (2-3 kalimat natural dan mengalir)
 - comicCaption: teks subtitle pendek untuk ditampilkan di layar (maksimal 22 kata)
-- visualPrompt: deskripsi visual rinci dalam bahasa Inggris untuk ilustrator (tanpa teks atau balon kata)
+- visualPrompt: penjelasan ilustrasi yang harus ditampilkan dalam Bahasa Indonesia yang jelas dan rinci (objek utama, latar belakang, sudut pandang kamera, pencahayaan, dan suasana, tanpa teks atau balon kata) agar editor paham gambar apa yang harus diunggah atau dibuat AI
 - atmosphere: salah satu dari none/dust/pollen/snow/embers/sunbeams/rain
 - transition: salah satu dari none/dissolve/fade-black/slide-left/slide-right/slide-up/zoom/whip-pan-left/whip-pan-right/push-left/push-right/iris/camera-pan/page-turn
 - cameraMotionPreset: salah satu dari none/ken-zoom-in/ken-zoom-out/pan-left/pan-right/pan-up/float/sway
 - vignetteIntensity: angka 0..1
-- shots: array berisi 1-2 shot berurutan dalam adegan ini; tiap shot berisi { narration, visualPrompt, cameraMovement (zoom_in/zoom_out/pan_left/pan_right/pan_up/static), transitionOut (cross_dissolve/smooth_zoom/slide_left/cut) }
+- shots: WAJIB array berisi 1-3 shot berurutan dalam adegan ini; tiap shot berisi { narration, visualPrompt (penjelasan ilustrasi Bahasa Indonesia yang spesifik untuk shot ini agar jelas gambar apa yang harus diunggah), visualType (mis. ilustrasi_sejarah/foto_dokumenter/peta_animasi/rekonstruksi_sinematik), cameraMovement (zoom_in/zoom_out/pan_left/pan_right/pan_up/static), transitionOut (cross_dissolve/smooth_zoom/slide_left/cut) }
 - subtitleCues: array 2-5 cue {start,end,text} dengan waktu dalam detik sesuai durasi adegan, teks cue singkat (<=6 kata per cue)`,
     config: {
       responseMimeType: 'application/json',
@@ -735,6 +763,7 @@ Untuk setiap adegan berikan:
                     properties: {
                       narration: { type: Type.STRING },
                       visualPrompt: { type: Type.STRING },
+                      visualType: { type: Type.STRING },
                       cameraMovement: { type: Type.STRING },
                       transitionOut: { type: Type.STRING },
                     },
@@ -760,6 +789,7 @@ Untuk setiap adegan berikan:
                 'narrationText',
                 'comicCaption',
                 'visualPrompt',
+                'shots',
               ],
             },
           },

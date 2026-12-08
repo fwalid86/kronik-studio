@@ -289,6 +289,20 @@ async function executeRenderJob(
           } catch {
             // Skip unreadable asset gracefully
           }
+        } else if (/^https?:\/\//i.test(layer.imageSrc)) {
+          try {
+            const imgRes = await fetch(layer.imageSrc, {
+              headers: { 'User-Agent': 'KronikStudio/1.0 (comic-studio)' },
+              signal: AbortSignal.timeout(15000),
+            });
+            if (imgRes.ok) {
+              const buf = Buffer.from(await imgRes.arrayBuffer());
+              const img = await loadImage(buf);
+              loadedImages.set(layer.imageSrc, img);
+            }
+          } catch {
+            // Skip unreachable remote asset gracefully
+          }
         }
       }
     }

@@ -13,13 +13,21 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onInsert: (asset: AssetLibraryItem) => void;
+  targetLabel?: string | null;
+  visualOnly?: boolean;
 }
 
 const LAST_FOLDER_KEY = 'kronik-studio:asset-folder';
 const NO_FOLDER = '__none__';
 const ALL_FOLDERS = '__all__';
 
-export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
+export function AssetLibraryModal({
+  isOpen,
+  onClose,
+  onInsert,
+  targetLabel,
+  visualOnly = false,
+}: Props) {
   const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,13 +91,14 @@ export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
 
   if (!isOpen) return null;
 
-  const handleUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const handleUpload = async (fileList: File[] | FileList | null) => {
+    const selected = fileList ? Array.from(fileList) : [];
+    if (selected.length === 0) return;
     setBusy(true);
     setError(null);
     try {
       const targetFolder = folder !== ALL_FOLDERS && folder !== NO_FOLDER ? folder : '';
-      for (const file of Array.from(files)) {
+      for (const file of selected) {
         const created = await uploadAssetToLibrary(file);
         if (targetFolder && created.filename) {
           await updateAssetMetaOnServer(created.filename, { folder: targetFolder });
@@ -151,7 +160,13 @@ export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
           <div>
             <h2 className="font-serif text-xl font-semibold">Pustaka Aset</h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              Cari, kelompokkan ke folder, dan tandai favorit agar aset mudah dipakai ulang.
+              {targetLabel ? (
+                <>
+                  Target sisip: <span className="font-medium text-indigo-300">{targetLabel}</span>
+                </>
+              ) : (
+                'Cari, kelompokkan ke folder, dan tandai favorit agar aset mudah dipakai ulang.'
+              )}
             </p>
           </div>
           <button
@@ -171,11 +186,12 @@ export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
             <input
               type="file"
               multiple
-              accept="image/*,audio/*,video/*"
+              accept={visualOnly ? 'image/*,video/*' : 'image/*,audio/*,video/*'}
               className="hidden"
               onChange={(e) => {
-                void handleUpload(e.target.files);
+                const picked = Array.from(e.target.files ?? []);
                 e.target.value = '';
+                if (picked.length > 0) void handleUpload(picked);
               }}
             />
           </label>
@@ -284,12 +300,18 @@ export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
                   <div className="relative aspect-square bg-slate-950">
                     {isVideoSrc(a.url) ? (
                       <video src={a.url} muted className="h-full w-full object-cover" />
-                    ) : a.url.match(/\.(mp3|wav|ogg|m4a)$/i) ? (
-                      <div className="flex h-full w-full items-center justify-center text-slate-500">
+                    ) : a.url.match(/\.(mp3|wav|ogg|m4a|aac|flac)$/i) ? (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-500">
                         <ImageIcon className="h-8 w-8" />
+                        <span className="text-[10px]">Audio</span>
                       </div>
                     ) : (
-                      <img src={a.url} alt={a.filename} className="h-full w-full object-cover" />
+                      <img
+                        src={a.url}
+                        alt={a.filename}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
                     )}
                     <button
                       type="button"
@@ -340,13 +362,25 @@ export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
                       className="mt-1 w-full rounded border border-slate-800 bg-slate-950 px-1 py-0.5 text-[10px] text-slate-400 placeholder:text-slate-600"
                     />
                     <div className="mt-1.5 flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onInsert(a)}
-                        className="flex-1 rounded bg-[#4F46E5] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]"
-                      >
-                        Sisipkan
-                      </button>
+                      {(() => {
+                        const isAudioFile = /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(a.filename);
+                        const blockedAudio = visualOnly && isAudioFile;
+                        return (
+                          <button
+                            type="button"
+                            disabled={blockedAudio}
+                            onClick={() => onInsert(a)}
+                            title={
+                              blockedAudio
+                                ? 'Slot ini membutuhkan gambar atau video'
+                                : 'Sisipkan aset ini'
+                            }
+                            className="flex-1 rounded bg-[#4F46E5] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3] disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                          >
+                            {blockedAudio ? 'Hanya Visual' : 'Sisipkan'}
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
                         onClick={() => void handleDelete(a.filename)}

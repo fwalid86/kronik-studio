@@ -58,6 +58,17 @@ const app = express();
 app.use(express.json({ limit: '15mb' }));
 
 const ALLOWED_MIME_PREFIXES = ['image/', 'audio/', 'video/'];
+const ALLOWED_MEDIA_EXT_RE =
+  /\.(png|jpe?g|webp|gif|svg|bmp|avif|mp4|webm|mov|m4v|ogv|mp3|wav|ogg|m4a|aac|flac)$/i;
+
+function isAllowedMediaFile(file: Express.Multer.File): boolean {
+  const mime = String(file.mimetype || '').toLowerCase();
+  if (ALLOWED_MIME_PREFIXES.some((p) => mime.startsWith(p))) return true;
+  if (!mime || mime === 'application/octet-stream') {
+    return ALLOWED_MEDIA_EXT_RE.test(file.originalname || '');
+  }
+  return false;
+}
 
 const uploadStorage = multer.diskStorage({
   destination: (req, _file, cb) => {
@@ -80,8 +91,7 @@ const upload = multer({
   storage: uploadStorage,
   limits: { fileSize: 35 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const mime = String(file.mimetype || '').toLowerCase();
-    if (ALLOWED_MIME_PREFIXES.some((p) => mime.startsWith(p))) {
+    if (isAllowedMediaFile(file)) {
       cb(null, true);
     } else {
       cb(new Error('Hanya file gambar (PNG/JPG/WebP), audio (MP3/WAV/OGG/M4A) atau video (MP4/WebM/MOV) yang diizinkan.'));
@@ -103,8 +113,7 @@ const assetUpload = multer({
   storage: assetStorage,
   limits: { fileSize: 35 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const mime = String(file.mimetype || '').toLowerCase();
-    if (ALLOWED_MIME_PREFIXES.some((p) => mime.startsWith(p))) {
+    if (isAllowedMediaFile(file)) {
       cb(null, true);
     } else {
       cb(new Error('Hanya file gambar/audio/video yang diizinkan.'));
@@ -468,7 +477,11 @@ app.delete('/api/tts/cache', (_req, res) => {
 // Cari gambar gratis di internet (Wikimedia Commons) sebagai fallback saat generate AI terkena limit
 app.post('/api/ai/search-free-image', async (req, res) => {
   try {
-    const { query } = req.body as { query?: string };
+    const { query, projectId, sceneId } = req.body as {
+      query?: string;
+      projectId?: string;
+      sceneId?: string;
+    };
     const q = (query || '').trim();
     if (!q) {
       res.status(400).json({ error: 'Query pencarian gambar tidak boleh kosong.' });
@@ -478,12 +491,16 @@ app.post('/api/ai/search-free-image', async (req, res) => {
     const candidatesQuery = [q, words.slice(0, 3).join(' '), words.slice(0, 2).join(' '), words[0]].filter(
       (v, i, a) => v && a.indexOf(v) === i
     );
-    let urls: string[] = [];
+    const rasterUrls: string[] = [];
+    const otherUrls: string[] = [];
     for (const cq of candidatesQuery) {
       const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
         cq
       )}&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime&format=json&origin=*`;
-      const r = await fetch(url);
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'KronikStudio/1.0 (comic-studio)' },
+        signal: AbortSignal.timeout(10000),
+      });
       if (!r.ok) continue;
       const json = (await r.json()) as any;
       const pages = json?.query?.pages || {};
@@ -491,17 +508,61 @@ app.post('/api/ai/search-free-image', async (req, res) => {
         const info = (p as any)?.imageinfo?.[0];
         const mime = String(info?.mime || '').toLowerCase();
         const u = String(info?.url || '');
-        if (u && (mime.startsWith('image/') || /\.(jpe?g|png|gif|webp|svg)$/i.test(u))) {
-          urls.push(u);
+        if (!u) continue;
+        if (
+          mime === 'image/jpeg' ||
+          mime === 'image/png' ||
+          mime === 'image/webp' ||
+          /\.(jpe?g|png|webp)$/i.test(u)
+        ) {
+          rasterUrls.push(u);
+        } else if (mime.startsWith('image/') || /\.(gif|svg)$/i.test(u)) {
+          otherUrls.push(u);
         }
       }
-      if (urls.length > 0) break;
+      if (rasterUrls.length > 0) break;
     }
+    const urls = [...rasterUrls, ...otherUrls];
     if (urls.length === 0) {
       res.status(404).json({ error: 'Tidak ditemukan gambar gratis yang sesuai.' });
       return;
     }
-    res.json({ imageUrl: urls[0], candidates: urls });
+
+    let finalUrl = urls[0];
+    if (projectId) {
+      const safeProject = sanitizeId(projectId);
+      const mediaDir = getProjectMediaDir(safeProject);
+      const safeScene = String(sceneId || 'free').replace(/[^a-zA-Z0-9_-]/g, '') || 'free';
+      for (const candidate of urls.slice(0, 3)) {
+        try {
+          const imgRes = await fetch(candidate, {
+            headers: { 'User-Agent': 'KronikStudio/1.0 (comic-studio)' },
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!imgRes.ok) continue;
+          const contentType = String(imgRes.headers.get('content-type') || '').toLowerCase();
+          if (!contentType.startsWith('image/')) continue;
+          const buf = Buffer.from(await imgRes.arrayBuffer());
+          if (buf.length === 0) continue;
+          const ext = contentType.includes('png')
+            ? '.png'
+            : contentType.includes('webp')
+              ? '.webp'
+              : contentType.includes('svg')
+                ? '.svg'
+                : '.jpg';
+          const filename = `free-${safeScene}-${Date.now()}${ext}`;
+          const filePath = path.resolve(mediaDir, filename);
+          fs.writeFileSync(filePath, buf);
+          finalUrl = `/api/media/${encodeURIComponent(safeProject)}/${encodeURIComponent(filename)}`;
+          break;
+        } catch {
+          // Coba kandidat berikutnya atau gunakan URL asli
+        }
+      }
+    }
+
+    res.json({ imageUrl: finalUrl, candidates: urls });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal mencari gambar gratis.',

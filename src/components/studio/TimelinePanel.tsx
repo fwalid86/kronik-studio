@@ -1124,9 +1124,12 @@ export function TimelinePanel({
     140
   );
 
-  const speechPauseCandidates = useMemo(() => {
+  const { speechPauseCandidates, totalSpeechPauses } = useMemo(() => {
     const words = activeScene?.audio?.wordTimings;
-    if (!words || words.length < 2) return [];
+    if (!words || words.length < 2) {
+      return { speechPauseCandidates: [] as number[], totalSpeechPauses: 0 };
+    }
+    const raw: number[] = [];
     const results: number[] = [];
     for (let i = 1; i < words.length; i++) {
       const prev = words[i - 1];
@@ -1135,14 +1138,15 @@ export function TimelinePanel({
       const endsSentence = /[.!?…]$/.test((prev.word || '').trim());
       if (gap >= 0.28 || (endsSentence && gap >= 0.14)) {
         const mid = roundTime(clamp((prev.end + curr.start) / 2, 0.15, duration - 0.15), 0.01);
-        const dupCandidate = results.some((t) => Math.abs(t - mid) < 0.25);
-        const dupExisting = subtitleMarkers.some((m) => Math.abs(m.timeSec - mid) < 0.25);
-        if (!dupCandidate && !dupExisting) {
-          results.push(mid);
+        if (!raw.some((t) => Math.abs(t - mid) < 0.25)) {
+          raw.push(mid);
+          if (!subtitleMarkers.some((m) => Math.abs(m.timeSec - mid) < 0.25)) {
+            results.push(mid);
+          }
         }
       }
     }
-    return results;
+    return { speechPauseCandidates: results, totalSpeechPauses: raw.length };
   }, [activeScene?.audio?.wordTimings, duration, subtitleMarkers]);
 
   const totalVisibleTracksCount =
@@ -1347,11 +1351,12 @@ export function TimelinePanel({
             )}
             {!isAnimationFocus &&
               showSubtitleMarkerLane &&
-              speechPauseCandidates.length > 0 &&
               (onAddMarkersBatch || onAddMarkerAtTime) && (
                 <button
                   type="button"
+                  disabled={speechPauseCandidates.length === 0}
                   onClick={() => {
+                    if (speechPauseCandidates.length === 0) return;
                     if (onAddMarkersBatch) {
                       onAddMarkersBatch(
                         speechPauseCandidates.map((t) => ({ timeSec: t, kind: 'subtitle' }))
@@ -1360,11 +1365,19 @@ export function TimelinePanel({
                       speechPauseCandidates.forEach((t) => onAddMarkerAtTime?.(t, 'subtitle'));
                     }
                   }}
-                  title={`Deteksi otomatis ${speechPauseCandidates.length} jeda suara TTS menjadi Patokan Sub`}
-                  className="inline-flex h-7 items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25 whitespace-nowrap"
+                  title={
+                    speechPauseCandidates.length > 0
+                      ? `Deteksi otomatis ${speechPauseCandidates.length} jeda suara TTS menjadi Patokan Sub`
+                      : (activeScene?.audio?.wordTimings?.length ?? 0) < 2
+                        ? 'Deteksi jeda otomatis memerlukan audio Edge Neural TTS (timing kata belum tersedia)'
+                        : totalSpeechPauses > 0
+                          ? 'Semua jeda suara TTS sudah ditandai sebagai Patokan Sub'
+                          : 'Tidak ada jeda suara yang terdeteksi pada audio adegan ini'
+                  }
+                  className="inline-flex h-7 items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:border-[#242938] disabled:bg-[#181C27] disabled:text-slate-500 disabled:opacity-60 whitespace-nowrap"
                 >
                   <Sparkles className="h-3 w-3" />
-                  Auto Jeda ({speechPauseCandidates.length})
+                  Auto Jeda{speechPauseCandidates.length > 0 ? ` (${speechPauseCandidates.length})` : ''}
                 </button>
               )}
             {!isSubtitleFocus &&

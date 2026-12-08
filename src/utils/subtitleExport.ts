@@ -101,3 +101,85 @@ export function srtFileName(title: string): string {
     .replace(/^-+|-+$/g, '');
   return `${base || 'kronik'}.srt`;
 }
+
+export interface ParsedSubtitleCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function parseTimestampToSec(raw: string): number | null {
+  const clean = raw.trim().replace(',', '.');
+  const match = clean.match(/^(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/);
+  if (!match) return null;
+  const h = match[1] ? Number(match[1]) : 0;
+  const m = Number(match[2]);
+  const s = Number(match[3]);
+  const msStr = (match[4] || '0').padEnd(3, '0').slice(0, 3);
+  const ms = Number(msStr);
+  if ([h, m, s, ms].some((n) => !Number.isFinite(n))) return null;
+  return h * 3600 + m * 60 + s + ms / 1000;
+}
+
+function stripSubtitleTags(text: string): string {
+  return text
+    .replace(/<[^>]+>/g, '')
+    .replace(/\{\\[^}]+\}/g, '')
+    .trim();
+}
+
+/** Mem-parse konten file .srt atau .vtt menjadi daftar cue berurutan. */
+export function parseSubtitleFile(content: string): ParsedSubtitleCue[] {
+  const normalized = content
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+
+  const blocks = normalized.split(/\n{2,}/);
+  const cues: ParsedSubtitleCue[] = [];
+
+  for (const rawBlock of blocks) {
+    const lines = rawBlock
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    if (lines.length === 0) continue;
+
+    const first = lines[0].trim();
+    if (
+      first.startsWith('WEBVTT') ||
+      first.startsWith('NOTE') ||
+      first.startsWith('STYLE') ||
+      first.startsWith('REGION')
+    ) {
+      continue;
+    }
+
+    const timingIdx = lines.findIndex((l) => l.includes('-->'));
+    if (timingIdx < 0) continue;
+
+    const timingLine = lines[timingIdx];
+    const [leftRaw, rightRaw] = timingLine.split('-->');
+    if (!leftRaw || !rightRaw) continue;
+
+    const start = parseTimestampToSec(leftRaw.trim().split(/\s+/)[0] || '');
+    const end = parseTimestampToSec(rightRaw.trim().split(/\s+/)[0] || '');
+    if (start === null || end === null || end <= start) continue;
+
+    const textLines = lines
+      .slice(timingIdx + 1)
+      .map(stripSubtitleTags)
+      .filter(Boolean);
+    const text = textLines.join(' ').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+
+    cues.push({
+      start: Math.round(start * 1000) / 1000,
+      end: Math.round(Math.max(start + 0.1, end) * 1000) / 1000,
+      text,
+    });
+  }
+
+  return cues.sort((a, b) => a.start - b.start);
+}
+

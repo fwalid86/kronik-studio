@@ -175,7 +175,11 @@ export async function clearTtsCacheOnServer(): Promise<
   return apiJson('/api/tts/cache', { method: 'DELETE' });
 }
 
-export async function searchFreeImageOnServer(params: { query: string }): Promise<{ imageUrl: string; candidates?: string[] }> {
+export async function searchFreeImageOnServer(params: {
+  query: string;
+  projectId?: string;
+  sceneId?: string;
+}): Promise<{ imageUrl: string; candidates?: string[] }> {
   return apiJson('/api/ai/search-free-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -357,6 +361,16 @@ export interface AssistantAction {
   topic?: string;
   yearLocation?: string;
   narrationText?: string;
+  visualDescription?: string;
+  shots?: Array<{
+    label?: string;
+    narration?: string;
+    visualDescription?: string;
+    visualPrompt?: string;
+    visualType?: string;
+    cameraMovement?: string;
+    transitionOut?: string;
+  }>;
   aspectRatio?: '9:16' | '16:9';
   sceneCount?: number;
   sceneIndex?: number;
