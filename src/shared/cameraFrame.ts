@@ -31,7 +31,8 @@ export function coverLayerOverscan(
 ): number {
   const x = Number.isFinite(xPct) ? (xPct as number) : 50;
   const y = Number.isFinite(yPct) ? (yPct as number) : 50;
-  const s = Number.isFinite(scale) && (scale as number) > 0.01 ? (scale as number) : 1;
+  if (Number.isFinite(scale) && (scale as number) <= 0.0005) return 0;
+  const s = Number.isFinite(scale) ? Math.max(0.01, scale as number) : 1;
   // Jarak tepi terjauh dari titik tengah frame, dalam persen (minimal 50).
   const farthest = Math.max(50, x, 100 - x, y, 100 - y);
   return Math.max(1, (2 * farthest) / 100 / s);

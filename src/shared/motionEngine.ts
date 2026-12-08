@@ -318,7 +318,7 @@ export function evaluateLayerAtTime(
   return {
     xPct: kf.xPct + dxPct + cameraDx + animX,
     yPct: kf.yPct + dyPct + cameraDy + animY,
-    scale: Math.max(0.05, kf.scale * dScale * animScale),
+    scale: Math.max(0, kf.scale * dScale * animScale),
     scaleX: kf.scaleX,
     scaleY: kf.scaleY,
     rotationDeg: kf.rotationDeg + dRot,

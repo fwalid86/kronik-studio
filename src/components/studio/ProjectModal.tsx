@@ -34,7 +34,8 @@ interface ProjectModalProps {
   onCreateAiProject: (
     topic: string,
     sceneCount: number,
-    aspectRatio: AspectRatioMode
+    aspectRatio: AspectRatioMode,
+    style?: string
   ) => Promise<void>;
   onCreateFromPlainNarration?: (opts: {
     title: string;
@@ -70,6 +71,7 @@ export function ProjectModal({
   const [newRatio, setNewRatio] = useState<AspectRatioMode>('9:16');
   const [aiTopic, setAiTopic] = useState('');
   const [aiSceneCount, setAiSceneCount] = useState(4);
+  const [aiStyle, setAiStyle] = useState('');
   const [narrationText, setNarrationText] = useState('');
   const [narrationAutoTts, setNarrationAutoTts] = useState(true);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
@@ -194,7 +196,7 @@ export function ProjectModal({
     setErrorMsg(null);
     setBusyMsg('Menulis naskah adegan & membuat proyek...');
     try {
-      await onCreateAiProject(aiTopic.trim(), aiSceneCount, newRatio);
+      await onCreateAiProject(aiTopic.trim(), aiSceneCount, newRatio, aiStyle || undefined);
       setAiTopic('');
       onClose();
     } catch (err) {
@@ -673,22 +675,36 @@ export function ProjectModal({
                 rows={2}
                 value={aiTopic}
                 onChange={(e) => setAiTopic(e.target.value)}
-                placeholder="Topik kisah unik: misal 'Ekspedisi Balon Kutub Utara 1897'..."
+                placeholder="Topik/brief: misal 'Investigasi kasus kronologi ...' atau 'Ekspedisi Balon Kutub Utara 1897'..."
                 className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
               />
 
-              <div className="flex items-center gap-3">
-                <label className="text-xs text-slate-400 whitespace-nowrap">
-                  Jumlah Adegan:
-                </label>
-                <input
-                  type="number"
-                  min={2}
-                  max={8}
-                  value={aiSceneCount}
-                  onChange={(e) => setAiSceneCount(parseInt(e.target.value, 10) || 4)}
-                  className="w-20 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs tabular-nums text-slate-100"
-                />
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-slate-400 whitespace-nowrap">
+                    Adegan:
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={aiSceneCount}
+                    onChange={(e) => setAiSceneCount(parseInt(e.target.value, 10) || 4)}
+                    className="w-20 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs tabular-nums text-slate-100"
+                  />
+                </div>
+                <select
+                  value={aiStyle}
+                  onChange={(e) => setAiStyle(e.target.value)}
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                  aria-label="Gaya video AI"
+                >
+                  <option value="">Gaya: Otomatis dari Topik</option>
+                  <option value="investigative_documentary">Investigasi & Kronologi (Foto Nyata + Data)</option>
+                  <option value="historical_epic">Dokumenter Sejarah Sinematik</option>
+                  <option value="explainer_data">Edukasi & Infografik Data</option>
+                  <option value="comic_drama">Komik & Cerita Dramatis</option>
+                </select>
               </div>
 
               <button

@@ -501,7 +501,7 @@ export function StageViewport({
         const posK = layer.fitMode === 'cover' ? 1 : 100 / 78;
         const xPct = tr.xPct + objTr.offsetXPct;
         const yPct = tr.yPct + objTr.offsetYPct;
-        const scale = tr.scale * overscan * objTr.scale;
+        const scale = Math.max(0, tr.scale * overscan * objTr.scale);
         const opacity = Math.max(0, Math.min(1, tr.opacity * objTr.opacity));
         el.style.left = '0';
         el.style.top = '0';
@@ -551,7 +551,7 @@ export function StageViewport({
         el.style.top = `${layout.boxY}px`;
         const dxPx = (objTr.offsetXPct / 100) * ss.width;
         const dyPx = (objTr.offsetYPct / 100) * ss.height;
-        const scale = Math.max(0.05, (kf?.scale ?? 1) * objTr.scale);
+        const scale = Math.max(0, (kf?.scale ?? 1) * objTr.scale);
         const scaleXRatio = kf?.scaleX ?? 1;
         const scaleYRatio = kf?.scaleY ?? 1;
         const rotation = kf?.rotationDeg ?? 0;
@@ -583,7 +583,7 @@ export function StageViewport({
       if (!layout) return;
       el.style.left = `${layout.boxX}px`;
       el.style.top = `${layout.boxY}px`;
-      const scale = Math.max(0.1, kf?.scale ?? 1);
+      const scale = Math.max(0, kf?.scale ?? 1);
       const scaleXRatio = kf?.scaleX ?? 1;
       const scaleYRatio = kf?.scaleY ?? 1;
       const rotation = kf?.rotationDeg ?? 0;
@@ -615,7 +615,7 @@ export function StageViewport({
         });
         const x = (kf?.xPct ?? s.xPct) + objTr.offsetXPct;
         const y = (kf?.yPct ?? s.yPct) + objTr.offsetYPct;
-        const scale = (s.scale ?? 1) * (kf?.scale ?? 1) * objTr.scale;
+        const scale = Math.max(0, (s.scale ?? 1) * (kf?.scale ?? 1) * objTr.scale);
         const rotation = (s.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
         const opacity = Math.max(0, Math.min(1, (kf?.opacity ?? 1) * objTr.opacity));
         el.style.left = `${x}%`;
@@ -670,7 +670,7 @@ export function StageViewport({
         lastUiSync = now;
       } else if (
         now - lastUiSync >=
-        (scene.subtitle?.wordByWord || (scene.audio?.wordTimings?.length ?? 0) > 0 ? 40 : 100)
+        (scene.subtitle?.enabled || (scene.audio?.wordTimings?.length ?? 0) > 0 ? 25 : 100)
       ) {
         // Subtitle/cue dirender oleh React dan mengikuti waktu lokal, jadi
         // state waktu tetap disinkronkan berkala saat play (tanpa memengaruhi
@@ -1177,7 +1177,7 @@ export function StageViewport({
     const clamp = (v: number, min: number, max: number) =>
       Math.max(min, Math.min(max, round1(v)));
     const clampRatio = (v: number) =>
-      Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
+      Math.max(0, Math.min(10, Math.round(v * 100) / 100));
 
     const rotateLocalPctToStage = (
       localPctX: number,
@@ -1238,7 +1238,7 @@ export function StageViewport({
         dot0 > 16
           ? (vx * v0x + vy * v0y) / dot0
           : Math.hypot(vx, vy) / Math.max(8, fallbackDist);
-      return Math.max(0.1, Math.min(4, raw));
+      return Math.max(0, Math.min(10, raw));
     };
 
     if (resizeTarget) {
@@ -1278,7 +1278,7 @@ export function StageViewport({
             onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
           } else {
             const nextScale = clampRatio(resizeTarget.baseScale * factor);
-            const appliedFactor = nextScale / (resizeTarget.baseScale || 1);
+            const appliedFactor = resizeTarget.baseScale > 0 ? nextScale / resizeTarget.baseScale : 1;
             const shift = centerAnchored
               ? { x: 0, y: 0 }
               : rotateLocalPctToStage(
@@ -1311,7 +1311,7 @@ export function StageViewport({
                 : (sy * localDy) / 2;
           const baseHalf = axis === 'x' ? resizeTarget.baseHalfW : resizeTarget.baseHalfH;
           if (baseHalf > 0) {
-            const factor = Math.max(0.1, Math.min(4, (baseHalf + halfDelta) / baseHalf));
+            const factor = Math.max(0, Math.min(10, (baseHalf + halfDelta) / baseHalf));
             if (
               resizeTarget.groupBase &&
               resizeTarget.groupBase.length > 0 &&
@@ -1335,10 +1335,10 @@ export function StageViewport({
                 ? { x: 0, y: 0 }
                 : rotateLocalPctToStage(
                     axis === 'x'
-                      ? resizeTarget.baseHalfW * (nextRx / (resizeTarget.baseScaleX || 1) - 1) * sx
+                      ? resizeTarget.baseHalfW * (resizeTarget.baseScaleX > 0 ? nextRx / resizeTarget.baseScaleX - 1 : 0) * sx
                       : 0,
                     axis === 'y'
-                      ? resizeTarget.baseHalfH * (nextRy / (resizeTarget.baseScaleY || 1) - 1) * sy
+                      ? resizeTarget.baseHalfH * (resizeTarget.baseScaleY > 0 ? nextRy / resizeTarget.baseScaleY - 1 : 0) * sy
                       : 0,
                     resizeTarget.baseRotation
                   );
@@ -1357,7 +1357,7 @@ export function StageViewport({
         const sx = resizeTarget.sx ?? 1;
         const sy = resizeTarget.sy ?? 1;
         const resizeAxis = resizeTarget.axis ?? 'both';
-        const scaleFactor = Math.max(0.1, resizeTarget.baseScale || 1);
+        const scaleFactor = Math.max(0.05, Number.isFinite(resizeTarget.baseScale) ? resizeTarget.baseScale : 1);
         const { dxPct: localDx, dyPct: localDy } = screenDeltaToLocalPct(
           clientX - resizeTarget.startX,
           clientY - resizeTarget.startY,
@@ -1413,7 +1413,7 @@ export function StageViewport({
           clientY - resizeTarget.startY,
           resizeTarget.baseRotation
         );
-        const visualScaleX = Math.max(0.1, resizeTarget.baseScale * resizeTarget.baseScaleX);
+        const visualScaleX = Math.max(0.05, resizeTarget.baseScale * resizeTarget.baseScaleX);
         const uDx = localDx / visualScaleX;
         const nextW = clamp(
           resizeTarget.baseW + uDx * sx * (altKey ? 2 : 1),
@@ -1471,7 +1471,7 @@ export function StageViewport({
             onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
           } else {
             const nextScale = clampRatio(resizeTarget.baseScale * factor);
-            const appliedFactor = nextScale / (resizeTarget.baseScale || 1);
+            const appliedFactor = resizeTarget.baseScale > 0 ? nextScale / resizeTarget.baseScale : 1;
             const shift = altKey
               ? { x: 0, y: 0 }
               : rotateLocalPctToStage(
@@ -1496,7 +1496,7 @@ export function StageViewport({
           );
           const halfDelta = altKey ? sy * localDy : (sy * localDy) / 2;
           const baseHalf = Math.max(0.5, resizeTarget.baseHalfH);
-          const factor = Math.max(0.1, Math.min(4, (baseHalf + halfDelta) / baseHalf));
+          const factor = Math.max(0, Math.min(10, (baseHalf + halfDelta) / baseHalf));
           if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
             onResizeGroupMembers?.(resizeTarget.groupBase, 1, factor);
           } else {
@@ -1505,7 +1505,7 @@ export function StageViewport({
               ? { x: 0, y: 0 }
               : rotateLocalPctToStage(
                   0,
-                  resizeTarget.baseHalfH * (nextRy / (resizeTarget.baseScaleY || 1) - 1) * sy,
+                  resizeTarget.baseHalfH * (resizeTarget.baseScaleY > 0 ? nextRy / resizeTarget.baseScaleY - 1 : 0) * sy,
                   resizeTarget.baseRotation
                 );
             onResizeTextScaleRatios?.(
@@ -1717,18 +1717,49 @@ export function StageViewport({
               : ''
         }`}
       >
-        {sub.bgOpacity > 0.01 && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{
-              backgroundColor: sub.bgColor,
-              opacity: sub.bgOpacity,
-              borderRadius: `${layout.radiusPx}px`,
-              border: layout.borderPx > 0 ? `${layout.borderPx}px solid ${layout.borderColorCss}` : 'none',
-            }}
-          />
-        )}
+        {(sub.bgOpacity > 0.01 || layout.borderPx > 0) &&
+          (layout.bgStyle === 'line' ? (
+            layout.lineBoxes.map((lb, idx) =>
+              lb.width > 0 && lb.height > 0 ? (
+                <div
+                  key={`line-bg-${idx}`}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute"
+                  style={{
+                    left: `${lb.x - layout.boxX}px`,
+                    top: `${lb.y - layout.boxY}px`,
+                    width: `${lb.width}px`,
+                    height: `${lb.height}px`,
+                    backgroundColor:
+                      sub.bgOpacity > 0.01
+                        ? withAlpha(sub.bgColor || '#0F172A', sub.bgOpacity)
+                        : 'transparent',
+                    borderRadius: `${layout.radiusPx}px`,
+                    border:
+                      layout.borderPx > 0
+                        ? `${layout.borderPx}px solid ${layout.borderColorCss}`
+                        : 'none',
+                  }}
+                />
+              ) : null
+            )
+          ) : (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                backgroundColor:
+                  sub.bgOpacity > 0.01
+                    ? withAlpha(sub.bgColor || '#0F172A', sub.bgOpacity)
+                    : 'transparent',
+                borderRadius: `${layout.radiusPx}px`,
+                border:
+                  layout.borderPx > 0
+                    ? `${layout.borderPx}px solid ${layout.borderColorCss}`
+                    : 'none',
+              }}
+            />
+          ))}
 
         <div
           className="relative z-10"
@@ -1816,7 +1847,7 @@ export function StageViewport({
   const renderTitle = (sc: ComicScene, interactive: boolean, layout: TitleLayout, kf: any) => {
     const title = sc.titleCard;
     if (!title) return null;
-    const scale = Math.max(0.1, kf?.scale ?? 1);
+    const scale = Math.max(0, kf?.scale ?? 1);
     const scaleXRatio = kf?.scaleX ?? 1;
     const scaleYRatio = kf?.scaleY ?? 1;
     const rotation = kf?.rotationDeg ?? 0;
@@ -1993,7 +2024,7 @@ export function StageViewport({
     });
     const dxPx = (objTr.offsetXPct / 100) * Math.max(1, stageSize.width);
     const dyPx = (objTr.offsetYPct / 100) * Math.max(1, stageSize.height);
-    const scale = Math.max(0.05, (kf?.scale ?? 1) * objTr.scale);
+    const scale = Math.max(0, (kf?.scale ?? 1) * objTr.scale);
     const scaleXRatio = kf?.scaleX ?? 1;
     const scaleYRatio = kf?.scaleY ?? 1;
     const rotation = kf?.rotationDeg ?? 0;
@@ -2191,7 +2222,7 @@ export function StageViewport({
     });
     const shapeX = (shapeKf?.xPct ?? shape.xPct) + objTr.offsetXPct;
     const shapeY = (shapeKf?.yPct ?? shape.yPct) + objTr.offsetYPct;
-    const shapeScale = (shape.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale;
+    const shapeScale = Math.max(0, (shape.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale);
     const shapeRotation = (shape.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0);
     const shapeOpacity = Math.max(0, Math.min(1, (shapeKf?.opacity ?? 1) * objTr.opacity));
     const clipPathStr = objTr.clipInset
@@ -2853,7 +2884,7 @@ export function StageViewport({
             const kf = kfs.length > 0 ? evaluateKeyframesAtTime(kfs, localTimeSec) : null;
             const shapeX = kf?.xPct ?? shape.xPct;
             const shapeY = kf?.yPct ?? shape.yPct;
-            const shapeScale = (shape.scale ?? 1) * (kf?.scale ?? 1);
+            const shapeScale = Math.max(0, (shape.scale ?? 1) * (kf?.scale ?? 1));
             const shapeRotation = (shape.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
             const halfW = (shape.widthPct * shapeScale) / 2;
             const halfH = (shape.heightPct * shapeScale) / 2;
@@ -2909,7 +2940,7 @@ export function StageViewport({
                 : textObj;
               const layout = layoutTitleCard(effective, stageSize, measureTextBrowser);
               if (!layout) continue;
-              const scale = Math.max(0.1, kf?.scale ?? 1);
+              const scale = Math.max(0, kf?.scale ?? 1);
               const scaleXRatio = kf?.scaleX ?? 1;
               const scaleYRatio = kf?.scaleY ?? 1;
               const rotation = kf?.rotationDeg ?? 0;

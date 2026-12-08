@@ -1,13 +1,20 @@
 import type {
   AtmosphereType,
   CameraKeyframe,
+  ColorGrading,
   ComicProject,
   ComicScene,
+  KeyframeEasing,
+  LayerKeyframe,
   LayerMotionPreset,
   ObjectTransitionConfig,
+  ObjectTransitionMode,
   SceneLayer,
   SceneMarker,
+  SceneShapeKind,
+  SceneShapeOverlay,
   SceneShotPlan,
+  SceneTextOverlay,
   SceneTransitionMode,
   SubtitleConfig,
 } from './comicTypes.ts';
@@ -24,6 +31,138 @@ export interface BlueprintSubtitleLine {
   end?: string | number;
 }
 
+export interface BlueprintKeyframeInput {
+  time?: string | number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  scaleX?: number;
+  scaleY?: number;
+  scale_x?: number;
+  scale_y?: number;
+  rotation?: number;
+  opacity?: number;
+  easing?: string;
+  animation?: LayerKeyframe['animation'];
+}
+
+export interface BlueprintCameraKeyframeInput {
+  time?: string | number;
+  panX?: number;
+  panY?: number;
+  pan_x?: number;
+  pan_y?: number;
+  zoom?: number;
+  tilt?: number;
+  easing?: string;
+}
+
+export interface BlueprintTextOverlayInput {
+  name?: string;
+  kicker?: string;
+  text?: string;
+  xPct?: number;
+  yPct?: number;
+  x_pct?: number;
+  y_pct?: number;
+  widthPct?: number;
+  width_pct?: number;
+  fontSize?: number;
+  font_size?: number;
+  fontFamily?: 'serif' | 'sans' | 'mono';
+  font_family?: 'serif' | 'sans' | 'mono';
+  textAlign?: 'left' | 'center' | 'right';
+  text_align?: 'left' | 'center' | 'right';
+  textColor?: string;
+  text_color?: string;
+  accentColor?: string;
+  accent_color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  bgColor?: string;
+  bg_color?: string;
+  bgOpacity?: number;
+  bg_opacity?: number;
+  borderColor?: string;
+  border_color?: string;
+  borderWidth?: number;
+  border_width?: number;
+  borderRadius?: number;
+  border_radius?: number;
+  start?: string | number;
+  end?: string | number;
+  visible_from_sec?: number;
+  visible_to_sec?: number | null;
+  shot_id?: string | number;
+  cue_index?: number;
+  transition_in?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  transition_out?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  keyframes?: BlueprintKeyframeInput[];
+}
+
+export interface BlueprintShapeInput {
+  name?: string;
+  shape?: SceneShapeKind;
+  xPct?: number;
+  yPct?: number;
+  x_pct?: number;
+  y_pct?: number;
+  widthPct?: number;
+  heightPct?: number;
+  width_pct?: number;
+  height_pct?: number;
+  rotationDeg?: number;
+  rotation_deg?: number;
+  scale?: number;
+  fillColor?: string;
+  fill_color?: string;
+  fillOpacity?: number;
+  fill_opacity?: number;
+  strokeColor?: string;
+  stroke_color?: string;
+  strokeWidth?: number;
+  stroke_width?: number;
+  strokeOpacity?: number;
+  stroke_opacity?: number;
+  borderRadius?: number;
+  border_radius?: number;
+  start?: string | number;
+  end?: string | number;
+  visible_from_sec?: number;
+  visible_to_sec?: number | null;
+  shot_id?: string | number;
+  cue_index?: number;
+  transition_in?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  transition_out?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  keyframes?: BlueprintKeyframeInput[];
+}
+
+export interface BlueprintOverlayLayerInput {
+  name?: string;
+  visual_description?: string;
+  visual_type?: string;
+  image_src?: string;
+  layer_role?: 'background' | 'object';
+  fit_mode?: 'cover' | 'contain';
+  motion_preset?: string;
+  motion_intensity?: number;
+  blend_mode?: 'normal' | 'multiply' | 'screen' | 'overlay';
+  x?: number;
+  y?: number;
+  scale?: number;
+  rotation?: number;
+  opacity?: number;
+  start?: string | number;
+  end?: string | number;
+  visible_from_sec?: number;
+  visible_to_sec?: number | null;
+  shot_id?: string | number;
+  cue_index?: number;
+  transition_in?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  transition_out?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  keyframes?: BlueprintKeyframeInput[];
+}
+
 export interface BlueprintShot {
   shot_id?: string | number;
   start?: string | number;
@@ -33,38 +172,66 @@ export interface BlueprintShot {
   visual_description?: string;
   visual_type?: string;
   camera_movement?: string;
-  transition_out?: string;
+  motion_preset?: string;
+  motion_intensity?: number;
+  fit_mode?: 'cover' | 'contain';
+  blend_mode?: 'normal' | 'multiply' | 'screen' | 'overlay';
+  transition_in?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  transition_out?: string | { mode?: string; durationSec?: number; duration_sec?: number };
+  keyframes?: BlueprintKeyframeInput[];
   subtitles?: BlueprintSubtitleLine[];
   cue_indexes?: number[];
+  text_overlays?: BlueprintTextOverlayInput[];
+  shapes?: BlueprintShapeInput[];
+  overlay_objects?: BlueprintOverlayLayerInput[];
 }
 
 export interface BlueprintScene {
   scene_id?: string | number;
   scene_title?: string;
+  year_location?: string;
   start?: string | number;
   end?: string | number;
   duration?: number;
   purpose?: string;
   atmosphere?: string;
   transition?: string;
+  vignette?: number;
+  color_grading?: Partial<ColorGrading>;
+  camera_motion_preset?: string;
+  camera_keyframes?: BlueprintCameraKeyframeInput[];
   subtitle_cues?: BlueprintSubtitleLine[];
   shots?: BlueprintShot[];
+  text_overlays?: BlueprintTextOverlayInput[];
+  shapes?: BlueprintShapeInput[];
+  overlay_objects?: BlueprintOverlayLayerInput[];
 }
 
 export interface BlueprintSubtitleSettings {
   max_words_per_segment?: number;
   max_lines?: number;
   font_style?: string;
-  font_size?: string;
+  font_size?: string | number;
   text_alignment?: string;
   text_color?: string;
   background?: string;
+  bg_style?: 'box' | 'line';
+  bg_color?: string;
+  bg_opacity?: number;
+  word_by_word?: boolean;
+  active_word_color?: string;
+  y_pct?: number;
+  border_enabled?: boolean;
+  border_color?: string;
+  border_width?: number;
+  border_radius?: number;
 }
 
 export interface StoryBlueprint {
   project?: {
     title?: string;
     category?: string;
+    style_preset?: string;
     language?: string;
     aspect_ratio?: string;
     visual_style?: string;
@@ -89,6 +256,13 @@ const VISUAL_TYPE_LABELS: Record<string, string> = {
   animated_historical_map: 'Peta sejarah animasi',
   historical_illustration_and_map: 'Ilustrasi & peta',
   historical_illustration: 'Ilustrasi sejarah',
+  ai_illustration: 'Ilustrasi AI',
+  data_infographic: 'Infografik data',
+  timeline_graphic: 'Grafik kronologi',
+  document_scan: 'Dokumen & berkas',
+  real_photo: 'Foto nyata',
+  evidence_photo: 'Foto bukti',
+  news_photo: 'Foto berita',
   archival_photography: 'Foto arsip',
   archival_photography_or_reconstruction: 'Arsip / rekonstruksi',
   archival_documentary: 'Arsip dokumenter',
@@ -97,6 +271,31 @@ const VISUAL_TYPE_LABELS: Record<string, string> = {
   cinematic_photography: 'Sinematik',
   cinematic_documentary: 'Dokumenter sinematik',
 };
+
+/** Mengenali apakah visualType shot sebaiknya diisi foto nyata/arsip daripada ilustrasi AI. */
+export function isRealPhotoVisualType(visualType?: string | null): boolean {
+  const raw = cleanText(visualType).toLowerCase();
+  if (!raw) return false;
+  return (
+    raw === 'real_photo' ||
+    raw === 'evidence_photo' ||
+    raw === 'news_photo' ||
+    raw === 'press_photo' ||
+    raw === 'portrait_photo' ||
+    raw === 'stock_photo' ||
+    raw === 'documentary_photography' ||
+    raw === 'archival_photography' ||
+    raw === 'archival_documentary' ||
+    raw === 'foto_dokumenter' ||
+    raw === 'foto_arsip' ||
+    raw === 'foto_nyata' ||
+    raw.includes('archival_photo') ||
+    raw.includes('documentary_photo') ||
+    raw.includes('real_photo') ||
+    raw.includes('foto_nyata') ||
+    raw.includes('foto_arsip')
+  );
+}
 
 export function isShotPlaceholderSrc(src?: string | null): boolean {
   if (typeof src !== 'string' || !src.startsWith('data:image/svg+xml')) return false;
@@ -257,8 +456,9 @@ export function blueprintToProject(blueprint: StoryBlueprint): ComicProject {
     id: `proj-naskah-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: cleanText(projectMeta.title) || 'Naskah Impor',
     subtitle:
-      [cleanText(projectMeta.category), cleanText(projectMeta.visual_style)].filter(Boolean).join(' · ') ||
-      'Naskah impor',
+      [cleanText(projectMeta.category), cleanText(projectMeta.style_preset), cleanText(projectMeta.visual_style)]
+        .filter(Boolean)
+        .join(' · ') || 'Naskah impor',
     aspectRatio: projectMeta.aspect_ratio === '16:9' ? '16:9' : '9:16',
     globalSubtitleEnabled: true,
     ttsProvider: 'edge-tts',
@@ -338,14 +538,44 @@ export function ensureShotPlaceholders(project: ComicProject): ComicProject {
 }
 
 export function objectTransitionForShot(transitionOut: unknown): ObjectTransitionConfig {
+  if (transitionOut && typeof transitionOut === 'object') {
+    const obj = transitionOut as { mode?: unknown; durationSec?: unknown; duration_sec?: unknown };
+    const sub = objectTransitionForShot(obj.mode);
+    const dur =
+      typeof obj.durationSec === 'number'
+        ? obj.durationSec
+        : typeof obj.duration_sec === 'number'
+          ? obj.duration_sec
+          : sub.durationSec;
+    return { mode: sub.mode, durationSec: clamp(dur, 0, 3) };
+  }
   const value = cleanText(transitionOut).toLowerCase().replace(/_/g, '-');
   if (!value || value === 'end' || value === 'none') {
     return { mode: 'none', durationSec: 0 };
   }
+  const VALID_OBJECT_MODES = new Set<ObjectTransitionMode>([
+    'none',
+    'fade',
+    'slide-left',
+    'slide-right',
+    'slide-up',
+    'slide-down',
+    'zoom-in',
+    'zoom-out',
+    'wipe-left',
+    'wipe-right',
+  ]);
+  if (VALID_OBJECT_MODES.has(value as ObjectTransitionMode)) {
+    return { mode: value as ObjectTransitionMode, durationSec: 0.35 };
+  }
+  if (value.includes('zoom-out')) return { mode: 'zoom-out', durationSec: 0.35 };
   if (value.includes('zoom')) return { mode: 'zoom-in', durationSec: 0.35 };
+  if (value.includes('wipe-left')) return { mode: 'wipe-left', durationSec: 0.35 };
   if (value.includes('slide-right') || value.includes('wipe-right')) {
     return { mode: 'wipe-right', durationSec: 0.35 };
   }
+  if (value.includes('slide-up')) return { mode: 'slide-up', durationSec: 0.35 };
+  if (value.includes('slide-down')) return { mode: 'slide-down', durationSec: 0.35 };
   if (value.includes('slide') || value.includes('push') || value.includes('whip')) {
     return { mode: 'slide-left', durationSec: 0.35 };
   }
@@ -456,11 +686,36 @@ export function shotPlaceholderLayer(opts: {
   transitionIn?: ObjectTransitionConfig;
   transitionOut?: ObjectTransitionConfig;
   motionPreset?: LayerMotionPreset;
+  motionIntensity?: number;
+  layerRole?: 'background' | 'object';
+  fitMode?: 'cover' | 'contain';
+  blendMode?: SceneLayer['blendMode'];
+  keyframes?: LayerKeyframe[];
+  nameOverride?: string;
 }): SceneLayer {
   const startSec = round2(Math.max(0, opts.startSec));
+  const role = opts.layerRole ?? 'object';
+  const fit = opts.fitMode ?? 'contain';
+  const kfs =
+    Array.isArray(opts.keyframes) && opts.keyframes.length > 0
+      ? opts.keyframes
+      : [
+          {
+            id: `${opts.id}-kf-0`,
+            time: 0,
+            x: 50,
+            y: 50,
+            scale: 1,
+            rotation: 0,
+            opacity: 1,
+            easing: 'easeInOut' as const,
+          },
+        ];
   return {
     id: opts.id,
-    name: `Shot ${opts.shotNo}${opts.visualLabel ? ` · ${opts.visualLabel}` : ''}`.slice(0, 60),
+    name:
+      opts.nameOverride ||
+      `Shot ${opts.shotNo}${opts.visualLabel ? ` · ${opts.visualLabel}` : ''}`.slice(0, 60),
     imageSrc: shotPlaceholderImage({
       shotNo: opts.shotNo,
       label: opts.visualLabel || 'Objek gambar',
@@ -470,28 +725,331 @@ export function shotPlaceholderLayer(opts: {
     }),
     mediaType: 'image',
     visible: true,
-    layerRole: 'object',
-    fitMode: 'contain',
+    layerRole: role,
+    fitMode: fit,
     motionPreset: opts.motionPreset ?? 'none',
-    motionIntensity: 1,
-    blendMode: 'normal',
+    motionIntensity: typeof opts.motionIntensity === 'number' ? clamp(opts.motionIntensity, 0, 3) : 1,
+    blendMode: opts.blendMode ?? 'normal',
     visibleFromSec: startSec,
     visibleToSec:
       opts.endSec >= opts.sceneDurationSec - 0.02 ? null : round2(Math.max(startSec, opts.endSec)),
     ...(opts.transitionIn ? { transitionIn: opts.transitionIn } : {}),
     ...(opts.transitionOut ? { transitionOut: opts.transitionOut } : {}),
-    keyframes: [
-      {
-        id: `${opts.id}-kf-0`,
-        time: 0,
-        x: 50,
-        y: 50,
-        scale: 1,
-        rotation: 0,
-        opacity: 1,
-        easing: 'easeInOut',
-      },
-    ],
+    keyframes: kfs,
+  };
+}
+
+function normalizeBlueprintKeyframes(
+  raw: BlueprintKeyframeInput[] | undefined,
+  idPrefix: string,
+  fallback: { x: number; y: number; scale: number; rotation: number; opacity: number },
+  sceneStart = 0,
+  maxLocalTime = 999
+): LayerKeyframe[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  return raw
+    .map((k, ki) => {
+      let t = parseTimecode(k?.time);
+      if (t === null) t = ki;
+      if (sceneStart > 0 && t >= sceneStart && t - sceneStart <= maxLocalTime + 0.2) {
+        t = t - sceneStart;
+      }
+      const scaleXRaw = typeof k.scaleX === 'number' ? k.scaleX : k.scale_x;
+      const scaleYRaw = typeof k.scaleY === 'number' ? k.scaleY : k.scale_y;
+      const easingRaw = cleanText(k?.easing);
+      const easing: KeyframeEasing =
+        easingRaw === 'linear' ||
+        easingRaw === 'easeInOut' ||
+        easingRaw === 'easeOut' ||
+        easingRaw === 'easeIn' ||
+        easingRaw === 'bezier'
+          ? easingRaw
+          : 'easeInOut';
+      return {
+        id: `${idPrefix}-kf-${ki}`,
+        time: round2(Math.max(0, t)),
+        x: typeof k?.x === 'number' ? clamp(k.x, -50, 150) : fallback.x,
+        y: typeof k?.y === 'number' ? clamp(k.y, -50, 150) : fallback.y,
+        scale: typeof k?.scale === 'number' ? clamp(k.scale, 0, 10) : fallback.scale,
+        ...(typeof scaleXRaw === 'number' ? { scaleX: clamp(scaleXRaw, 0, 10) } : {}),
+        ...(typeof scaleYRaw === 'number' ? { scaleY: clamp(scaleYRaw, 0, 10) } : {}),
+        rotation: typeof k?.rotation === 'number' ? k.rotation : fallback.rotation,
+        opacity: typeof k?.opacity === 'number' ? clamp(k.opacity, 0, 1) : fallback.opacity,
+        easing,
+        ...(k?.animation ? { animation: k.animation } : {}),
+      } satisfies LayerKeyframe;
+    })
+    .sort((a, b) => a.time - b.time);
+}
+
+function resolveOverlayTiming(
+  item: {
+    start?: string | number;
+    end?: string | number;
+    visible_from_sec?: number;
+    visible_to_sec?: number | null;
+    shot_id?: string | number;
+    cue_index?: number;
+  },
+  sceneStart: number,
+  sceneDuration: number,
+  plans: SceneShotPlan[],
+  cues: Array<{ id: string; start: number; end: number; text: string }>,
+  defaultSpan?: { start: number; end: number }
+): { fromSec: number; toSec: number | null; cueId?: string } {
+  if (typeof item.cue_index === 'number' && cues[item.cue_index]) {
+    const cue = cues[item.cue_index];
+    return {
+      fromSec: round2(cue.start),
+      toSec: round2(cue.end),
+      cueId: cue.id,
+    };
+  }
+  if (item.shot_id != null && String(item.shot_id).trim()) {
+    const needle = String(item.shot_id).trim();
+    const matchedShot = plans.find((p) => p.label === needle || p.id === needle);
+    if (matchedShot) {
+      return {
+        fromSec: round2(matchedShot.startSec),
+        toSec: matchedShot.endSec >= sceneDuration - 0.02 ? null : round2(matchedShot.endSec),
+      };
+    }
+  }
+  const parsedStart =
+    typeof item.visible_from_sec === 'number'
+      ? item.visible_from_sec
+      : parseTimecode(item.start);
+  const parsedEnd =
+    item.visible_to_sec === null
+      ? null
+      : typeof item.visible_to_sec === 'number'
+        ? item.visible_to_sec
+        : parseTimecode(item.end);
+
+  let fromSec = defaultSpan ? defaultSpan.start : 0;
+  if (parsedStart !== null) {
+    fromSec =
+      sceneStart > 0 && parsedStart >= sceneStart && parsedStart - sceneStart <= sceneDuration + 0.2
+        ? parsedStart - sceneStart
+        : parsedStart;
+  }
+  fromSec = round2(clamp(fromSec, 0, sceneDuration));
+
+  let toSec: number | null = defaultSpan
+    ? defaultSpan.end >= sceneDuration - 0.02
+      ? null
+      : round2(defaultSpan.end)
+    : null;
+  if (parsedEnd === null) {
+    toSec = null;
+  } else if (typeof parsedEnd === 'number') {
+    const localEnd =
+      sceneStart > 0 && parsedEnd >= sceneStart && parsedEnd - sceneStart <= sceneDuration + 0.2
+        ? parsedEnd - sceneStart
+        : parsedEnd;
+    toSec =
+      localEnd >= sceneDuration - 0.02
+        ? null
+        : round2(clamp(Math.max(fromSec + 0.1, localEnd), 0, sceneDuration));
+  }
+  return { fromSec, toSec };
+}
+
+function buildTextOverlayFromBlueprint(
+  raw: BlueprintTextOverlayInput,
+  id: string,
+  timing: { fromSec: number; toSec: number | null; cueId?: string },
+  sceneStart: number,
+  duration: number
+): SceneTextOverlay {
+  const xPct = typeof raw.xPct === 'number' ? raw.xPct : typeof raw.x_pct === 'number' ? raw.x_pct : 50;
+  const yPct = typeof raw.yPct === 'number' ? raw.yPct : typeof raw.y_pct === 'number' ? raw.y_pct : 20;
+  const widthPct =
+    typeof raw.widthPct === 'number'
+      ? raw.widthPct
+      : typeof raw.width_pct === 'number'
+        ? raw.width_pct
+        : 80;
+  const fontSize =
+    typeof raw.fontSize === 'number'
+      ? raw.fontSize
+      : typeof raw.font_size === 'number'
+        ? raw.font_size
+        : 34;
+  const fontFamily = raw.fontFamily ?? raw.font_family ?? 'sans';
+  const textAlign = raw.textAlign ?? raw.text_align ?? 'center';
+  const textColor = hexOr(raw.textColor ?? raw.text_color, '#F8FAFC');
+  const accentColor = hexOr(raw.accentColor ?? raw.accent_color, '#F59E0B');
+  const bgColor = hexOr(raw.bgColor ?? raw.bg_color, '#0F172A');
+  const bgOpacity =
+    typeof raw.bgOpacity === 'number'
+      ? clamp(raw.bgOpacity, 0, 1)
+      : typeof raw.bg_opacity === 'number'
+        ? clamp(raw.bg_opacity, 0, 1)
+        : 0.72;
+  const borderColor = hexOr(raw.borderColor ?? raw.border_color, accentColor);
+  const borderWidth =
+    typeof raw.borderWidth === 'number'
+      ? raw.borderWidth
+      : typeof raw.border_width === 'number'
+        ? raw.border_width
+        : 1;
+  const borderRadius =
+    typeof raw.borderRadius === 'number'
+      ? raw.borderRadius
+      : typeof raw.border_radius === 'number'
+        ? raw.border_radius
+        : 10;
+
+  const kfs = normalizeBlueprintKeyframes(
+    raw.keyframes,
+    id,
+    { x: xPct, y: yPct, scale: 1, rotation: 0, opacity: 1 },
+    sceneStart,
+    duration
+  );
+
+  const trIn = raw.transition_in
+    ? objectTransitionForShot(raw.transition_in)
+    : { mode: 'fade' as const, durationSec: 0.25 };
+  const trOut = raw.transition_out
+    ? objectTransitionForShot(raw.transition_out)
+    : { mode: 'fade' as const, durationSec: 0.2 };
+
+  return {
+    id,
+    enabled: true,
+    name: cleanText(raw.name) || cleanText(raw.kicker) || cleanText(raw.text).slice(0, 28) || 'Teks Info',
+    kicker: cleanText(raw.kicker),
+    text: cleanText(raw.text) || 'Info',
+    xPct: clamp(xPct, 0, 100),
+    yPct: clamp(yPct, 0, 100),
+    widthPct: clamp(widthPct, 10, 100),
+    fontSize: clamp(fontSize, 10, 160),
+    fontFamily,
+    textAlign,
+    textColor,
+    accentColor,
+    bold: typeof raw.bold === 'boolean' ? raw.bold : true,
+    italic: Boolean(raw.italic),
+    bgColor,
+    bgOpacity,
+    borderColor,
+    borderWidth: clamp(borderWidth, 0, 16),
+    borderEnabled: borderWidth > 0,
+    borderOpacity: borderWidth > 0 ? 0.6 : 0,
+    borderRadius: clamp(borderRadius, 0, 64),
+    visibleFromSec: timing.fromSec,
+    visibleToSec: timing.toSec,
+    ...(timing.cueId ? { cueId: timing.cueId } : {}),
+    transitionIn: trIn,
+    transitionOut: trOut,
+    keyframes:
+      kfs.length > 0
+        ? kfs
+        : [
+            {
+              id: `${id}-kf-0`,
+              time: 0,
+              x: clamp(xPct, 0, 100),
+              y: clamp(yPct, 0, 100),
+              scale: 1,
+              rotation: 0,
+              opacity: 1,
+              easing: 'easeInOut',
+            },
+          ],
+  };
+}
+
+function buildShapeFromBlueprint(
+  raw: BlueprintShapeInput,
+  id: string,
+  timing: { fromSec: number; toSec: number | null; cueId?: string },
+  sceneStart: number,
+  duration: number
+): SceneShapeOverlay {
+  const xPct = typeof raw.xPct === 'number' ? raw.xPct : typeof raw.x_pct === 'number' ? raw.x_pct : 50;
+  const yPct = typeof raw.yPct === 'number' ? raw.yPct : typeof raw.y_pct === 'number' ? raw.y_pct : 50;
+  const widthPct =
+    typeof raw.widthPct === 'number'
+      ? raw.widthPct
+      : typeof raw.width_pct === 'number'
+        ? raw.width_pct
+        : 32;
+  const heightPct =
+    typeof raw.heightPct === 'number'
+      ? raw.heightPct
+      : typeof raw.height_pct === 'number'
+        ? raw.height_pct
+        : 20;
+  const rotationDeg =
+    typeof raw.rotationDeg === 'number'
+      ? raw.rotationDeg
+      : typeof raw.rotation_deg === 'number'
+        ? raw.rotation_deg
+        : 0;
+  const scale = typeof raw.scale === 'number' ? clamp(raw.scale, 0, 10) : 1;
+  const fillColor = hexOr(raw.fillColor ?? raw.fill_color, '#EF4444');
+  const fillOpacity =
+    typeof raw.fillOpacity === 'number'
+      ? clamp(raw.fillOpacity, 0, 1)
+      : typeof raw.fill_opacity === 'number'
+        ? clamp(raw.fill_opacity, 0, 1)
+        : 0.18;
+  const strokeColor = hexOr(raw.strokeColor ?? raw.stroke_color, '#EF4444');
+  const strokeWidth =
+    typeof raw.strokeWidth === 'number'
+      ? raw.strokeWidth
+      : typeof raw.stroke_width === 'number'
+        ? raw.stroke_width
+        : 3;
+  const strokeOpacity =
+    typeof raw.strokeOpacity === 'number'
+      ? clamp(raw.strokeOpacity, 0, 1)
+      : typeof raw.stroke_opacity === 'number'
+        ? clamp(raw.stroke_opacity, 0, 1)
+        : 0.95;
+  const borderRadius =
+    typeof raw.borderRadius === 'number'
+      ? raw.borderRadius
+      : typeof raw.border_radius === 'number'
+        ? raw.border_radius
+        : 10;
+
+  const kfs = normalizeBlueprintKeyframes(
+    raw.keyframes,
+    id,
+    { x: xPct, y: yPct, scale, rotation: rotationDeg, opacity: 1 },
+    sceneStart,
+    duration
+  );
+
+  return {
+    id,
+    name: cleanText(raw.name) || 'Penanda Visual',
+    shape:
+      raw.shape === 'ellipse' || raw.shape === 'triangle' || raw.shape === 'line'
+        ? raw.shape
+        : 'rectangle',
+    xPct: clamp(xPct, 0, 100),
+    yPct: clamp(yPct, 0, 100),
+    widthPct: clamp(widthPct, 1, 100),
+    heightPct: clamp(heightPct, 1, 100),
+    rotationDeg,
+    scale,
+    fillColor,
+    fillOpacity,
+    strokeColor,
+    strokeWidth: clamp(strokeWidth, 0, 24),
+    strokeOpacity,
+    borderRadius: clamp(borderRadius, 0, 120),
+    visibleFromSec: timing.fromSec,
+    visibleToSec: timing.toSec,
+    ...(timing.cueId ? { cueId: timing.cueId } : {}),
+    ...(raw.transition_in ? { transitionIn: objectTransitionForShot(raw.transition_in) } : {}),
+    ...(raw.transition_out ? { transitionOut: objectTransitionForShot(raw.transition_out) } : {}),
+    ...(kfs.length > 0 ? { keyframes: kfs } : {}),
   };
 }
 
@@ -510,9 +1068,14 @@ function buildScene(
   const markers: SceneMarker[] = [];
   const plans: SceneShotPlan[] = [];
   const shotLayers: SceneLayer[] = [];
+  const extraOverlayLayers: SceneLayer[] = [];
   const draftCues: DraftCue[] = [];
   const defaultSpan = shotsRaw.length > 0 ? Math.max(0.5, duration / shotsRaw.length) : duration;
   let cursor = 0;
+
+  const pendingShotTexts: Array<{ raw: BlueprintTextOverlayInput; span: { start: number; end: number } }> = [];
+  const pendingShotShapes: Array<{ raw: BlueprintShapeInput; span: { start: number; end: number } }> = [];
+  const pendingShotOverlays: Array<{ raw: BlueprintOverlayLayerInput; span: { start: number; end: number }; shotNo: string }> = [];
 
   shotsRaw.forEach((rawShot, i) => {
     const shotStartRaw = parseTimecode(rawShot.start);
@@ -543,20 +1106,45 @@ function buildScene(
       visualDescription: cleanText(rawShot.visual_description),
       visualType: cleanText(rawShot.visual_type) || undefined,
       cameraMovement: cleanText(rawShot.camera_movement) || undefined,
-      transitionOut: cleanText(rawShot.transition_out) || undefined,
+      transitionOut:
+        typeof rawShot.transition_out === 'string'
+          ? cleanText(rawShot.transition_out) || undefined
+          : rawShot.transition_out && typeof rawShot.transition_out === 'object'
+            ? cleanText(rawShot.transition_out.mode) || undefined
+            : undefined,
       placeholderLayerId: `layer-shot-${index + 1}-${i + 1}`,
       cueIds: [],
     });
 
     const isFirstShot = i === 0;
     const isLastShot = i === shotsRaw.length - 1;
-    const trOut = !isLastShot ? objectTransitionForShot(rawShot.transition_out) : { mode: 'none' as const, durationSec: 0 };
-    const trIn = !isFirstShot ? { mode: 'fade' as const, durationSec: 0.25 } : { mode: 'none' as const, durationSec: 0 };
+    const trOut = !isLastShot
+      ? objectTransitionForShot(rawShot.transition_out)
+      : { mode: 'none' as const, durationSec: 0 };
+    const trIn = rawShot.transition_in
+      ? objectTransitionForShot(rawShot.transition_in)
+      : !isFirstShot
+        ? { mode: 'fade' as const, durationSec: 0.25 }
+        : { mode: 'none' as const, durationSec: 0 };
+
+    const shotLayerId = `layer-shot-${index + 1}-${i + 1}`;
+    const shotKeyframes = normalizeBlueprintKeyframes(
+      rawShot.keyframes,
+      shotLayerId,
+      { x: 50, y: 50, scale: 1, rotation: 0, opacity: 1 },
+      sceneStart,
+      duration
+    );
+    const shotMotion = rawShot.motion_preset
+      ? motionPresetFor(rawShot.motion_preset)
+      : shotKeyframes.length > 0
+        ? 'none'
+        : motionPresetFor(rawShot.camera_movement);
 
     // Setiap shot mendapat slot objek gambar sendiri, tampil hanya selama shot itu.
     shotLayers.push(
       shotPlaceholderLayer({
-        id: `layer-shot-${index + 1}-${i + 1}`,
+        id: shotLayerId,
         shotNo,
         visualLabel,
         description: cleanText(rawShot.visual_description) || cleanText(rawShot.narration),
@@ -567,8 +1155,36 @@ function buildScene(
         sceneDurationSec: duration,
         transitionIn: trIn,
         transitionOut: trOut,
+        motionPreset: shotMotion,
+        motionIntensity: rawShot.motion_intensity,
+        fitMode: rawShot.fit_mode ?? 'contain',
+        blendMode: rawShot.blend_mode ?? 'normal',
+        keyframes: shotKeyframes.length > 0 ? shotKeyframes : undefined,
       })
     );
+
+    // Kumpulkan overlay kreatif yang ditempel di dalam shot ini
+    if (Array.isArray(rawShot.text_overlays)) {
+      rawShot.text_overlays.forEach((ov) => {
+        if (ov && typeof ov === 'object') {
+          pendingShotTexts.push({ raw: ov, span: { start: localStart, end: localEnd } });
+        }
+      });
+    }
+    if (Array.isArray(rawShot.shapes)) {
+      rawShot.shapes.forEach((sh) => {
+        if (sh && typeof sh === 'object') {
+          pendingShotShapes.push({ raw: sh, span: { start: localStart, end: localEnd } });
+        }
+      });
+    }
+    if (Array.isArray(rawShot.overlay_objects)) {
+      rawShot.overlay_objects.forEach((obj) => {
+        if (obj && typeof obj === 'object') {
+          pendingShotOverlays.push({ raw: obj, span: { start: localStart, end: localEnd }, shotNo });
+        }
+      });
+    }
 
     // Shot pembuka mulai di detik 0, jadi tidak perlu garis patokan.
     if (localStart > 0.02 && localStart < duration - 0.02) {
@@ -664,18 +1280,167 @@ function buildScene(
     });
   });
 
+  // Bangun textOverlays (gabungan level adegan + level shot)
+  const textOverlays: SceneTextOverlay[] = [];
+  (Array.isArray(rawScene.text_overlays) ? rawScene.text_overlays : []).forEach((ov, oi) => {
+    if (!ov || typeof ov !== 'object') return;
+    const timing = resolveOverlayTiming(ov, sceneStart, duration, plans, cues);
+    textOverlays.push(
+      buildTextOverlayFromBlueprint(ov, `text-bp-${index + 1}-${oi + 1}`, timing, sceneStart, duration)
+    );
+  });
+  pendingShotTexts.forEach((entry, oi) => {
+    const timing = resolveOverlayTiming(entry.raw, sceneStart, duration, plans, cues, entry.span);
+    textOverlays.push(
+      buildTextOverlayFromBlueprint(
+        entry.raw,
+        `text-bp-s-${index + 1}-${oi + 1}`,
+        timing,
+        sceneStart,
+        duration
+      )
+    );
+  });
+
+  // Bangun shapes dekoratif (gabungan level adegan + level shot)
+  const shapes: SceneShapeOverlay[] = [];
+  (Array.isArray(rawScene.shapes) ? rawScene.shapes : []).forEach((sh, si) => {
+    if (!sh || typeof sh !== 'object') return;
+    const timing = resolveOverlayTiming(sh, sceneStart, duration, plans, cues);
+    shapes.push(
+      buildShapeFromBlueprint(sh, `shape-bp-${index + 1}-${si + 1}`, timing, sceneStart, duration)
+    );
+  });
+  pendingShotShapes.forEach((entry, si) => {
+    const timing = resolveOverlayTiming(entry.raw, sceneStart, duration, plans, cues, entry.span);
+    shapes.push(
+      buildShapeFromBlueprint(
+        entry.raw,
+        `shape-bp-s-${index + 1}-${si + 1}`,
+        timing,
+        sceneStart,
+        duration
+      )
+    );
+  });
+
+  // Bangun objek gambar tambahan (overlay_objects level adegan + level shot)
+  const allOverlayInputs = [
+    ...(Array.isArray(rawScene.overlay_objects) ? rawScene.overlay_objects : []).map((raw) => ({
+      raw,
+      span: undefined as { start: number; end: number } | undefined,
+      shotNo: 'OBJ',
+    })),
+    ...pendingShotOverlays,
+  ];
+  allOverlayInputs.forEach((entry, oi) => {
+    const raw = entry.raw;
+    if (!raw || typeof raw !== 'object') return;
+    const timing = resolveOverlayTiming(raw, sceneStart, duration, plans, cues, entry.span);
+    const id = `layer-obj-bp-${index + 1}-${oi + 1}`;
+    const role = raw.layer_role === 'background' ? 'background' : 'object';
+    const fitMode = raw.fit_mode ?? (role === 'background' ? 'cover' : 'contain');
+    const x = typeof raw.x === 'number' ? clamp(raw.x, -50, 150) : 50;
+    const y = typeof raw.y === 'number' ? clamp(raw.y, -50, 150) : 45;
+    const scale = typeof raw.scale === 'number' ? clamp(raw.scale, 0, 10) : 0.48;
+    const rotation = typeof raw.rotation === 'number' ? raw.rotation : 0;
+    const opacity = typeof raw.opacity === 'number' ? clamp(raw.opacity, 0, 1) : 1;
+    const kfs = normalizeBlueprintKeyframes(
+      raw.keyframes,
+      id,
+      { x, y, scale, rotation, opacity },
+      sceneStart,
+      duration
+    );
+    const visualLabel = visualTypeLabel(raw.visual_type) || 'Objek Overlay';
+    const layer = shotPlaceholderLayer({
+      id,
+      shotNo: entry.shotNo,
+      visualLabel,
+      description: cleanText(raw.visual_description) || cleanText(raw.name) || 'Objek overlay visual',
+      accent: BLUEPRINT_MARKER_COLORS[(oi + 2) % BLUEPRINT_MARKER_COLORS.length],
+      aspectRatio,
+      startSec: timing.fromSec,
+      endSec: timing.toSec ?? duration,
+      sceneDurationSec: duration,
+      transitionIn: raw.transition_in
+        ? objectTransitionForShot(raw.transition_in)
+        : { mode: 'fade', durationSec: 0.25 },
+      transitionOut: raw.transition_out
+        ? objectTransitionForShot(raw.transition_out)
+        : { mode: 'fade', durationSec: 0.2 },
+      motionPreset: raw.motion_preset ? motionPresetFor(raw.motion_preset) : 'none',
+      motionIntensity: raw.motion_intensity,
+      layerRole: role,
+      fitMode,
+      blendMode: raw.blend_mode ?? 'normal',
+      keyframes:
+        kfs.length > 0
+          ? kfs
+          : [{ id: `${id}-kf-0`, time: 0, x, y, scale, rotation, opacity, easing: 'easeInOut' }],
+      nameOverride: cleanText(raw.name) || `Objek ${oi + 1}`,
+    });
+    if (cleanText(raw.image_src)) {
+      layer.imageSrc = cleanText(raw.image_src);
+    }
+    if (timing.cueId) layer.cueId = timing.cueId;
+    extraOverlayLayers.push(layer);
+  });
+
   const narrationText = plans
     .map((plan) => plan.narration)
     .filter(Boolean)
     .join(' ');
   const firstShot = shotsRaw[0];
   const lastPlan = plans[plans.length - 1];
-  const cameraKeyframes = buildCameraKeyframesFromShots(plans, duration);
+
+  // Camera keyframes eksplisit dari blueprint (jika ada) atau otomatis dari shot camera_movement
+  const explicitCameraKeyframes: CameraKeyframe[] = Array.isArray(rawScene.camera_keyframes)
+    ? rawScene.camera_keyframes
+        .map((ck, cki) => {
+          let t = parseTimecode(ck?.time);
+          if (t === null) t = cki * 2;
+          if (sceneStart > 0 && t >= sceneStart && t - sceneStart <= duration + 0.2) {
+            t = t - sceneStart;
+          }
+          const panX = typeof ck.panX === 'number' ? ck.panX : typeof ck.pan_x === 'number' ? ck.pan_x : 0;
+          const panY = typeof ck.panY === 'number' ? ck.panY : typeof ck.pan_y === 'number' ? ck.pan_y : 0;
+          const easingRaw = cleanText(ck?.easing);
+          const easing: KeyframeEasing =
+            easingRaw === 'linear' || easingRaw === 'easeOut' || easingRaw === 'easeIn'
+              ? easingRaw
+              : 'easeInOut';
+          return {
+            id: `cam-kf-bp-${index + 1}-${cki}`,
+            time: round2(clamp(t, 0, duration)),
+            panX: clamp(panX, -100, 100),
+            panY: clamp(panY, -100, 100),
+            zoom: typeof ck?.zoom === 'number' ? clamp(ck.zoom, 0.5, 3) : 1,
+            tilt: typeof ck?.tilt === 'number' ? clamp(ck.tilt, -45, 45) : 0,
+            easing,
+          } satisfies CameraKeyframe;
+        })
+        .sort((a, b) => a.time - b.time)
+    : [];
+
+  const cameraKeyframes =
+    explicitCameraKeyframes.length > 0
+      ? explicitCameraKeyframes
+      : buildCameraKeyframesFromShots(plans, duration);
+
+  const rawGrading = rawScene.color_grading ?? {};
+  const colorGrading: ColorGrading = {
+    brightness: typeof rawGrading.brightness === 'number' ? clamp(rawGrading.brightness, 0.5, 1.5) : 1,
+    contrast: typeof rawGrading.contrast === 'number' ? clamp(rawGrading.contrast, 0.5, 1.5) : 1,
+    saturation: typeof rawGrading.saturation === 'number' ? clamp(rawGrading.saturation, 0, 2) : 1,
+    temperature: typeof rawGrading.temperature === 'number' ? clamp(rawGrading.temperature, -1, 1) : 0,
+    tint: typeof rawGrading.tint === 'number' ? clamp(rawGrading.tint, -1, 1) : 0,
+  };
 
   return {
     id: `scene-naskah-${Date.now()}-${index + 1}-${Math.random().toString(36).slice(2, 6)}`,
     title: cleanText(rawScene.scene_title) || `Adegan ${index + 1}`,
-    yearLocation: '',
+    yearLocation: cleanText(rawScene.year_location),
     durationSec: duration,
     narrationText,
     atmosphere: rawScene.atmosphere
@@ -684,15 +1449,23 @@ function buildScene(
     transition: rawScene.transition
       ? { mode: normalizeSceneTransitionMode(rawScene.transition, 'dissolve'), durationSec: 0.6 }
       : transitionFor(lastPlan?.transitionOut),
-    vignetteIntensity: 0.45,
-    colorGrading: { brightness: 1, contrast: 1, saturation: 1, temperature: 0, tint: 0 },
+    vignetteIntensity:
+      typeof rawScene.vignette === 'number' ? clamp(rawScene.vignette, 0, 1) : 0.45,
+    colorGrading,
     camera: { panX: 0, panY: 0, zoom: 1, tilt: 0 },
     cameraKeyframes,
     cameraSweepX: 0,
     cameraSweepY: 0,
-    cameraMotionPreset: cameraKeyframes.length > 0 ? 'none' : motionPresetFor(firstShot?.camera_movement),
+    cameraMotionPreset:
+      rawScene.camera_motion_preset
+        ? motionPresetFor(rawScene.camera_motion_preset)
+        : cameraKeyframes.length > 0
+          ? 'none'
+          : motionPresetFor(firstShot?.camera_movement),
     cameraMotionIntensity: 1,
-    layers: shotLayers,
+    layers: [...shotLayers, ...extraOverlayLayers],
+    ...(textOverlays.length > 0 ? { textOverlays } : {}),
+    ...(shapes.length > 0 ? { shapes } : {}),
     groups: [],
     markers,
     shots: plans,
@@ -709,8 +1482,27 @@ function buildSubtitle(
 ): SubtitleConfig {
   const fontStyle = cleanText(settings.font_style).toLowerCase();
   const fontSize =
-    settings.font_size === 'small' ? 18 : settings.font_size === 'large' ? 28 : 24;
-  const bgOpacity = /transparent|subtle/i.test(String(settings.background ?? '')) ? 0.45 : 0.6;
+    typeof settings.font_size === 'number'
+      ? clamp(settings.font_size, 12, 72)
+      : settings.font_size === 'small'
+        ? 18
+        : settings.font_size === 'large'
+          ? 28
+          : 24;
+  const bgOpacity =
+    typeof settings.bg_opacity === 'number'
+      ? clamp(settings.bg_opacity, 0, 1)
+      : /transparent|subtle/i.test(String(settings.background ?? ''))
+        ? 0.45
+        : 0.72;
+  const bgStyle: 'box' | 'line' =
+    settings.bg_style === 'line'
+      ? 'line'
+      : settings.bg_style === 'box'
+        ? 'box'
+        : /line|kalimat/i.test(String(settings.background ?? ''))
+          ? 'line'
+          : 'box';
 
   return {
     enabled: cues.length > 0,
@@ -718,15 +1510,15 @@ function buildSubtitle(
     titleTag: '',
     showTitleTag: false,
     xPct: 50,
-    yPct: 83,
+    yPct: typeof settings.y_pct === 'number' ? clamp(settings.y_pct, 5, 95) : 83,
     widthPct: 0,
     heightPct: 0,
     fontSize,
     titleFontSize: 18,
     titleFontFamily: 'sans',
-    wordByWord: false,
+    wordByWord: Boolean(settings.word_by_word),
     maxWordsPerLine: maxWords,
-    activeWordColor: '#FACC15',
+    activeWordColor: hexOr(settings.active_word_color, '#FACC15'),
     timelineMode: 'manual',
     cues,
     fontFamily: fontStyle.includes('serif') ? 'serif' : fontStyle.includes('mono') ? 'mono' : 'sans',
@@ -738,13 +1530,15 @@ function buildSubtitle(
           : 'center',
     textColor: hexOr(settings.text_color, '#FFFFFF'),
     bold: fontStyle ? fontStyle.includes('bold') : true,
-    bgColor: '#000000',
+    bgColor: hexOr(settings.bg_color, '#000000'),
     bgOpacity,
-    borderColor: '#FFFFFF',
-    borderEnabled: false,
-    borderWidth: 0,
-    borderOpacity: 0,
-    borderRadius: 6,
+    bgStyle,
+    borderColor: hexOr(settings.border_color, '#FFFFFF'),
+    borderEnabled: Boolean(settings.border_enabled),
+    borderWidth: typeof settings.border_width === 'number' ? clamp(settings.border_width, 0, 12) : 0,
+    borderOpacity: settings.border_enabled ? 0.4 : 0,
+    borderRadius:
+      typeof settings.border_radius === 'number' ? clamp(settings.border_radius, 0, 48) : 6,
   };
 }
 

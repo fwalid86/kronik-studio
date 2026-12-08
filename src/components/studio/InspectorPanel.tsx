@@ -2056,8 +2056,8 @@ export function InspectorPanel({
                           <PropertySliderField
                             label="Skala"
                             value={evalKf.scale}
-                            min={0.1}
-                            max={4}
+                            min={0}
+                            max={10}
                             step={0.02}
                             decimals={2}
                             unit="x"
@@ -2364,9 +2364,9 @@ export function InspectorPanel({
                         <PropertySliderField
                           label="Skala"
                           value={evalKf.scale}
-                          min={0.15}
-                          max={2.5}
-                          step={0.05}
+                          min={0}
+                          max={10}
+                          step={0.02}
                           decimals={2}
                           unit="x"
                           defaultValue={1}
@@ -2658,8 +2658,8 @@ export function InspectorPanel({
                               <PropertySliderField
                                 label="Skala"
                                 value={curScale}
-                                min={0.2}
-                                max={3}
+                                min={0}
+                                max={10}
                                 step={0.02}
                                 decimals={2}
                                 unit="x"
@@ -2907,9 +2907,9 @@ export function InspectorPanel({
                               <PropertySliderField
                                 label="Skala"
                                 value={kf.scale}
-                                min={0.15}
-                                max={2.5}
-                                step={0.05}
+                                min={0}
+                                max={10}
+                                step={0.02}
                                 decimals={2}
                                 unit="x"
                                 defaultValue={1}
@@ -3097,9 +3097,9 @@ export function InspectorPanel({
                               <PropertySliderField
                                 label="Skala"
                                 value={curScale}
-                                min={0.1}
-                                max={4}
-                                step={0.05}
+                                min={0}
+                                max={10}
+                                step={0.02}
                                 decimals={2}
                                 unit="x"
                                 defaultValue={1}
@@ -3312,9 +3312,9 @@ export function InspectorPanel({
                       <PropertySliderField
                         label="Skala"
                         value={evalShapeKf.scale}
-                        min={0.15}
-                        max={2.5}
-                        step={0.05}
+                        min={0}
+                        max={10}
+                        step={0.02}
                         decimals={2}
                         unit="x"
                         defaultValue={1}
@@ -3501,13 +3501,15 @@ export function InspectorPanel({
                       <PropertySliderField
                         label="Skala"
                         value={groupPrev.current.scale}
-                        min={0.1}
-                        max={3}
-                        step={0.05}
+                        min={0}
+                        max={10}
+                        step={0.02}
                         decimals={2}
                         unit="x"
+                        defaultValue={1}
                         onChange={(v) => {
-                          const f = groupPrev.current.scale ? v / groupPrev.current.scale : 1;
+                          const prev = groupPrev.current.scale;
+                          const f = prev > 0 ? v / prev : v;
                           groupPrev.current.scale = v;
                           onScaleGroup?.(selectedGroup.id, f, f);
                         }}
@@ -4357,6 +4359,37 @@ export function InspectorPanel({
                   </InspectorSection>
 
                   <InspectorSection title="Warna, Latar & Border">
+                    <div>
+                      <span className="mb-1 block text-[11px] text-slate-400">
+                        Bentuk Latar Subtitle
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { value: 'box', label: 'Blok Kotak' },
+                            { value: 'line', label: 'Blok Kalimat' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (scene.subtitle.bgStyle ?? 'box') === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => onUpdateSubtitle({ bgStyle: opt.value })}
+                              aria-pressed={active}
+                              className={`rounded border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                                active
+                                  ? 'border-[#6366F1] bg-[#6366F1]/20 text-indigo-200'
+                                  : 'border-[#242938] bg-[#181C27] text-slate-300 hover:border-slate-600'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="mb-1 block text-[11px] text-slate-400">
@@ -4502,6 +4535,7 @@ export function InspectorPanel({
                               textColor: style.textColor,
                               bgColor: style.bgColor,
                               bgOpacity: style.bgOpacity,
+                              bgStyle: style.bgStyle,
                               fontSize: style.fontSize,
                               titleFontSize: style.titleFontSize,
                               borderColor: style.borderColor,

@@ -8,6 +8,7 @@ import type {
   SceneShotPlan,
   SubtitleConfig,
 } from '../shared/comicTypes';
+import { alignPhraseTextsToTimings } from '../shared/subtitleLayout';
 import {
   BLUEPRINT_MARKER_COLORS,
   buildCameraKeyframesFromShots,
@@ -84,12 +85,14 @@ function round2(n: number): number {
 }
 
 /**
- * Pecah teks dialog/narasi menjadi beberapa cue manual dengan durasi proporsional
- * terhadap panjang karakter tiap kalimat.
+ * Pecah teks dialog/narasi menjadi beberapa cue manual.
+ * Bila `wordTimings` atau `audioDurationSec` tersedia, waktu cue diselaraskan ke audio nyata.
  */
 export function buildSentenceCuesFromText(
   rawText: string,
-  totalDurationSec: number
+  totalDurationSec: number,
+  wordTimings?: SceneAudioWordTiming[],
+  audioDurationSec?: number
 ): SubtitleCueItem[] {
   const clean = (rawText || '').trim();
   if (!clean) return [];
@@ -109,38 +112,31 @@ export function buildSentenceCuesFromText(
           return [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
         })();
 
-  const safeDur = Math.max(0.5, totalDurationSec);
-  const totalWeight = chunks.reduce((sum, ch) => sum + Math.max(4, ch.length), 0);
-  let cursor = 0;
-
-  return chunks.map((text, idx) => {
-    const isLast = idx === chunks.length - 1;
-    const slice = isLast
-      ? Math.max(0.2, safeDur - cursor)
-      : Math.max(0.4, (Math.max(4, text.length) / totalWeight) * safeDur);
-    const start = round2(cursor);
-    const end = isLast
-      ? round2(safeDur)
-      : Math.min(safeDur, round2(cursor + slice));
-    cursor = end;
-    return {
-      id: `cue-${Date.now()}-${idx}`,
-      start,
-      end: Math.max(start + 0.1, end),
-      text,
-    };
-  });
+  const aligned = alignPhraseTextsToTimings(
+    chunks,
+    wordTimings,
+    totalDurationSec,
+    audioDurationSec
+  );
+  const stamp = Date.now();
+  return aligned.map((item, idx) => ({
+    id: `cue-${stamp}-${idx}`,
+    start: item.start,
+    end: item.end,
+    text: item.text,
+  }));
 }
 
 /**
  * Pecah teks narasi/subtitle berdasarkan jumlah kata maksimal per pecahan.
- * Bila `wordTimings` tersedia (dari TTS) dan jumlah kata cocok, waktu tiap pecahan mengikuti audio nyata.
+ * Mempertahankan tanda baca asli sambil menyelaraskan waktu ke `wordTimings` / `audioDurationSec`.
  */
 export function buildCuesFromTextByWords(
   rawText: string,
   totalDurationSec: number,
   maxWordsPerCue: number,
-  wordTimings?: SceneAudioWordTiming[]
+  wordTimings?: SceneAudioWordTiming[],
+  audioDurationSec?: number
 ): SubtitleCueItem[] {
   const clean = (rawText || '').trim();
   const safeMax = Math.max(2, Math.min(18, Math.round(maxWordsPerCue || 6)));
@@ -156,7 +152,25 @@ export function buildCuesFromTextByWords(
     : [];
 
   const textWords = clean ? clean.split(/\s+/).filter(Boolean) : [];
-  if (validTimings.length > 0 && (textWords.length === 0 || Math.abs(validTimings.length - textWords.length) <= Math.max(2, Math.floor(textWords.length * 0.2)))) {
+  const stamp = Date.now();
+
+  if (textWords.length > 0) {
+    const wordGroups = chunkWords(textWords, safeMax).map((g) => g.join(' '));
+    const aligned = alignPhraseTextsToTimings(
+      wordGroups,
+      validTimings,
+      safeDur,
+      audioDurationSec
+    );
+    return aligned.map((item, idx) => ({
+      id: `cue-w-${stamp}-${idx}`,
+      start: item.start,
+      end: item.end,
+      text: item.text,
+    }));
+  }
+
+  if (validTimings.length > 0) {
     const groups: Array<typeof validTimings> = [];
     for (let i = 0; i < validTimings.length; i += safeMax) {
       groups.push(validTimings.slice(i, i + safeMax));
@@ -167,10 +181,13 @@ export function buildCuesFromTextByWords(
         idx < groups.length - 1
           ? groups[idx + 1][0].start
           : Math.min(safeDur, group[group.length - 1].end + 0.12);
-      const rawEnd = Math.max(group[group.length - 1].end, Math.min(nextStart, group[group.length - 1].end + 0.1));
+      const rawEnd = Math.max(
+        group[group.length - 1].end,
+        Math.min(nextStart, group[group.length - 1].end + 0.1)
+      );
       const end = round2(Math.max(start + 0.12, Math.min(safeDur, rawEnd)));
       return {
-        id: `cue-w-${Date.now()}-${idx}`,
+        id: `cue-w-${stamp}-${idx}`,
         start,
         end,
         text: group.map((w) => w.word).join(' '),
@@ -178,26 +195,89 @@ export function buildCuesFromTextByWords(
     });
   }
 
-  if (textWords.length === 0) return [];
-  const wordGroups = chunkWords(textWords, safeMax).map((g) => g.join(' '));
-  const totalWeight = wordGroups.reduce((sum, ch) => sum + Math.max(4, ch.length), 0);
-  let cursor = 0;
+  return [];
+}
 
-  return wordGroups.map((text, idx) => {
-    const isLast = idx === wordGroups.length - 1;
-    const slice = isLast
-      ? Math.max(0.2, safeDur - cursor)
-      : Math.max(0.3, (Math.max(4, text.length) / totalWeight) * safeDur);
-    const start = round2(cursor);
-    const end = isLast ? round2(safeDur) : Math.min(safeDur, round2(cursor + slice));
-    cursor = end;
+export interface CueSyncDiagnostic {
+  state: 'no-audio' | 'auto-mode' | 'no-cues' | 'synced' | 'drifted' | 'estimated';
+  maxDriftSec: number;
+  label: string;
+}
+
+export function inspectCueSyncStatus(
+  scene: ComicScene,
+  effectiveDur: number
+): CueSyncDiagnostic {
+  if (!scene.audio?.src) {
+    return { state: 'no-audio', maxDriftSec: 0, label: 'Belum ada suara VO' };
+  }
+  if (scene.subtitle?.timelineMode !== 'manual') {
     return {
-      id: `cue-w-${Date.now()}-${idx}`,
-      start,
-      end: Math.max(start + 0.1, end),
-      text,
+      state: 'auto-mode',
+      maxDriftSec: 0,
+      label: scene.audio.wordTimings?.length
+        ? 'Mode Otomatis (mengikuti waktu kata VO)'
+        : 'Mode Otomatis',
     };
-  });
+  }
+  const cues = scene.subtitle?.cues || [];
+  if (cues.length === 0) {
+    return {
+      state: 'no-cues',
+      maxDriftSec: 0,
+      label: 'Belum ada pecahan subtitle',
+    };
+  }
+  const timings = scene.audio.wordTimings || [];
+  const audioDur = scene.audio.durationSec || 0;
+
+  if (timings.length > 0) {
+    const aligned = alignPhraseTextsToTimings(
+      cues.map((c) => c.text),
+      timings,
+      effectiveDur,
+      audioDur
+    );
+    if (aligned.length === cues.length && aligned.some((a) => a.matched)) {
+      let maxDrift = 0;
+      for (let i = 0; i < cues.length; i++) {
+        maxDrift = Math.max(
+          maxDrift,
+          Math.abs(cues[i].start - aligned[i].start),
+          Math.abs(cues[i].end - aligned[i].end)
+        );
+      }
+      if (maxDrift > 0.35) {
+        return {
+          state: 'drifted',
+          maxDriftSec: round2(maxDrift),
+          label: `Timing subtitle selisih ±${maxDrift.toFixed(1)}d dari suara VO`,
+        };
+      }
+      return {
+        state: 'synced',
+        maxDriftSec: round2(maxDrift),
+        label: 'Waktu pecahan selaras dengan suara VO',
+      };
+    }
+  }
+
+  if (audioDur > 0) {
+    const lastEnd = cues[cues.length - 1].end;
+    if (lastEnd > audioDur + 0.8 || lastEnd < audioDur * 0.6) {
+      return {
+        state: 'drifted',
+        maxDriftSec: round2(Math.abs(lastEnd - audioDur)),
+        label: `Batas akhir cue (${lastEnd.toFixed(1)}d) belum pas dengan durasi VO (${audioDur.toFixed(1)}d)`,
+      };
+    }
+  }
+
+  return {
+    state: 'estimated',
+    maxDriftSec: 0,
+    label: 'Menyesuaikan durasi VO',
+  };
 }
 
 /**

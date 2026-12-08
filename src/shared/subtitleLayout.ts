@@ -32,6 +32,16 @@ export interface SubtitleWordToken {
   isActive: boolean;
 }
 
+export type SubtitleBgStyle = 'box' | 'line';
+
+export interface SubtitleLineBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  textWidth: number;
+}
+
 export interface SubtitleLayout {
   fontPx: number;
   lineHeightPx: number;
@@ -44,6 +54,8 @@ export interface SubtitleLayout {
   borderPx: number;
   radiusPx: number;
   borderColorCss: string;
+  bgStyle: SubtitleBgStyle;
+  lineBoxes: SubtitleLineBox[];
   boxX: number;
   boxY: number;
   boxWidth: number;
@@ -239,17 +251,21 @@ function alignWordsToTimings(
   const aligned: Array<TimedWordSlot | null> = new Array(words.length).fill(null);
   let ti = 0;
   let matchedCount = 0;
+  const maxLookahead = words.length > 10 ? 8 : 6;
 
   for (let wi = 0; wi < words.length && ti < timings.length; wi++) {
     const subs = extractWordSubTokens(words[wi]);
     if (subs.length === 0) continue;
+    const joinedSubs = subs.join('');
     let foundAt = -1;
-    const limit = Math.min(timings.length, ti + 4);
+    const limit = Math.min(timings.length, ti + maxLookahead);
     for (let k = ti; k < limit; k++) {
       const tSubs = extractWordSubTokens(timings[k].word);
+      const tJoined = tSubs.join('');
       if (
-        tSubs.length > 0 &&
-        (tSubs[0] === subs[0] || timings[k].word.toLowerCase() === words[wi].toLowerCase())
+        (tJoined && joinedSubs && tJoined === joinedSubs) ||
+        (tSubs.length > 0 &&
+          (tSubs[0] === subs[0] || timings[k].word.toLowerCase() === words[wi].toLowerCase()))
       ) {
         foundAt = k;
         break;
@@ -273,7 +289,7 @@ function alignWordsToTimings(
     }
   }
 
-  if (matchedCount < Math.max(1, Math.ceil(words.length * 0.6))) {
+  if (matchedCount < Math.max(1, Math.ceil(words.length * 0.45))) {
     return null;
   }
 
@@ -301,6 +317,110 @@ function alignWordsToTimings(
   }
 
   return aligned as TimedWordSlot[];
+}
+
+/**
+ * Menyelaraskan daftar frasa/cue ke array `wordTimings` (jika tersedia) sambil
+ * mempertahankan teks asli tiap frasa beserta tanda bacanya.
+ */
+export function alignPhraseTextsToTimings(
+  phrases: string[],
+  rawWordTimings: Array<{ word: string; start: number; end: number }> | undefined,
+  totalDurationSec: number,
+  audioDurationSec?: number
+): Array<{ start: number; end: number; text: string; matched: boolean }> {
+  const cleaned = phrases.map((p) => String(p || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) return [];
+
+  const safeDur = Math.max(0.5, Number.isFinite(totalDurationSec) ? totalDurationSec : 1);
+  const validTimings: TimedWordSlot[] = Array.isArray(rawWordTimings)
+    ? rawWordTimings
+        .filter(
+          (w) =>
+            w &&
+            String(w.word || '').trim().length > 0 &&
+            Number.isFinite(w.start) &&
+            Number.isFinite(w.end)
+        )
+        .map((w) => ({
+          word: String(w.word).trim(),
+          start: Math.max(0, Number(w.start)),
+          end: Math.max(Math.max(0, Number(w.start)) + 0.06, Number(w.end)),
+        }))
+    : [];
+
+  const audioDur =
+    typeof audioDurationSec === 'number' && Number.isFinite(audioDurationSec) && audioDurationSec > 0
+      ? Math.min(safeDur, audioDurationSec)
+      : 0;
+
+  if (validTimings.length > 0) {
+    const phraseWordLists = cleaned.map((p) => p.split(/\s+/).filter(Boolean));
+    const flatWords = phraseWordLists.flat();
+    const firstTimingStart = Math.max(0, Math.min(safeDur - 0.15, validTimings[0].start));
+    const lastTimingEnd = Math.min(
+      safeDur,
+      Math.max(firstTimingStart + 0.2, validTimings[validTimings.length - 1].end)
+    );
+    const speechEnd = audioDur > 0 ? Math.max(lastTimingEnd, audioDur) : lastTimingEnd;
+
+    const alignedFlat = alignWordsToTimings(flatWords, validTimings, firstTimingStart, speechEnd);
+    if (alignedFlat && alignedFlat.length === flatWords.length) {
+      const phraseRanges: Array<{ start: number; end: number; text: string }> = [];
+      let cursor = 0;
+      for (let pi = 0; pi < cleaned.length; pi++) {
+        const wCount = phraseWordLists[pi].length;
+        const slice = alignedFlat.slice(cursor, cursor + Math.max(1, wCount));
+        cursor += wCount;
+        const start = slice.length > 0 ? slice[0].start : firstTimingStart;
+        const end = slice.length > 0 ? slice[slice.length - 1].end : Math.min(safeDur, start + 0.4);
+        phraseRanges.push({ start, end, text: cleaned[pi] });
+      }
+
+      return phraseRanges.map((pr, idx) => {
+        const start = round(Math.max(0, Math.min(safeDur - 0.12, pr.start)), 2);
+        const nextStart =
+          idx < phraseRanges.length - 1
+            ? Math.max(start + 0.12, phraseRanges[idx + 1].start)
+            : Math.min(safeDur, pr.end + 0.15);
+        const gapToNext = idx < phraseRanges.length - 1 ? nextStart - pr.end : 0;
+        const rawEnd =
+          idx < phraseRanges.length - 1
+            ? gapToNext >= 0.22
+              ? Math.min(nextStart, pr.end + 0.1)
+              : nextStart
+            : Math.min(safeDur, pr.end + 0.15);
+        const end = round(Math.max(start + 0.12, Math.min(safeDur, rawEnd)), 2);
+        return { start, end, text: pr.text, matched: true };
+      });
+    }
+
+    // Fallback bila teks banyak diubah: distribusikan pada rentang suara aktual, bukan keheningan akhir.
+    const slots = estimateProportionalWordTimings(
+      cleaned,
+      firstTimingStart,
+      Math.max(firstTimingStart + 0.3, Math.min(safeDur, speechEnd))
+    );
+    return slots.map((s, idx) => {
+      const start = round(Math.max(0, Math.min(safeDur - 0.12, s.start)), 2);
+      const end = round(
+        Math.max(start + 0.12, Math.min(safeDur, idx === slots.length - 1 ? s.end : slots[idx + 1].start)),
+        2
+      );
+      return { start, end, text: cleaned[idx], matched: false };
+    });
+  }
+
+  const speakSpan = audioDur > 0.2 ? Math.min(safeDur, audioDur) : safeDur;
+  const slots = estimateProportionalWordTimings(cleaned, 0, speakSpan);
+  return slots.map((s, idx) => {
+    const start = round(Math.max(0, Math.min(safeDur - 0.12, s.start)), 2);
+    const end = round(
+      Math.max(start + 0.12, Math.min(safeDur, idx === slots.length - 1 ? speakSpan : slots[idx + 1].start)),
+      2
+    );
+    return { start, end, text: cleaned[idx], matched: false };
+  });
 }
 
 function resolveWordTimingsForWords(
@@ -351,56 +471,6 @@ function resolveWordTimingsForWords(
 }
 
 const VO_PAUSE_GAP_SEC = 0.22;
-const VO_PAUSE_SETTLE_SEC = 0.08;
-
-function findPauseLastWord(
-  slots: TimedWordSlot[],
-  timeSec: number,
-  windowEndSec: number
-): string | null {
-  if (slots.length === 0) return null;
-  for (let i = 0; i < slots.length; i++) {
-    const cur = slots[i];
-    const next = i < slots.length - 1 ? slots[i + 1] : null;
-    if (next) {
-      const gap = next.start - cur.end;
-      if (
-        gap >= VO_PAUSE_GAP_SEC &&
-        timeSec >= cur.end + VO_PAUSE_SETTLE_SEC &&
-        timeSec < next.start
-      ) {
-        return cur.word;
-      }
-    } else {
-      const trailingGap = windowEndSec - cur.end;
-      if (trailingGap >= VO_PAUSE_GAP_SEC && timeSec >= cur.end + VO_PAUSE_SETTLE_SEC) {
-        return cur.word;
-      }
-    }
-  }
-  return null;
-}
-
-function getLastWordBeforePauseFromCues(
-  prevCueText: string,
-  timeSec: number,
-  rawWordTimings?: Array<{ word: string; start: number; end: number }>
-): string {
-  const cueWords = prevCueText.trim().split(/\s+/).filter(Boolean);
-  if (cueWords.length > 0) {
-    return cueWords[cueWords.length - 1];
-  }
-  if (Array.isArray(rawWordTimings) && rawWordTimings.length > 0) {
-    let latest = '';
-    for (const w of rawWordTimings) {
-      if (w && String(w.word || '').trim() && Number.isFinite(w.end) && w.end <= timeSec + 0.05) {
-        latest = String(w.word).trim();
-      }
-    }
-    return latest;
-  }
-  return '';
-}
 
 function findActiveWordIndex(
   slots: TimedWordSlot[],
@@ -420,10 +490,13 @@ function findActiveWordIndex(
   for (let i = 0; i < slots.length; i++) {
     const cur = slots[i];
     const next = i < slots.length - 1 ? slots[i + 1] : null;
+    const gapToNext = next ? next.start - cur.end : 0;
     const activeUntil = next
-      ? Math.min(next.start, cur.end + 0.45)
-      : windowEndSec - cur.end > 1.2
-        ? cur.end + 0.6
+      ? gapToNext >= VO_PAUSE_GAP_SEC
+        ? Math.min(next.start, cur.end + 0.1)
+        : Math.min(next.start, cur.end + 0.45)
+      : windowEndSec - cur.end > VO_PAUSE_GAP_SEC
+        ? cur.end + 0.15
         : windowEndSec + 0.05;
     if (timeSec >= cur.start && timeSec < activeUntil) {
       return i;
@@ -532,28 +605,12 @@ export function layoutSubtitle(
         if (activeCue === sorted[0] && slots.length > 0 && timeSec < slots[0].start - 0.005) {
           return null;
         }
-        const pausedWord = findPauseLastWord(slots, timeSec, cueEnd);
-        if (pausedWord) {
-          text = pausedWord;
-          activeWordIndex = wordByWordActive ? 0 : -1;
-        } else if (wordByWordActive) {
+        if (wordByWordActive) {
           activeWordIndex = findActiveWordIndex(slots, timeSec, cueStart, cueEnd);
         }
       }
-    } else if (isVoiceoverSynced) {
-      // Saat voiceover jeda (celah antar cue atau setelah cue terakhir), tampilkan hanya
-      // kata terakhir yang diucapkan sebelum jeda.
-      let prevCue: (typeof sorted)[number] | null = null;
-      for (const c of sorted) {
-        if (c.end <= timeSec) prevCue = c;
-      }
-      if (prevCue) {
-        text = getLastWordBeforePauseFromCues(prevCue.text, timeSec, wordTimings);
-        activeWordIndex = wordByWordActive && text ? 0 : -1;
-      } else {
-        text = '';
-      }
     } else {
+      // Di luar rentang waktu cue (jeda antar cue atau setelah cue terakhir): sembunyikan subtitle.
       text = '';
     }
   } else {
@@ -561,45 +618,39 @@ export function layoutSubtitle(
     if (isVoiceoverSynced && baseText) {
       const allWords = baseText.split(/\s+/).filter(Boolean);
       const allSlots = resolveWordTimingsForWords(allWords, wordTimings, 0, effectiveDuration);
-      const pausedWord = findPauseLastWord(allSlots, timeSec, effectiveDuration);
-      if (pausedWord) {
-        text = pausedWord;
-        activeWordIndex = wordByWordActive ? 0 : -1;
-      } else if (wordByWordActive) {
-        const maxChunkWords =
-          sub.maxWordsPerLine && sub.maxWordsPerLine > 0
-            ? Math.max(1, Math.min(16, Math.floor(sub.maxWordsPerLine)))
-            : 0;
+      const maxChunkWords =
+        sub.maxWordsPerLine && sub.maxWordsPerLine > 0
+          ? Math.max(1, Math.min(16, Math.floor(sub.maxWordsPerLine)))
+          : 0;
 
-        if (maxChunkWords > 0 && allWords.length > maxChunkWords) {
-          const chunks = buildSubtitleWordChunks(baseText, maxChunkWords);
-          let activeChunkIdx = chunks.length - 1;
-          for (let ci = 0; ci < chunks.length; ci++) {
-            const nextStart =
-              ci < chunks.length - 1
-                ? allSlots[chunks[ci + 1].start]?.start ?? effectiveDuration
-                : effectiveDuration + 1;
-            if (timeSec < nextStart) {
-              activeChunkIdx = ci;
-              break;
-            }
+      if (wordByWordActive && maxChunkWords > 0 && allWords.length > maxChunkWords) {
+        const chunks = buildSubtitleWordChunks(baseText, maxChunkWords);
+        let activeChunkIdx = chunks.length - 1;
+        for (let ci = 0; ci < chunks.length; ci++) {
+          const nextStart =
+            ci < chunks.length - 1
+              ? allSlots[chunks[ci + 1].start]?.start ?? effectiveDuration
+              : effectiveDuration + 1;
+          if (timeSec < nextStart) {
+            activeChunkIdx = ci;
+            break;
           }
-          const activeChunk = chunks[activeChunkIdx];
-          const chunkWords = allWords.slice(activeChunk.start, activeChunk.end);
-          const chunkSlots = allSlots.slice(activeChunk.start, activeChunk.end);
-          const chunkWinStart = activeChunkIdx === 0 ? 0 : chunkSlots[0]?.start ?? 0;
-          const chunkWinEnd =
-            activeChunkIdx < chunks.length - 1
-              ? allSlots[chunks[activeChunkIdx + 1].start]?.start ?? effectiveDuration
-              : effectiveDuration;
-          text = chunkWords.join(' ');
-          activeWordIndex = findActiveWordIndex(chunkSlots, timeSec, chunkWinStart, chunkWinEnd);
-        } else {
-          text = baseText;
-          activeWordIndex = findActiveWordIndex(allSlots, timeSec, 0, effectiveDuration);
         }
+        const activeChunk = chunks[activeChunkIdx];
+        const chunkWords = allWords.slice(activeChunk.start, activeChunk.end);
+        const chunkSlots = allSlots.slice(activeChunk.start, activeChunk.end);
+        const chunkWinStart = activeChunkIdx === 0 ? 0 : chunkSlots[0]?.start ?? 0;
+        const chunkWinEnd =
+          activeChunkIdx < chunks.length - 1
+            ? allSlots[chunks[activeChunkIdx + 1].start]?.start ?? effectiveDuration
+            : effectiveDuration;
+        text = chunkWords.join(' ');
+        activeWordIndex = findActiveWordIndex(chunkSlots, timeSec, chunkWinStart, chunkWinEnd);
       } else {
         text = baseText;
+        if (wordByWordActive) {
+          activeWordIndex = findActiveWordIndex(allSlots, timeSec, 0, effectiveDuration);
+        }
       }
     } else {
       text = baseText;
@@ -693,6 +744,33 @@ export function layoutSubtitle(
         ? boxX + boxWidth - padX
         : boxX + padX;
 
+  const bgStyle: SubtitleBgStyle = sub.bgStyle === 'line' ? 'line' : 'box';
+  const linePadX = round(fontPx * 0.42, 2);
+  const lineBlockH = round(
+    Math.min(lineHeightPx - Math.max(2, fontPx * 0.08), fontPx * 1.24),
+    2
+  );
+  const linesTop =
+    boxY +
+    (boxHeight - contentHeight) / 2 +
+    padY +
+    (hasTag ? tagLineHeightPx + tagGapPx : 0);
+  const lineBoxes: SubtitleLineBox[] = lines.map((line, index) => {
+    const textWidth = line.trim() ? measure(line, fontCss) : 0;
+    const width =
+      textWidth > 0 ? Math.min(boxWidth, round(textWidth + linePadX * 2, 2)) : 0;
+    const rawX =
+      textAlign === 'center'
+        ? textAnchorX - width / 2
+        : textAlign === 'right'
+          ? textAnchorX - textWidth - linePadX
+          : textAnchorX - linePadX;
+    const x = Math.max(boxX, Math.min(boxX + boxWidth - width, round(rawX, 2)));
+    const centerY = linesTop + lineHeightPx * (index + 0.5);
+    const y = round(centerY - lineBlockH / 2, 2);
+    return { x, y, width, height: textWidth > 0 ? lineBlockH : 0, textWidth };
+  });
+
   let lineTokens: SubtitleWordToken[][] | undefined;
   if (wordByWordActive && lines.length > 0) {
     let globalWordCursor = 0;
@@ -718,6 +796,8 @@ export function layoutSubtitle(
     borderPx,
     radiusPx,
     borderColorCss,
+    bgStyle,
+    lineBoxes,
     boxX,
     boxY,
     boxWidth,
@@ -831,26 +911,37 @@ export function drawSubtitleCanvas(
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
 
-  if (sub.bgOpacity > 0.01) {
+  if (sub.bgOpacity > 0.01 || layout.borderPx > 0) {
     const r = Math.max(0, layout.radiusPx);
-    // Latar belakang dengan sudut membulat (sama seperti pratinjau DOM).
-    ctx.fillStyle = hexToRgba(sub.bgColor || '#0F172A', sub.bgOpacity);
-    roundedRectPath(ctx, layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight, r);
-    ctx.fill();
+    const drawBgRect = (rx: number, ry: number, rw: number, rh: number) => {
+      if (rw <= 0 || rh <= 0) return;
+      if (sub.bgOpacity > 0.01) {
+        ctx.fillStyle = hexToRgba(sub.bgColor || '#0F172A', sub.bgOpacity);
+        roundedRectPath(ctx, rx, ry, rw, rh, r);
+        ctx.fill();
+      }
+      if (layout.borderPx > 0) {
+        ctx.strokeStyle = layout.borderColorCss;
+        ctx.lineWidth = layout.borderPx;
+        const inset = layout.borderPx / 2;
+        roundedRectPath(
+          ctx,
+          rx + inset,
+          ry + inset,
+          Math.max(0, rw - layout.borderPx),
+          Math.max(0, rh - layout.borderPx),
+          Math.max(0, r - inset)
+        );
+        ctx.stroke();
+      }
+    };
 
-    if (layout.borderPx > 0) {
-      ctx.strokeStyle = layout.borderColorCss;
-      ctx.lineWidth = layout.borderPx;
-      const inset = layout.borderPx / 2;
-      roundedRectPath(
-        ctx,
-        layout.boxX + inset,
-        layout.boxY + inset,
-        layout.boxWidth - layout.borderPx,
-        layout.boxHeight - layout.borderPx,
-        Math.max(0, r - inset)
-      );
-      ctx.stroke();
+    if (layout.bgStyle === 'line') {
+      for (const lb of layout.lineBoxes) {
+        drawBgRect(lb.x, lb.y, lb.width, lb.height);
+      }
+    } else {
+      drawBgRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
     }
   }
 

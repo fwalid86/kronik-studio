@@ -96,7 +96,7 @@ export function PropertySliderField({
                 onChange(Math.min(max, Math.max(min, parsed)));
               }}
               aria-label={label}
-              className="h-5 w-12 bg-transparent text-right font-mono text-[11px] text-slate-100 tabular-nums focus:outline-none disabled:opacity-40"
+              className="h-5 w-14 bg-transparent text-right font-mono text-[11px] text-slate-100 tabular-nums focus:outline-none disabled:opacity-40"
             />
             {unit && (
               <span className="ml-0.5 select-none font-mono text-[10px] text-slate-500">

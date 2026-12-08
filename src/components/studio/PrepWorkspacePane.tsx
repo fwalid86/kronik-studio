@@ -6,6 +6,8 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CircleDashed,
   Copy,
   FileAudio,
@@ -45,6 +47,7 @@ import {
   buildCuesFromTextByWords,
   buildSentenceCuesFromText,
   getCueAttachedItems,
+  inspectCueSyncStatus,
   mergeSubtitleCues,
   rebuildShotsFromCueGroups,
   rebuildSubtitleMarkers,
@@ -130,7 +133,7 @@ interface Props {
   onImportSubtitleFile: (sceneId: string | 'project', file: File) => Promise<void> | void;
   onUploadBgm: (file: File) => Promise<string> | void;
   onBatchGenerateTts: () => Promise<void> | void;
-  onBatchGenerateVisuals: (mode: 'ai' | 'free-stock') => Promise<void> | void;
+  onBatchGenerateVisuals: (mode: 'auto' | 'ai' | 'free-stock') => Promise<void> | void;
   onAutoFixProject: () => void;
   onEnableAllSubtitles: () => void;
   onAddScene: () => void;
@@ -240,7 +243,8 @@ export function PrepWorkspacePane({
 }: Props) {
   const [filter, setFilter] = useState<FilterMode>('all');
   const [query, setQuery] = useState('');
-  const [editingSubtitleId, setEditingSubtitleId] = useState<string | null>(null);
+  const [showFullSubtitleTextEditor, setShowFullSubtitleTextEditor] = useState(false);
+  const [expandedAttachCueId, setExpandedAttachCueId] = useState<string | null>(null);
   const [editingShotKey, setEditingShotKey] = useState<string | null>(null);
   const [copiedShotKey, setCopiedShotKey] = useState<string | null>(null);
   const [dragTarget, setDragTarget] = useState<string | null>(null);
@@ -248,11 +252,20 @@ export function PrepWorkspacePane({
   const [brokenMediaUrls, setBrokenMediaUrls] = useState<Record<string, boolean>>({});
   const [wordsPerCueSplit, setWordsPerCueSplit] = useState<number>(6);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
+  const cueStopCheckRef = useRef<number | null>(null);
 
   const summary = useMemo(() => auditProjectPrep(project), [project]);
 
+  const clearCueStopCheck = () => {
+    if (cueStopCheckRef.current !== null) {
+      window.clearInterval(cueStopCheckRef.current);
+      cueStopCheckRef.current = null;
+    }
+  };
+
   useEffect(() => {
     return () => {
+      clearCueStopCheck();
       if (audioPreviewRef.current) {
         audioPreviewRef.current.pause();
         audioPreviewRef.current.src = '';
@@ -260,13 +273,24 @@ export function PrepWorkspacePane({
     };
   }, []);
 
-  const togglePlayAudio = (sceneId: string, src: string) => {
+  const ensureAudioPreview = () => {
     if (!audioPreviewRef.current) {
       audioPreviewRef.current = new Audio();
-      audioPreviewRef.current.onended = () => setPlayingAudioSceneId(null);
-      audioPreviewRef.current.onerror = () => setPlayingAudioSceneId(null);
+      audioPreviewRef.current.onended = () => {
+        clearCueStopCheck();
+        setPlayingAudioSceneId(null);
+      };
+      audioPreviewRef.current.onerror = () => {
+        clearCueStopCheck();
+        setPlayingAudioSceneId(null);
+      };
     }
-    const audio = audioPreviewRef.current;
+    return audioPreviewRef.current;
+  };
+
+  const togglePlayAudio = (sceneId: string, src: string) => {
+    clearCueStopCheck();
+    const audio = ensureAudioPreview();
     if (playingAudioSceneId === sceneId && !audio.paused) {
       audio.pause();
       setPlayingAudioSceneId(null);
@@ -277,6 +301,51 @@ export function PrepWorkspacePane({
     audio.currentTime = 0;
     setPlayingAudioSceneId(sceneId);
     void audio.play().catch(() => setPlayingAudioSceneId(null));
+  };
+
+  const togglePlayCueSnippet = (cueKey: string, src: string, startSec: number, endSec: number) => {
+    clearCueStopCheck();
+    const audio = ensureAudioPreview();
+    if (playingAudioSceneId === cueKey && !audio.paused) {
+      audio.pause();
+      setPlayingAudioSceneId(null);
+      return;
+    }
+    audio.pause();
+    const safeStart = Math.max(0, startSec);
+    const safeEnd = Math.max(safeStart + 0.15, endSec);
+    const beginAtStart = () => {
+      try {
+        audio.currentTime = Math.min(
+          safeStart,
+          Number.isFinite(audio.duration) && audio.duration > 0 ? Math.max(0, audio.duration - 0.1) : safeStart
+        );
+      } catch {
+        // ignore seek before metadata
+      }
+      setPlayingAudioSceneId(cueKey);
+      void audio.play().catch(() => {
+        clearCueStopCheck();
+        setPlayingAudioSceneId(null);
+      });
+      cueStopCheckRef.current = window.setInterval(() => {
+        if (audio.paused || audio.currentTime >= safeEnd) {
+          audio.pause();
+          clearCueStopCheck();
+          setPlayingAudioSceneId((cur) => (cur === cueKey ? null : cur));
+        }
+      }, 30);
+    };
+
+    if (audio.src !== new URL(src, window.location.href).href) {
+      audio.src = src;
+      audio.addEventListener('loadedmetadata', beginAtStart, { once: true });
+      audio.load();
+    } else if (audio.readyState >= 1) {
+      beginAtStart();
+    } else {
+      audio.addEventListener('loadedmetadata', beginAtStart, { once: true });
+    }
   };
 
   const filteredRows = useMemo(() => {
@@ -447,7 +516,12 @@ export function PrepWorkspacePane({
       scene,
       project.audioSettings.autoFitSceneDuration
     );
-    const nextCues = buildSentenceCuesFromText(srcText, effectiveDur);
+    const nextCues = buildSentenceCuesFromText(
+      srcText,
+      effectiveDur,
+      scene.audio?.wordTimings,
+      scene.audio?.durationSec
+    );
     if (nextCues.length > 0) {
       applyCuesUpdate(scene, nextCues, true);
     }
@@ -464,7 +538,8 @@ export function PrepWorkspacePane({
       srcText,
       effectiveDur,
       maxWords,
-      scene.audio?.wordTimings
+      scene.audio?.wordTimings,
+      scene.audio?.durationSec
     );
     if (nextCues.length > 0) {
       applyCuesUpdate(scene, nextCues, true);
@@ -756,12 +831,13 @@ export function PrepWorkspacePane({
             <button
               type="button"
               disabled={isBusy}
-              onClick={() => void onBatchGenerateVisuals('ai')}
+              onClick={() => void onBatchGenerateVisuals('auto')}
+              title="Otomatis isi foto nyata untuk shot arsip/dokumenter dan ilustrasi AI untuk shot ilustrasi/rekonstruksi"
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#6366F1] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#4F46E5] disabled:opacity-40 whitespace-nowrap shrink-0"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>
-                Isi Visual AI
+                Isi Visual Otomatis
                 {summary.missingVisualCount > 0 ? ` (${summary.missingVisualCount})` : ''}
               </span>
             </button>
@@ -1693,762 +1769,986 @@ export function PrepWorkspacePane({
                   </div>
                 </div>
 
-                {/* STEP 4: SUBTITLE, PEMECAHAN & OBJEK PER PECAHAN */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragTarget(`sub:${selectedScene.id}`);
-                  }}
-                  onDragLeave={() => {
-                    if (dragTarget === `sub:${selectedScene.id}`) setDragTarget(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragTarget(null);
-                    const file = e.dataTransfer.files?.[0];
-                    if (file && /\.(srt|vtt)$/i.test(file.name)) {
-                      void onImportSubtitleFile(selectedScene.id, file);
+                {/* STEP 4: SUBTITLE & PECAHAN NARASI */}
+                {(() => {
+                  const cues = selectedScene.subtitle?.cues || [];
+                  const isManualMode = selectedScene.subtitle?.timelineMode === 'manual';
+                  const effectiveDur = getEffectiveSceneDuration(
+                    selectedScene,
+                    project.audioSettings.autoFitSceneDuration
+                  );
+                  const syncDiag = inspectCueSyncStatus(selectedScene, effectiveDur);
+                  const cueGroups = resolveCueGroupsFromScene(selectedScene, cues);
+                  const cueShotInfo = new Map<
+                    string,
+                    {
+                      shotLabel: string;
+                      groupIdx: number;
+                      posInGroup: number;
+                      groupLen: number;
                     }
-                  }}
-                  className={`mt-6 rounded-lg border p-4 transition-colors ${
-                    dragTarget === `sub:${selectedScene.id}`
-                      ? 'border-[#6366F1] bg-[#6366F1]/10'
-                      : 'border-[#242938] bg-[#11141C]'
-                  }`}
-                >
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-3">
-                        <h2 className="text-sm font-semibold text-slate-100">
-                          4. Subtitle, Pecahan Narasi &amp; Objek Per-Waktu
-                        </h2>
-                        <StatusLabel
-                          status={selectedAudit.subtitle.status}
-                          label={selectedAudit.subtitle.label}
-                        />
-                      </div>
-                      <p className="mt-0.5 text-xs text-slate-400">
-                        Pecah subtitle menjadi beberapa bagian waktu, sematkan gambar/video/suara/template grup pada setiap pecahan, lalu jadikan dasar pembuatan Shot.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateSceneById(selectedScene.id, {
-                            subtitle: {
-                              ...selectedScene.subtitle,
-                              timelineMode:
-                                selectedScene.subtitle?.timelineMode === 'manual'
-                                  ? 'auto'
-                                  : 'manual',
-                            },
-                          })
-                        }
-                        className={`inline-flex h-7 items-center rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                          selectedScene.subtitle?.timelineMode === 'manual'
-                            ? 'border-[#6366F1]/60 bg-[#6366F1]/15 text-indigo-200'
-                            : 'border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {selectedScene.subtitle?.timelineMode === 'manual'
-                          ? 'Mode: Pecahan (Manual)'
-                          : 'Mode: Otomatis'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleToggleSubtitle(selectedScene)}
-                        className={`inline-flex h-7 items-center rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                          selectedScene.subtitle?.enabled
-                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                            : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {selectedScene.subtitle?.enabled ? 'Subtitle Aktif' : 'Subtitle Nonaktif'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {editingSubtitleId === selectedScene.id ? (
-                    <textarea
-                      rows={3}
-                      value={selectedScene.subtitle?.text || ''}
-                      onChange={(e) =>
-                        onUpdateSceneById(selectedScene.id, {
-                          subtitle: {
-                            ...selectedScene.subtitle,
-                            enabled: true,
-                            text: e.target.value,
-                          },
-                        })
-                      }
-                      onBlur={() => setEditingSubtitleId(null)}
-                      autoFocus
-                      placeholder="Tulis teks subtitle adegan…"
-                      className="mb-3 w-full resize-none rounded-md border border-[#6366F1] bg-[#090B10] px-3 py-2 text-xs leading-relaxed text-slate-100 focus:outline-none"
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setEditingSubtitleId(selectedScene.id)}
-                      className="mb-3 block w-full rounded-md border border-[#242938] bg-[#090B10] px-3 py-2.5 text-left text-xs leading-relaxed text-slate-200 hover:border-[#6366F1]/50"
-                    >
-                      {selectedScene.subtitle?.cues?.length
-                        ? selectedScene.subtitle.cues.map((c) => c.text).join(' ')
-                        : selectedScene.subtitle?.text?.trim() || (
-                            <span className="text-slate-500">
-                              Klik untuk menulis atau mengedit teks subtitle adegan ini…
-                            </span>
-                          )}
-                    </button>
-                  )}
-
-                  {/* Toolbar Pemecahan Subtitle & Sinkronisasi */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[#242938] bg-[#181C27] px-3 text-xs font-medium text-slate-200 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap shrink-0">
-                      <FileText className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Unggah .SRT / .VTT</span>
-                      <input
-                        type="file"
-                        accept=".srt,.vtt,text/vtt,application/x-subrip"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          e.target.value = '';
-                          if (f) void onImportSubtitleFile(selectedScene.id, f);
-                        }}
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      disabled={!selectedScene.narrationText?.trim()}
-                      onClick={() => handleCopyNarrationToSubtitle(selectedScene)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#181C27] px-3 text-xs font-medium text-slate-200 hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
-                    >
-                      <Copy className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Salin dari Narasi</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={
-                        !selectedScene.subtitle?.text?.trim() &&
-                        !selectedScene.narrationText?.trim()
-                      }
-                      onClick={() => handleSplitSubtitleSentences(selectedScene)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#181C27] px-3 text-xs font-medium text-indigo-200 hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
-                    >
-                      <Scissors className="h-3.5 w-3.5 text-indigo-400" />
-                      <span>Pecah Kalimat</span>
-                    </button>
-
-                    <div className="inline-flex h-8 items-center overflow-hidden rounded-md border border-[#242938] bg-[#181C27]">
-                      <select
-                        aria-label="Maksimal kata per pecahan"
-                        value={wordsPerCueSplit}
-                        onChange={(e) => setWordsPerCueSplit(Number(e.target.value) || 6)}
-                        className="h-full bg-transparent px-2 text-xs text-slate-200 focus:outline-none"
-                      >
-                        <option value={4} className="bg-[#11141C]">4 kata</option>
-                        <option value={5} className="bg-[#11141C]">5 kata</option>
-                        <option value={6} className="bg-[#11141C]">6 kata</option>
-                        <option value={8} className="bg-[#11141C]">8 kata</option>
-                        <option value={10} className="bg-[#11141C]">10 kata</option>
-                      </select>
-                      <button
-                        type="button"
-                        disabled={
-                          !selectedScene.subtitle?.text?.trim() &&
-                          !selectedScene.narrationText?.trim()
-                        }
-                        onClick={() =>
-                          handleSplitSubtitleByWords(selectedScene, wordsPerCueSplit)
-                        }
-                        className="h-full border-l border-[#242938] px-2.5 text-xs font-medium text-slate-200 hover:bg-[#1E2433] hover:text-white disabled:opacity-40 whitespace-nowrap"
-                      >
-                        Pecah/Kata
-                      </button>
-                    </div>
-
-                    {selectedScene.audio?.src && (
-                      <button
-                        type="button"
-                        onClick={() => onSyncSceneSubtitle(selectedScene.id)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-700/50 bg-emerald-950/30 px-3 text-xs font-medium text-emerald-200 hover:bg-emerald-900/40 whitespace-nowrap shrink-0"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5 text-emerald-300" />
-                        <span>Sinkronkan dengan Suara</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => handleAddEmptyCue(selectedScene)}
-                      className="inline-flex h-8 items-center gap-1 rounded-md bg-[#6366F1] px-2.5 text-xs font-semibold text-white hover:bg-[#4F46E5] whitespace-nowrap shrink-0"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Tambah Pecahan</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onJumpToWorkspace(selectedAudit.sceneIndex, 'subtitle')
-                      }
-                      className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#141824] px-3 text-xs font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap shrink-0"
-                    >
-                      <span>Editor Gaya Subtitle</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Daftar Pecahan Subtitle + Sisipan Objek + Penautan Shot */}
-                  {(() => {
-                    const cues = selectedScene.subtitle?.cues || [];
-                    const effectiveDur = getEffectiveSceneDuration(
-                      selectedScene,
-                      project.audioSettings.autoFitSceneDuration
-                    );
-                    const cueGroups = resolveCueGroupsFromScene(selectedScene, cues);
-                    const cueShotInfo = new Map<
-                      string,
-                      {
-                        shotLabel: string;
-                        groupIdx: number;
-                        posInGroup: number;
-                        groupLen: number;
-                      }
-                    >();
-                    cueGroups.forEach((g, gIdx) => {
-                      const shotLabel = g.shot?.label || String(gIdx + 1).padStart(2, '0');
-                      g.cueIds.forEach((cid, pos) => {
-                        cueShotInfo.set(cid, {
-                          shotLabel,
-                          groupIdx: gIdx,
-                          posInGroup: pos,
-                          groupLen: g.cueIds.length,
-                        });
+                  >();
+                  cueGroups.forEach((g, gIdx) => {
+                    const shotLabel = g.shot?.label || String(gIdx + 1).padStart(2, '0');
+                    g.cueIds.forEach((cid, pos) => {
+                      cueShotInfo.set(cid, {
+                        shotLabel,
+                        groupIdx: gIdx,
+                        posInGroup: pos,
+                        groupLen: g.cueIds.length,
                       });
                     });
+                  });
+                  const voDuration =
+                    selectedScene.audio?.durationSec && selectedScene.audio.durationSec > 0
+                      ? Math.min(effectiveDur, selectedScene.audio.durationSec)
+                      : 0;
+                  const showFullTextarea = !isManualMode || cues.length === 0 || showFullSubtitleTextEditor;
 
-                    if (cues.length === 0) {
-                      return (
-                        <div className="mt-4 rounded-md border border-dashed border-[#242938] bg-[#090B10]/80 p-4 text-center text-xs text-slate-400">
-                          Subtitle belum dipecah. Klik{' '}
-                          <strong className="text-indigo-300">Pecah Kalimat</strong>,{' '}
-                          <strong className="text-slate-200">Pecah/Kata</strong>, atau{' '}
-                          <strong className="text-indigo-300">+ Tambah Pecahan</strong>{' '}
-                          untuk membagi narasi dan menempelkan gambar/video/suara/template grup di setiap bagian.
+                  return (
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragTarget(`sub:${selectedScene.id}`);
+                      }}
+                      onDragLeave={() => {
+                        if (dragTarget === `sub:${selectedScene.id}`) setDragTarget(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragTarget(null);
+                        const file = e.dataTransfer.files?.[0];
+                        if (file && /\.(srt|vtt)$/i.test(file.name)) {
+                          void onImportSubtitleFile(selectedScene.id, file);
+                        }
+                      }}
+                      className={`mt-6 rounded-lg border p-4 transition-colors ${
+                        dragTarget === `sub:${selectedScene.id}`
+                          ? 'border-[#6366F1] bg-[#6366F1]/10'
+                          : 'border-[#242938] bg-[#11141C]'
+                      }`}
+                    >
+                      {/* A. Header & Mode Switch */}
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#242938] pb-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <h2 className="text-sm font-semibold text-slate-100">
+                              4. Subtitle &amp; Pecahan Narasi
+                            </h2>
+                            <StatusLabel
+                              status={selectedAudit.subtitle.status}
+                              label={selectedAudit.subtitle.label}
+                            />
+                          </div>
+                          <p className="mt-1 text-xs text-slate-400">
+                            Atur teks subtitle, selaraskan waktu dengan suara VO, lalu pecah &amp; tempelkan visual atau suara pada tiap bagian.
+                          </p>
                         </div>
-                      );
-                    }
 
-                    return (
-                      <div className="mt-4 space-y-3 border-t border-[#242938] pt-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-200">
-                            Daftar Pecahan Subtitle ({cues.length} bagian)
-                          </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="inline-flex rounded-md border border-[#242938] bg-[#090B10] p-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSceneById(selectedScene.id, {
+                                  subtitle: {
+                                    ...selectedScene.subtitle,
+                                    timelineMode: 'auto',
+                                  },
+                                })
+                              }
+                              className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                !isManualMode
+                                  ? 'bg-[#6366F1] text-white'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              Otomatis
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSceneById(selectedScene.id, {
+                                  subtitle: {
+                                    ...selectedScene.subtitle,
+                                    timelineMode: 'manual',
+                                  },
+                                })
+                              }
+                              className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                isManualMode
+                                  ? 'bg-[#6366F1] text-white'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              Per Pecahan
+                            </button>
+                          </div>
+
                           <button
                             type="button"
-                            onClick={() => handleBuildOneShotPerCue(selectedScene)}
-                            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#6366F1]/50 bg-[#6366F1]/15 px-2.5 text-[11px] font-semibold text-indigo-200 hover:bg-[#6366F1]/25 whitespace-nowrap"
+                            onClick={() => handleToggleSubtitle(selectedScene)}
+                            className={`inline-flex h-7 items-center rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              selectedScene.subtitle?.enabled
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
+                            }`}
                           >
-                            <Film className="h-3.5 w-3.5" />
+                            {selectedScene.subtitle?.enabled ? 'Tampil' : 'Nonaktif'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onJumpToWorkspace(selectedAudit.sceneIndex, 'subtitle')
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#242938] bg-[#141824] px-2.5 text-xs font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap shrink-0"
+                          >
+                            <span>Gaya Subtitle</span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* B. Status Sinkronisasi VO */}
+                      {selectedScene.audio?.src && (
+                        <div
+                          className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
+                            syncDiag.state === 'drifted'
+                              ? 'border-amber-500/40 bg-amber-950/25 text-amber-200'
+                              : syncDiag.state === 'synced'
+                                ? 'border-emerald-700/40 bg-emerald-950/20 text-emerald-200'
+                                : 'border-[#242938] bg-[#090B10] text-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            {syncDiag.state === 'drifted' ? (
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                            ) : syncDiag.state === 'synced' ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                            ) : (
+                              <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                            )}
+                            <span>{syncDiag.label}</span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onSyncSceneSubtitle(selectedScene.id)}
+                            className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              syncDiag.state === 'drifted'
+                                ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                                : 'border border-emerald-700/50 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/50'
+                            }`}
+                          >
+                            <RefreshCw className="h-3 w-3" />
                             <span>
-                              {(selectedScene.shots?.length ?? 0) > 0
-                                ? `Reset Semua: 1 Pecahan = 1 Shot (${cues.length})`
-                                : `Jadikan Semua Shot (1:1 · ${cues.length} Shot)`}
+                              {syncDiag.state === 'synced'
+                                ? 'Sinkronkan Ulang VO'
+                                : 'Sinkronkan dengan Suara VO'}
                             </span>
                           </button>
                         </div>
+                      )}
 
-                        <div className="space-y-2.5">
-                          {cues.map((cue, cueIdx) => {
-                            const attached = getCueAttachedItems(selectedScene, cue);
-                            const shotInfo = cueShotInfo.get(cue.id);
-                            const prevGroup =
-                              shotInfo && shotInfo.groupIdx > 0
-                                ? cueGroups[shotInfo.groupIdx - 1]
-                                : null;
-                            const prevShotLabel = prevGroup
-                              ? prevGroup.shot?.label ||
-                                String(shotInfo!.groupIdx).padStart(2, '0')
-                              : null;
-                            const cueDropKey = `cue:${selectedScene.id}:${cue.id}`;
-
-                            return (
-                              <div
-                                key={cue.id}
-                                onDragOver={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setDragTarget(cueDropKey);
-                                }}
-                                onDragLeave={() => {
-                                  if (dragTarget === cueDropKey) setDragTarget(null);
-                                }}
-                                onDrop={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setDragTarget(null);
-                                  const f = e.dataTransfer.files?.[0];
-                                  if (!f) return;
-                                  if (
-                                    f.type.startsWith('audio/') ||
-                                    /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(f.name)
-                                  ) {
-                                    void onUploadCueAudioObject?.(
-                                      selectedScene.id,
-                                      f,
-                                      cue.id,
-                                      cue.start
-                                    );
-                                  } else if (
-                                    f.type.startsWith('image/') ||
-                                    f.type.startsWith('video/') ||
-                                    /\.(png|jpe?g|webp|gif|svg|bmp|avif|mp4|webm|mov|m4v)$/i.test(
-                                      f.name
-                                    )
-                                  ) {
-                                    void onUploadCueVisualObject?.(
-                                      selectedScene.id,
-                                      f,
-                                      cue.id,
-                                      cue.start,
-                                      cue.end
-                                    );
-                                  }
-                                }}
-                                className={`space-y-2.5 rounded-lg border p-3 transition-colors ${
-                                  dragTarget === cueDropKey
-                                    ? 'border-[#6366F1] bg-[#6366F1]/10'
-                                    : 'border-[#242938] bg-[#090B10]'
-                                }`}
+                      {/* C. Sumber Teks Utuh & Alat Pemecah */}
+                      <div className="mt-3 rounded-md border border-[#242938] bg-[#090B10]/90 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                              Sumber Teks Subtitle
+                            </span>
+                            {isManualMode && cues.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setShowFullSubtitleTextEditor((prev) => !prev)
+                                }
+                                className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2 text-[11px] font-medium text-slate-300 hover:border-[#6366F1]/50 hover:text-white"
                               >
-                                {/* Baris header cue: nomor, waktu, status shot, aksi pecahan */}
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="inline-flex h-6 items-center rounded bg-[#181C27] border border-[#242938] px-2 font-mono text-[11px] font-semibold text-indigo-300 tabular-nums">
-                                      #{String(cueIdx + 1).padStart(2, '0')}
-                                    </span>
+                                {showFullSubtitleTextEditor ? (
+                                  <>
+                                    <ChevronUp className="h-3 w-3" />
+                                    <span>Tutup Teks Utuh</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="h-3 w-3" />
+                                    <span>Edit Teks Utuh</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
 
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={effectiveDur}
-                                      step={0.05}
-                                      aria-label={`Mulai pecahan ${cueIdx + 1}`}
-                                      value={Number(cue.start.toFixed(2))}
-                                      onChange={(e) => {
-                                        const val = Math.max(
-                                          0,
-                                          Math.min(effectiveDur, parseFloat(e.target.value) || 0)
-                                        );
-                                        const next = cues.map((c) =>
-                                          c.id === cue.id
-                                            ? { ...c, start: val, end: Math.max(val + 0.1, c.end) }
-                                            : c
-                                        );
-                                        applyCuesUpdate(selectedScene, next, true);
-                                      }}
-                                      className="h-6 w-16 rounded border border-[#242938] bg-[#141824] px-1.5 font-mono text-[11px] tabular-nums text-slate-100 focus:border-[#6366F1] focus:outline-none"
-                                    />
-                                    <span className="text-[11px] text-slate-500">→</span>
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={effectiveDur}
-                                      step={0.05}
-                                      aria-label={`Selesai pecahan ${cueIdx + 1}`}
-                                      value={Number(cue.end.toFixed(2))}
-                                      onChange={(e) => {
-                                        const val = Math.max(
-                                          cue.start + 0.1,
-                                          Math.min(effectiveDur, parseFloat(e.target.value) || 0)
-                                        );
-                                        const next = cues.map((c) =>
-                                          c.id === cue.id ? { ...c, end: val } : c
-                                        );
-                                        applyCuesUpdate(selectedScene, next, true);
-                                      }}
-                                      className="h-6 w-16 rounded border border-[#242938] bg-[#141824] px-1.5 font-mono text-[11px] tabular-nums text-slate-100 focus:border-[#6366F1] focus:outline-none"
-                                    />
-                                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                                      ({Math.max(0, cue.end - cue.start).toFixed(1)}d)
-                                    </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!selectedScene.narrationText?.trim()}
+                              onClick={() => {
+                                handleCopyNarrationToSubtitle(selectedScene);
+                                if (isManualMode && cues.length > 0) {
+                                  setShowFullSubtitleTextEditor(true);
+                                }
+                              }}
+                              className="inline-flex h-7 items-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2.5 text-[11px] font-medium text-slate-200 hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap"
+                            >
+                              <Copy className="h-3 w-3 text-slate-400" />
+                              <span>Salin dari Narasi</span>
+                            </button>
 
-                                    {shotInfo && (
-                                      <span className="ml-1 inline-flex h-6 items-center gap-1 rounded border border-indigo-500/30 bg-indigo-950/40 px-2 font-mono text-[10px] font-medium text-indigo-200">
-                                        <Film className="h-3 w-3 text-indigo-300" />
-                                        <span>
-                                          Shot {shotInfo.shotLabel}
-                                          {shotInfo.groupLen > 1
-                                            ? ` (${shotInfo.posInGroup + 1}/${shotInfo.groupLen})`
-                                            : ''}
-                                        </span>
-                                      </span>
-                                    )}
-                                  </div>
+                            <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2.5 text-[11px] font-medium text-slate-200 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap">
+                              <FileText className="h-3 w-3 text-slate-400" />
+                              <span>Impor .SRT / .VTT</span>
+                              <input
+                                type="file"
+                                accept=".srt,.vtt,text/vtt,application/x-subrip"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) void onImportSubtitleFile(selectedScene.id, f);
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
 
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {/* Kontrol penggabungan / pemisahan ke Shot */}
-                                    {shotInfo &&
-                                      shotInfo.posInGroup === 0 &&
-                                      prevShotLabel && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleMergeCueWithPrevShot(selectedScene, cue.id)
-                                          }
-                                          title={`Gabungkan pecahan ini ke Shot ${prevShotLabel}`}
-                                          className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2 text-[10px] font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
-                                        >
-                                          <span>Gabung ke Shot {prevShotLabel}</span>
-                                        </button>
-                                      )}
-                                    {shotInfo &&
-                                      shotInfo.posInGroup > 0 &&
-                                      shotInfo.groupLen > 1 && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleSplitCueIntoOwnShot(selectedScene, cue.id)
-                                          }
-                                          title="Pisahkan pecahan ini menjadi Shot baru mulai dari sini"
-                                          className="inline-flex h-6 items-center gap-1 rounded border border-amber-500/40 bg-amber-950/30 px-2 text-[10px] font-medium text-amber-200 hover:bg-amber-900/40 whitespace-nowrap"
-                                        >
-                                          <Scissors className="h-3 w-3" />
-                                          <span>Pisah Jadi Shot Baru</span>
-                                        </button>
-                                      )}
+                        {showFullTextarea && (
+                          <textarea
+                            rows={2}
+                            value={selectedScene.subtitle?.text || ''}
+                            onChange={(e) =>
+                              onUpdateSceneById(selectedScene.id, {
+                                subtitle: {
+                                  ...selectedScene.subtitle,
+                                  enabled: true,
+                                  text: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder="Tulis teks subtitle utuh untuk adegan ini, atau klik Salin dari Narasi…"
+                            className="w-full resize-y rounded-md border border-[#242938] bg-[#11141C] px-3 py-2 text-xs leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-[#6366F1] focus:outline-none"
+                          />
+                        )}
 
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const [first, second] = splitSubtitleCueInHalf(cue);
-                                        const next = [
-                                          ...cues.slice(0, cueIdx),
-                                          first,
-                                          second,
-                                          ...cues.slice(cueIdx + 1),
-                                        ];
-                                        applyCuesUpdate(selectedScene, next, true);
-                                      }}
-                                      title="Pecah bagian subtitle ini menjadi 2 pecahan"
-                                      className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
-                                    >
-                                      <Scissors className="h-3 w-3" />
-                                      <span>Pecah 2</span>
-                                    </button>
+                        {/* Bar Pemecahan Teks */}
+                        <div className="flex flex-wrap items-center gap-2 border-t border-[#242938]/70 pt-2.5">
+                          <span className="text-[11px] font-medium text-slate-400">
+                            Pecah menjadi bagian:
+                          </span>
 
-                                    {cueIdx < cues.length - 1 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const merged = mergeSubtitleCues(
-                                            cue,
-                                            cues[cueIdx + 1]
-                                          );
-                                          const next = [
-                                            ...cues.slice(0, cueIdx),
-                                            merged,
-                                            ...cues.slice(cueIdx + 2),
-                                          ];
-                                          applyCuesUpdate(selectedScene, next, true);
-                                        }}
-                                        title="Gabungkan dengan pecahan di bawahnya"
-                                        className="inline-flex h-6 items-center rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
-                                      >
-                                        Gabung ↓
-                                      </button>
-                                    )}
+                          <button
+                            type="button"
+                            disabled={
+                              !selectedScene.subtitle?.text?.trim() &&
+                              !selectedScene.narrationText?.trim()
+                            }
+                            onClick={() => handleSplitSubtitleSentences(selectedScene)}
+                            className="inline-flex h-7 items-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2.5 text-[11px] font-medium text-indigo-200 hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap"
+                          >
+                            <Scissors className="h-3 w-3 text-indigo-400" />
+                            <span>Pecah Kalimat</span>
+                          </button>
 
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const next = cues.filter((c) => c.id !== cue.id);
-                                        applyCuesUpdate(selectedScene, next, true);
-                                      }}
-                                      title="Hapus pecahan subtitle ini"
-                                      aria-label={`Hapus pecahan ${cueIdx + 1}`}
-                                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 hover:border-red-500/50 hover:text-red-400"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                </div>
+                          <div className="inline-flex h-7 items-center overflow-hidden rounded border border-[#242938] bg-[#181C27]">
+                            <select
+                              aria-label="Maksimal kata per pecahan"
+                              value={wordsPerCueSplit}
+                              onChange={(e) =>
+                                setWordsPerCueSplit(Number(e.target.value) || 6)
+                              }
+                              className="h-full bg-transparent px-2 text-[11px] text-slate-200 focus:outline-none"
+                            >
+                              <option value={4} className="bg-[#11141C]">4 kata</option>
+                              <option value={5} className="bg-[#11141C]">5 kata</option>
+                              <option value={6} className="bg-[#11141C]">6 kata</option>
+                              <option value={8} className="bg-[#11141C]">8 kata</option>
+                              <option value={10} className="bg-[#11141C]">10 kata</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={
+                                !selectedScene.subtitle?.text?.trim() &&
+                                !selectedScene.narrationText?.trim()
+                              }
+                              onClick={() =>
+                                handleSplitSubtitleByWords(selectedScene, wordsPerCueSplit)
+                              }
+                              className="h-full border-l border-[#242938] px-2.5 text-[11px] font-medium text-slate-200 hover:bg-[#1E2433] hover:text-white disabled:opacity-40 whitespace-nowrap"
+                            >
+                              Pecah per Kata
+                            </button>
+                          </div>
 
-                                {/* Teks Pecahan Subtitle */}
-                                <textarea
-                                  rows={2}
-                                  value={cue.text}
-                                  onChange={(e) => {
-                                    const next = cues.map((c) =>
-                                      c.id === cue.id ? { ...c, text: e.target.value } : c
-                                    );
-                                    applyCuesUpdate(selectedScene, next, true);
+                          <button
+                            type="button"
+                            onClick={() => handleAddEmptyCue(selectedScene)}
+                            className="ml-auto inline-flex h-7 items-center gap-1 rounded bg-[#6366F1] px-2.5 text-[11px] font-semibold text-white hover:bg-[#4F46E5] whitespace-nowrap"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Tambah Baris</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* D. Peta Waktu Mini + Daftar Pecahan */}
+                      {cues.length === 0 ? (
+                        <div className="mt-4 rounded-md border border-dashed border-[#242938] bg-[#090B10]/80 p-4 text-center text-xs text-slate-400">
+                          {isManualMode
+                            ? 'Belum ada pecahan subtitle. Klik Pecah Kalimat, Pecah per Kata, atau Tambah Baris di atas.'
+                            : 'Mode Otomatis aktif — subtitle tampil langsung mengikuti narasi adegan. Pindah ke Per Pecahan jika ingin mengatur waktu dan objek per bagian.'}
+                        </div>
+                      ) : (
+                        <div className="mt-4 space-y-3">
+                          {/* Peta Waktu Mini */}
+                          <div className="rounded-md border border-[#242938] bg-[#090B10] p-2.5">
+                            <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono text-slate-400 tabular-nums">
+                              <span>
+                                Peta Waktu ({cues.length} bagian · total {effectiveDur.toFixed(1)}d)
+                              </span>
+                              {voDuration > 0 && (
+                                <span className="text-emerald-400">
+                                  Suara VO: 0.0 – {voDuration.toFixed(1)}d
+                                </span>
+                              )}
+                            </div>
+                            <div className="relative h-7 w-full overflow-hidden rounded border border-[#242938] bg-[#11141C]">
+                              {voDuration > 0 && (
+                                <div
+                                  className="pointer-events-none absolute inset-y-0 left-0 border-r border-emerald-500/40 bg-emerald-500/5"
+                                  style={{
+                                    width: `${Math.min(100, (voDuration / Math.max(0.2, effectiveDur)) * 100)}%`,
                                   }}
-                                  placeholder="Tulis teks pecahan subtitle pada rentang waktu ini…"
-                                  className="w-full resize-none rounded border border-[#242938] bg-[#11141C] px-2.5 py-1.5 text-xs leading-snug text-slate-100 placeholder:text-slate-600 focus:border-[#6366F1] focus:outline-none"
                                 />
+                              )}
+                              {cues.map((cue, idx) => {
+                                const leftPct = Math.max(
+                                  0,
+                                  Math.min(100, (cue.start / Math.max(0.2, effectiveDur)) * 100)
+                                );
+                                const widthPct = Math.max(
+                                  2.5,
+                                  Math.min(
+                                    100 - leftPct,
+                                    ((cue.end - cue.start) / Math.max(0.2, effectiveDur)) * 100
+                                  )
+                                );
+                                const cuePlayKey = `cue-vo:${cue.id}`;
+                                const isCuePlaying = playingAudioSceneId === cuePlayKey;
+                                return (
+                                  <button
+                                    key={`tl-${cue.id}`}
+                                    type="button"
+                                    disabled={!selectedScene.audio?.src}
+                                    onClick={() => {
+                                      if (selectedScene.audio?.src) {
+                                        togglePlayCueSnippet(
+                                          cuePlayKey,
+                                          selectedScene.audio.src,
+                                          cue.start,
+                                          cue.end
+                                        );
+                                      }
+                                    }}
+                                    title={`#${String(idx + 1).padStart(2, '0')} (${cue.start.toFixed(2)}–${cue.end.toFixed(2)}d): ${cue.text}`}
+                                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                                    className={`absolute top-1 bottom-1 flex items-center justify-center overflow-hidden rounded-sm border px-1 font-mono text-[10px] font-semibold transition-colors ${
+                                      isCuePlaying
+                                        ? 'border-indigo-300 bg-[#6366F1] text-white'
+                                        : 'border-[#6366F1]/40 bg-[#6366F1]/20 text-indigo-200 hover:bg-[#6366F1]/35'
+                                    } disabled:cursor-default`}
+                                  >
+                                    <span className="truncate">
+                                      #{String(idx + 1).padStart(2, '0')}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
 
-                                {/* Bar Tambah Objek pada Pecahan (Gambar/Video, Suara, Template Grup) */}
-                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                  <span className="mr-1 text-[10px] font-medium text-slate-500">
-                                    Sisipkan di pecahan ini:
-                                  </span>
+                          {/* Header Daftar Pecahan + Reset Shot */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-200">
+                              Daftar Pecahan ({cues.length} bagian)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleBuildOneShotPerCue(selectedScene)}
+                              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#6366F1]/50 bg-[#6366F1]/15 px-2.5 text-[11px] font-semibold text-indigo-200 hover:bg-[#6366F1]/25 whitespace-nowrap"
+                            >
+                              <Film className="h-3.5 w-3.5" />
+                              <span>
+                                {(selectedScene.shots?.length ?? 0) > 0
+                                  ? `Reset Shot (1 Pecahan = 1 Shot)`
+                                  : `Buat Shot Otomatis (${cues.length} Shot)`}
+                              </span>
+                            </button>
+                          </div>
 
-                                  <div className="inline-flex h-7 items-center overflow-hidden rounded border border-[#242938] bg-[#141824]">
-                                    <label className="inline-flex h-full cursor-pointer items-center gap-1 px-2 text-[11px] font-medium text-slate-200 hover:bg-[#1E2433] whitespace-nowrap">
-                                      <ImageIcon className="h-3 w-3 text-indigo-300" />
-                                      <span>+ Gambar/Video</span>
-                                      <input
-                                        type="file"
-                                        accept="image/*,video/*"
-                                        className="hidden"
-                                        onChange={(e) => {
-                                          const f = e.target.files?.[0];
-                                          e.target.value = '';
-                                          if (f) {
-                                            void onUploadCueVisualObject?.(
-                                              selectedScene.id,
-                                              f,
-                                              cue.id,
+                          {/* Kartu Pecahan */}
+                          <div className="space-y-2.5">
+                            {cues.map((cue, cueIdx) => {
+                              const attached = getCueAttachedItems(selectedScene, cue);
+                              const hasAttachments =
+                                attached.layers.length > 0 ||
+                                attached.audioObjects.length > 0 ||
+                                attached.groups.length > 0;
+                              const isAttachOpen = expandedAttachCueId === cue.id;
+                              const shotInfo = cueShotInfo.get(cue.id);
+                              const prevGroup =
+                                shotInfo && shotInfo.groupIdx > 0
+                                  ? cueGroups[shotInfo.groupIdx - 1]
+                                  : null;
+                              const prevShotLabel = prevGroup
+                                ? prevGroup.shot?.label ||
+                                  String(shotInfo!.groupIdx).padStart(2, '0')
+                                : null;
+                              const cueDropKey = `cue:${selectedScene.id}:${cue.id}`;
+                              const cuePlayKey = `cue-vo:${cue.id}`;
+                              const isCuePlaying = playingAudioSceneId === cuePlayKey;
+
+                              return (
+                                <div
+                                  key={cue.id}
+                                  onDragOver={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setDragTarget(cueDropKey);
+                                  }}
+                                  onDragLeave={() => {
+                                    if (dragTarget === cueDropKey) setDragTarget(null);
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setDragTarget(null);
+                                    const f = e.dataTransfer.files?.[0];
+                                    if (!f) return;
+                                    if (
+                                      f.type.startsWith('audio/') ||
+                                      /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(f.name)
+                                    ) {
+                                      void onUploadCueAudioObject?.(
+                                        selectedScene.id,
+                                        f,
+                                        cue.id,
+                                        cue.start
+                                      );
+                                    } else if (
+                                      f.type.startsWith('image/') ||
+                                      f.type.startsWith('video/') ||
+                                      /\.(png|jpe?g|webp|gif|svg|bmp|avif|mp4|webm|mov|m4v)$/i.test(
+                                        f.name
+                                      )
+                                    ) {
+                                      void onUploadCueVisualObject?.(
+                                        selectedScene.id,
+                                        f,
+                                        cue.id,
+                                        cue.start,
+                                        cue.end
+                                      );
+                                    }
+                                  }}
+                                  className={`space-y-2 rounded-lg border p-3 transition-colors ${
+                                    dragTarget === cueDropKey || isCuePlaying
+                                      ? 'border-[#6366F1] bg-[#6366F1]/10'
+                                      : 'border-[#242938] bg-[#090B10]'
+                                  }`}
+                                >
+                                  {/* Baris 1: Nomor + Play Snippet + Waktu + Shot + Aksi Teks */}
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="inline-flex h-6 items-center rounded border border-[#242938] bg-[#181C27] px-2 font-mono text-[11px] font-semibold text-indigo-300 tabular-nums">
+                                        #{String(cueIdx + 1).padStart(2, '0')}
+                                      </span>
+
+                                      {selectedScene.audio?.src && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const audioSrc = selectedScene.audio?.src;
+                                            if (!audioSrc) return;
+                                            togglePlayCueSnippet(
+                                              cuePlayKey,
+                                              audioSrc,
                                               cue.start,
                                               cue.end
                                             );
+                                          }}
+                                          title={
+                                            isCuePlaying
+                                              ? 'Hentikan pratinjau VO bagian ini'
+                                              : 'Putar suara VO pada rentang waktu ini'
                                           }
-                                        }}
-                                      />
-                                    </label>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onOpenAssetLibraryForScene(
-                                          selectedScene.id,
-                                          undefined,
-                                          undefined,
-                                          {
-                                            cueId: cue.id,
-                                            cueStartSec: cue.start,
-                                            cueEndSec: cue.end,
-                                            audioOnly: false,
-                                          }
-                                        )
-                                      }
-                                      title="Pilih gambar atau video dari Pustaka Aset"
-                                      className="inline-flex h-full items-center border-l border-[#242938] px-1.5 text-slate-400 hover:bg-[#1E2433] hover:text-indigo-300"
-                                    >
-                                      <FolderOpen className="h-3 w-3" />
-                                    </button>
-                                  </div>
-
-                                  <div className="inline-flex h-7 items-center overflow-hidden rounded border border-[#242938] bg-[#141824]">
-                                    <label className="inline-flex h-full cursor-pointer items-center gap-1 px-2 text-[11px] font-medium text-slate-200 hover:bg-[#1E2433] whitespace-nowrap">
-                                      <Volume2 className="h-3 w-3 text-emerald-300" />
-                                      <span>+ Suara</span>
-                                      <input
-                                        type="file"
-                                        accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
-                                        className="hidden"
-                                        onChange={(e) => {
-                                          const f = e.target.files?.[0];
-                                          e.target.value = '';
-                                          if (f) {
-                                            void onUploadCueAudioObject?.(
-                                              selectedScene.id,
-                                              f,
-                                              cue.id,
-                                              cue.start
-                                            );
-                                          }
-                                        }}
-                                      />
-                                    </label>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onOpenAssetLibraryForScene(
-                                          selectedScene.id,
-                                          undefined,
-                                          undefined,
-                                          {
-                                            cueId: cue.id,
-                                            cueStartSec: cue.start,
-                                            cueEndSec: cue.end,
-                                            audioOnly: true,
-                                          }
-                                        )
-                                      }
-                                      title="Pilih suara / SFX dari Pustaka Aset"
-                                      className="inline-flex h-full items-center border-l border-[#242938] px-1.5 text-slate-400 hover:bg-[#1E2433] hover:text-emerald-300"
-                                    >
-                                      <FolderOpen className="h-3 w-3" />
-                                    </button>
-                                  </div>
-
-                                  {objectTemplates.length > 0 ? (
-                                    <div className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2">
-                                      <LayoutTemplate className="h-3 w-3 shrink-0 text-amber-300" />
-                                      <select
-                                        aria-label={`Sisipkan template grup untuk pecahan ${cueIdx + 1}`}
-                                        value=""
-                                        onChange={(e) => {
-                                          const tplId = e.target.value;
-                                          if (!tplId) return;
-                                          onInsertObjectTemplateForCue?.(
-                                            selectedScene.id,
-                                            tplId,
-                                            cue.id,
-                                            cue.start,
-                                            cue.end
-                                          );
-                                        }}
-                                        className="h-full max-w-[175px] bg-transparent text-[11px] font-medium text-slate-200 focus:outline-none"
-                                      >
-                                        <option value="" className="bg-[#11141C]">
-                                          + Template Grup…
-                                        </option>
-                                        {objectTemplates.map((tpl) => (
-                                          <option
-                                            key={tpl.id}
-                                            value={tpl.id}
-                                            className="bg-[#11141C]"
-                                          >
-                                            {tpl.name} ({tpl.objectCount})
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </div>
-                                  ) : (
-                                    <span className="text-[10px] text-slate-600">
-                                      (Belum ada template grup tersimpan)
-                                    </span>
-                                  )}
-                                </div>
-
-                                {/* Daftar Objek yang Sudah Terpasang pada Pecahan Ini */}
-                                {(attached.layers.length > 0 ||
-                                  attached.audioObjects.length > 0 ||
-                                  attached.groups.length > 0) && (
-                                  <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-[#242938]/80 bg-[#11141C]/80 p-2">
-                                    {attached.layers.map((layerObj) => (
-                                      <div
-                                        key={layerObj.id}
-                                        className="inline-flex items-center gap-1.5 rounded border border-[#2A3042] bg-[#181C27] px-2 py-1 text-[11px] text-slate-200"
-                                      >
-                                        {layerObj.mediaType === 'video' ||
-                                        isVideoSrc(layerObj.imageSrc) ? (
-                                          <Film className="h-3 w-3 shrink-0 text-indigo-300" />
-                                        ) : (
-                                          <img
-                                            src={layerObj.imageSrc}
-                                            alt={layerObj.name}
-                                            className="h-4 w-4 rounded-sm object-cover"
-                                          />
-                                        )}
-                                        <span className="max-w-[130px] truncate font-medium">
-                                          {layerObj.name}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            onRemoveCueAttachment?.(
-                                              selectedScene.id,
-                                              'layer',
-                                              layerObj.id
-                                            )
-                                          }
-                                          title="Hapus objek dari pecahan ini"
-                                          className="ml-0.5 text-slate-400 hover:text-red-400"
+                                          className={`inline-flex h-6 w-6 items-center justify-center rounded border transition-colors ${
+                                            isCuePlaying
+                                              ? 'border-[#6366F1] bg-[#6366F1] text-white'
+                                              : 'border-[#242938] bg-[#141824] text-emerald-300 hover:border-emerald-500/50 hover:text-emerald-200'
+                                          }`}
                                         >
-                                          <X className="h-3 w-3" />
+                                          {isCuePlaying ? (
+                                            <Pause className="h-3 w-3" />
+                                          ) : (
+                                            <Play className="h-3 w-3" />
+                                          )}
                                         </button>
-                                      </div>
-                                    ))}
+                                      )}
 
-                                    {attached.audioObjects.map((audioObj) => {
-                                      const playKey = `cue-aud:${audioObj.id}`;
-                                      const isPlaying = playingAudioSceneId === playKey;
-                                      return (
-                                        <div
-                                          key={audioObj.id}
-                                          className="inline-flex items-center gap-1.5 rounded border border-emerald-700/40 bg-emerald-950/30 px-2 py-1 text-[11px] text-emerald-200"
-                                        >
+                                      <div className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#141824] px-1.5 py-0.5">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={effectiveDur}
+                                          step={0.05}
+                                          aria-label={`Mulai pecahan ${cueIdx + 1}`}
+                                          value={Number(cue.start.toFixed(2))}
+                                          onChange={(e) => {
+                                            const val = Math.max(
+                                              0,
+                                              Math.min(
+                                                effectiveDur,
+                                                parseFloat(e.target.value) || 0
+                                              )
+                                            );
+                                            const next = cues.map((c) =>
+                                              c.id === cue.id
+                                                ? {
+                                                    ...c,
+                                                    start: val,
+                                                    end: Math.max(val + 0.1, c.end),
+                                                  }
+                                                : c
+                                            );
+                                            applyCuesUpdate(selectedScene, next, true);
+                                          }}
+                                          className="h-5 w-14 bg-transparent font-mono text-[11px] tabular-nums text-slate-100 focus:outline-none"
+                                        />
+                                        <span className="text-[11px] text-slate-500">–</span>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={effectiveDur}
+                                          step={0.05}
+                                          aria-label={`Selesai pecahan ${cueIdx + 1}`}
+                                          value={Number(cue.end.toFixed(2))}
+                                          onChange={(e) => {
+                                            const val = Math.max(
+                                              cue.start + 0.1,
+                                              Math.min(
+                                                effectiveDur,
+                                                parseFloat(e.target.value) || 0
+                                              )
+                                            );
+                                            const next = cues.map((c) =>
+                                              c.id === cue.id ? { ...c, end: val } : c
+                                            );
+                                            applyCuesUpdate(selectedScene, next, true);
+                                          }}
+                                          className="h-5 w-14 bg-transparent font-mono text-[11px] tabular-nums text-slate-100 focus:outline-none"
+                                        />
+                                      </div>
+
+                                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                        {Math.max(0, cue.end - cue.start).toFixed(1)}d
+                                      </span>
+
+                                      {shotInfo && (
+                                        <span className="inline-flex h-6 items-center gap-1 rounded border border-indigo-500/30 bg-indigo-950/40 px-2 font-mono text-[10px] font-medium text-indigo-200">
+                                          <Film className="h-3 w-3 text-indigo-300" />
+                                          <span>
+                                            Shot {shotInfo.shotLabel}
+                                            {shotInfo.groupLen > 1
+                                              ? ` · ${shotInfo.posInGroup + 1}/${shotInfo.groupLen}`
+                                              : ''}
+                                          </span>
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {/* Aksi Pengelompokan Shot (dibedakan jelas dari aksi teks) */}
+                                      {shotInfo &&
+                                        shotInfo.posInGroup === 0 &&
+                                        prevShotLabel && (
                                           <button
                                             type="button"
                                             onClick={() =>
-                                              togglePlayAudio(playKey, audioObj.src)
+                                              handleMergeCueWithPrevShot(
+                                                selectedScene,
+                                                cue.id
+                                              )
                                             }
-                                            title={isPlaying ? 'Jeda suara' : 'Putar suara'}
-                                            className="text-emerald-300 hover:text-white"
+                                            title={`Masukkan pecahan ini ke Shot ${prevShotLabel}`}
+                                            className="inline-flex h-6 items-center gap-1 rounded border border-indigo-500/30 bg-indigo-950/30 px-2 text-[10px] font-medium text-indigo-200 hover:border-indigo-400/60 hover:text-white whitespace-nowrap"
                                           >
-                                            {isPlaying ? (
-                                              <Pause className="h-3 w-3" />
-                                            ) : (
-                                              <Play className="h-3 w-3" />
-                                            )}
+                                            <span>Masuk Shot {prevShotLabel}</span>
                                           </button>
+                                        )}
+                                      {shotInfo &&
+                                        shotInfo.posInGroup > 0 &&
+                                        shotInfo.groupLen > 1 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleSplitCueIntoOwnShot(
+                                                selectedScene,
+                                                cue.id
+                                              )
+                                            }
+                                            title="Jadikan pecahan ini awal Shot baru"
+                                            className="inline-flex h-6 items-center gap-1 rounded border border-amber-500/40 bg-amber-950/30 px-2 text-[10px] font-medium text-amber-200 hover:bg-amber-900/40 whitespace-nowrap"
+                                          >
+                                            <span>Jadikan Shot Baru</span>
+                                          </button>
+                                        )}
+
+                                      {shotInfo &&
+                                        ((shotInfo.posInGroup === 0 && prevShotLabel) ||
+                                          (shotInfo.posInGroup > 0 &&
+                                            shotInfo.groupLen > 1)) && (
+                                          <span className="text-slate-700">|</span>
+                                        )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const [first, second] = splitSubtitleCueInHalf(cue);
+                                          const next = [
+                                            ...cues.slice(0, cueIdx),
+                                            first,
+                                            second,
+                                            ...cues.slice(cueIdx + 1),
+                                          ];
+                                          applyCuesUpdate(selectedScene, next, true);
+                                        }}
+                                        title="Belah teks & waktu bagian ini menjadi 2 baris"
+                                        className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
+                                      >
+                                        <Scissors className="h-3 w-3" />
+                                        <span>Belah 2</span>
+                                      </button>
+
+                                      {cueIdx < cues.length - 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const merged = mergeSubtitleCues(
+                                              cue,
+                                              cues[cueIdx + 1]
+                                            );
+                                            const next = [
+                                              ...cues.slice(0, cueIdx),
+                                              merged,
+                                              ...cues.slice(cueIdx + 2),
+                                            ];
+                                            applyCuesUpdate(selectedScene, next, true);
+                                          }}
+                                          title="Gabungkan teks & waktu dengan baris di bawahnya"
+                                          className="inline-flex h-6 items-center rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
+                                        >
+                                          Gabung Bawah
+                                        </button>
+                                      )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const next = cues.filter((c) => c.id !== cue.id);
+                                          applyCuesUpdate(selectedScene, next, true);
+                                        }}
+                                        title="Hapus bagian ini"
+                                        aria-label={`Hapus pecahan ${cueIdx + 1}`}
+                                        className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 hover:border-red-500/50 hover:text-red-400"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Baris 2: Teks Subtitle */}
+                                  <textarea
+                                    rows={2}
+                                    value={cue.text}
+                                    onChange={(e) => {
+                                      const next = cues.map((c) =>
+                                        c.id === cue.id ? { ...c, text: e.target.value } : c
+                                      );
+                                      applyCuesUpdate(selectedScene, next, true);
+                                    }}
+                                    placeholder="Tulis teks subtitle pada rentang waktu ini…"
+                                    className="w-full resize-none rounded border border-[#242938] bg-[#11141C] px-2.5 py-1.5 text-xs leading-snug text-slate-100 placeholder:text-slate-600 focus:border-[#6366F1] focus:outline-none"
+                                  />
+
+                                  {/* Baris 3: Objek Terpasang (jika ada) + Toggle Sisipkan */}
+                                  {hasAttachments && (
+                                    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-[#242938]/80 bg-[#11141C]/80 p-2">
+                                      {attached.layers.map((layerObj) => (
+                                        <div
+                                          key={layerObj.id}
+                                          className="inline-flex items-center gap-1.5 rounded border border-[#2A3042] bg-[#181C27] px-2 py-1 text-[11px] text-slate-200"
+                                        >
+                                          {layerObj.mediaType === 'video' ||
+                                          isVideoSrc(layerObj.imageSrc) ? (
+                                            <Film className="h-3 w-3 shrink-0 text-indigo-300" />
+                                          ) : (
+                                            <img
+                                              src={layerObj.imageSrc}
+                                              alt={layerObj.name}
+                                              className="h-4 w-4 rounded-sm object-cover"
+                                            />
+                                          )}
                                           <span className="max-w-[130px] truncate font-medium">
-                                            {audioObj.name}
+                                            {layerObj.name}
                                           </span>
                                           <button
                                             type="button"
                                             onClick={() =>
                                               onRemoveCueAttachment?.(
                                                 selectedScene.id,
-                                                'audio',
-                                                audioObj.id
+                                                'layer',
+                                                layerObj.id
                                               )
                                             }
-                                            title="Hapus suara dari pecahan ini"
-                                            className="ml-0.5 text-emerald-300/70 hover:text-red-400"
+                                            title="Hapus objek dari bagian ini"
+                                            className="ml-0.5 text-slate-400 hover:text-red-400"
                                           >
                                             <X className="h-3 w-3" />
                                           </button>
                                         </div>
-                                      );
-                                    })}
+                                      ))}
 
-                                    {attached.groups.map(({ group, memberCount }) => (
-                                      <div
-                                        key={group.id}
-                                        className="inline-flex items-center gap-1.5 rounded border border-amber-600/40 bg-amber-950/30 px-2 py-1 text-[11px] text-amber-200"
-                                      >
-                                        <Layers className="h-3 w-3 shrink-0 text-amber-300" />
-                                        <span className="max-w-[150px] truncate font-medium">
-                                          Grup: {group.name} ({memberCount})
-                                        </span>
+                                      {attached.audioObjects.map((audioObj) => {
+                                        const playKey = `cue-aud:${audioObj.id}`;
+                                        const isAudPlaying = playingAudioSceneId === playKey;
+                                        return (
+                                          <div
+                                            key={audioObj.id}
+                                            className="inline-flex items-center gap-1.5 rounded border border-emerald-700/40 bg-emerald-950/30 px-2 py-1 text-[11px] text-emerald-200"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                togglePlayAudio(playKey, audioObj.src)
+                                              }
+                                              title={isAudPlaying ? 'Jeda suara' : 'Putar suara'}
+                                              className="text-emerald-300 hover:text-white"
+                                            >
+                                              {isAudPlaying ? (
+                                                <Pause className="h-3 w-3" />
+                                              ) : (
+                                                <Play className="h-3 w-3" />
+                                              )}
+                                            </button>
+                                            <span className="max-w-[130px] truncate font-medium">
+                                              {audioObj.name}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onRemoveCueAttachment?.(
+                                                  selectedScene.id,
+                                                  'audio',
+                                                  audioObj.id
+                                                )
+                                              }
+                                              title="Hapus suara dari bagian ini"
+                                              className="ml-0.5 text-emerald-300/70 hover:text-red-400"
+                                            >
+                                              <X className="h-3 w-3" />
+                                            </button>
+                                          </div>
+                                        );
+                                      })}
+
+                                      {attached.groups.map(({ group, memberCount }) => (
+                                        <div
+                                          key={group.id}
+                                          className="inline-flex items-center gap-1.5 rounded border border-amber-600/40 bg-amber-950/30 px-2 py-1 text-[11px] text-amber-200"
+                                        >
+                                          <Layers className="h-3 w-3 shrink-0 text-amber-300" />
+                                          <span className="max-w-[150px] truncate font-medium">
+                                            Grup: {group.name} ({memberCount})
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              onRemoveCueAttachment?.(
+                                                selectedScene.id,
+                                                'group',
+                                                group.id
+                                              )
+                                            }
+                                            title="Hapus template grup dari adegan"
+                                            className="ml-0.5 text-amber-300/70 hover:text-red-400"
+                                          >
+                                            <X className="h-3 w-3" />
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedAttachCueId((cur) =>
+                                          cur === cue.id ? null : cue.id
+                                        )
+                                      }
+                                      className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2 text-[11px] font-medium text-slate-300 hover:border-[#6366F1]/50 hover:text-white"
+                                    >
+                                      {isAttachOpen ? (
+                                        <ChevronUp className="h-3 w-3" />
+                                      ) : (
+                                        <Plus className="h-3 w-3 text-indigo-300" />
+                                      )}
+                                      <span>Sisipkan Visual / Suara / Template</span>
+                                    </button>
+                                    <span className="text-[10px] text-slate-500">
+                                      atau seret file ke kartu ini
+                                    </span>
+                                  </div>
+
+                                  {isAttachOpen && (
+                                    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-[#242938] bg-[#11141C] p-2">
+                                      <div className="inline-flex h-7 items-center overflow-hidden rounded border border-[#242938] bg-[#141824]">
+                                        <label className="inline-flex h-full cursor-pointer items-center gap-1 px-2 text-[11px] font-medium text-slate-200 hover:bg-[#1E2433] whitespace-nowrap">
+                                          <ImageIcon className="h-3 w-3 text-indigo-300" />
+                                          <span>Gambar / Video</span>
+                                          <input
+                                            type="file"
+                                            accept="image/*,video/*"
+                                            className="hidden"
+                                            onChange={(e) => {
+                                              const f = e.target.files?.[0];
+                                              e.target.value = '';
+                                              if (f) {
+                                                void onUploadCueVisualObject?.(
+                                                  selectedScene.id,
+                                                  f,
+                                                  cue.id,
+                                                  cue.start,
+                                                  cue.end
+                                                );
+                                              }
+                                            }}
+                                          />
+                                        </label>
                                         <button
                                           type="button"
                                           onClick={() =>
-                                            onRemoveCueAttachment?.(
+                                            onOpenAssetLibraryForScene(
                                               selectedScene.id,
-                                              'group',
-                                              group.id
+                                              undefined,
+                                              undefined,
+                                              {
+                                                cueId: cue.id,
+                                                cueStartSec: cue.start,
+                                                cueEndSec: cue.end,
+                                                audioOnly: false,
+                                              }
                                             )
                                           }
-                                          title="Hapus template grup ini dari adegan"
-                                          className="ml-0.5 text-amber-300/70 hover:text-red-400"
+                                          title="Pilih gambar atau video dari Pustaka Aset"
+                                          className="inline-flex h-full items-center border-l border-[#242938] px-2 text-[10px] text-slate-400 hover:bg-[#1E2433] hover:text-indigo-300"
                                         >
-                                          <X className="h-3 w-3" />
+                                          <FolderOpen className="h-3 w-3" />
                                         </button>
                                       </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
+
+                                      <div className="inline-flex h-7 items-center overflow-hidden rounded border border-[#242938] bg-[#141824]">
+                                        <label className="inline-flex h-full cursor-pointer items-center gap-1 px-2 text-[11px] font-medium text-slate-200 hover:bg-[#1E2433] whitespace-nowrap">
+                                          <Volume2 className="h-3 w-3 text-emerald-300" />
+                                          <span>Suara / SFX</span>
+                                          <input
+                                            type="file"
+                                            accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                                            className="hidden"
+                                            onChange={(e) => {
+                                              const f = e.target.files?.[0];
+                                              e.target.value = '';
+                                              if (f) {
+                                                void onUploadCueAudioObject?.(
+                                                  selectedScene.id,
+                                                  f,
+                                                  cue.id,
+                                                  cue.start
+                                                );
+                                              }
+                                            }}
+                                          />
+                                        </label>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            onOpenAssetLibraryForScene(
+                                              selectedScene.id,
+                                              undefined,
+                                              undefined,
+                                              {
+                                                cueId: cue.id,
+                                                cueStartSec: cue.start,
+                                                cueEndSec: cue.end,
+                                                audioOnly: true,
+                                              }
+                                            )
+                                          }
+                                          title="Pilih suara / SFX dari Pustaka Aset"
+                                          className="inline-flex h-full items-center border-l border-[#242938] px-2 text-[10px] text-slate-400 hover:bg-[#1E2433] hover:text-emerald-300"
+                                        >
+                                          <FolderOpen className="h-3 w-3" />
+                                        </button>
+                                      </div>
+
+                                      {objectTemplates.length > 0 && (
+                                        <div className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2">
+                                          <LayoutTemplate className="h-3 w-3 shrink-0 text-amber-300" />
+                                          <select
+                                            aria-label={`Sisipkan template grup untuk pecahan ${cueIdx + 1}`}
+                                            value=""
+                                            onChange={(e) => {
+                                              const tplId = e.target.value;
+                                              if (!tplId) return;
+                                              onInsertObjectTemplateForCue?.(
+                                                selectedScene.id,
+                                                tplId,
+                                                cue.id,
+                                                cue.start,
+                                                cue.end
+                                              );
+                                            }}
+                                            className="h-full max-w-[175px] bg-transparent text-[11px] font-medium text-slate-200 focus:outline-none"
+                                          >
+                                            <option value="" className="bg-[#11141C]">
+                                              Template Grup…
+                                            </option>
+                                            {objectTemplates.map((tpl) => (
+                                              <option
+                                                key={tpl.id}
+                                                value={tpl.id}
+                                                className="bg-[#11141C]"
+                                              >
+                                                {tpl.name} ({tpl.objectCount})
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })()}
-                </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </section>
           ) : null}

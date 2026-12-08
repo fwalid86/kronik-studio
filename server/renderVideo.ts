@@ -653,6 +653,10 @@ async function executeRenderJob(
           drawH += 2;
         }
 
+        const finalScaleX = Math.max(0, tr.scale * objTr.scale * (tr.scaleX ?? 1));
+        const finalScaleY = Math.max(0, tr.scale * objTr.scale * (tr.scaleY ?? 1));
+        if (finalScaleX <= 0.0005 || finalScaleY <= 0.0005) continue;
+
         ctx.save();
         ctx.globalAlpha = globalAlpha * tr.opacity * objTr.opacity;
         ctx.globalCompositeOperation =
@@ -662,8 +666,6 @@ async function executeRenderJob(
           ((tr.yPct + objTr.offsetYPct) / 100) * height
         );
         ctx.rotate((tr.rotationDeg * Math.PI) / 180);
-        const finalScaleX = tr.scale * objTr.scale * (tr.scaleX ?? 1);
-        const finalScaleY = tr.scale * objTr.scale * (tr.scaleY ?? 1);
         ctx.scale(finalScaleX, finalScaleY);
         if (objTr.clipInset) {
           const [topPct, rightPct, bottomPct, leftPct] = objTr.clipInset;
@@ -735,10 +737,10 @@ async function executeRenderJob(
           const cy = (((shapeKf?.yPct ?? s.yPct) + objTr.offsetYPct) / 100) * height;
           const w = (s.widthPct / 100) * width;
           const h = (s.heightPct / 100) * height;
-          const sc = (s.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale;
+          const sc = Math.max(0, (s.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr.scale);
           const rot = ((s.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0)) * (Math.PI / 180);
           const objAlpha = globalAlpha * (shapeKf?.opacity ?? 1) * objTr.opacity;
-          if (objAlpha <= 0.001) continue;
+          if (objAlpha <= 0.001 || sc <= 0.0005) continue;
 
           ctx.save();
           ctx.globalAlpha = Math.max(0, Math.min(1, objAlpha));

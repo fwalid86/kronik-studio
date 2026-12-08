@@ -218,6 +218,24 @@ export async function clearTtsCacheOnServer(): Promise<
   return apiJson('/api/tts/cache', { method: 'DELETE' });
 }
 
+export async function generateAutoBgmOnServer(params: {
+  projectId: string;
+  style?: string;
+  atmosphere?: string;
+}): Promise<{
+  audioUrl: string;
+  filename: string;
+  moodKey: string;
+  moodLabel: string;
+  durationSec: number;
+}> {
+  return apiJson('/api/audio/auto-bgm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
 export async function searchFreeImageOnServer(params: {
   query: string;
   projectId?: string;
@@ -249,8 +267,19 @@ export async function generateComicImageOnServer(params: {
 export async function generateStoryboardOnServer(params: {
   topic: string;
   sceneCount: number;
+  style?: string;
 }): Promise<{
   projectTitle: string;
+  stylePreset?: string;
+  comicStylePrompt?: string;
+  subtitleStyle?: {
+    bgStyle?: 'box' | 'line';
+    bgColor?: string;
+    bgOpacity?: number;
+    wordByWord?: boolean;
+    activeWordColor?: string;
+    fontFamily?: 'sans' | 'serif' | 'mono';
+  };
   scenes: Array<{
     title: string;
     yearLocation: string;
@@ -263,14 +292,27 @@ export async function generateStoryboardOnServer(params: {
     cameraSweepY?: number;
     cameraMotionPreset?: string;
     vignetteIntensity?: number;
+    colorGrading?: {
+      brightness?: number;
+      contrast?: number;
+      saturation?: number;
+      temperature?: number;
+      tint?: number;
+    };
     subtitleCues?: Array<{ start: number; end: number; text: string }>;
     shots?: Array<{
       narration: string;
+      subtitlePhrases?: string[];
       visualPrompt: string;
       visualType?: string;
       cameraMovement?: string;
+      motionPreset?: string;
+      fitMode?: 'cover' | 'contain';
       transitionOut?: string;
+      keyframes?: Array<Record<string, unknown>>;
     }>;
+    textOverlays?: Array<Record<string, unknown>>;
+    shapes?: Array<Record<string, unknown>>;
   }>;
 }> {
   return apiJson('/api/ai/generate-storyboard', {
@@ -402,6 +444,7 @@ export interface AssistantAction {
   projectId?: string;
   title?: string;
   topic?: string;
+  style?: string;
   yearLocation?: string;
   narrationText?: string;
   visualDescription?: string;
@@ -412,9 +455,22 @@ export interface AssistantAction {
     visualPrompt?: string;
     visualType?: string;
     cameraMovement?: string;
+    motionPreset?: string;
+    fitMode?: 'cover' | 'contain';
     transitionOut?: string;
     cueIndices?: number[];
     cueIds?: string[];
+    keyframes?: Array<{
+      time?: number;
+      x?: number;
+      y?: number;
+      scale?: number;
+      scaleX?: number;
+      scaleY?: number;
+      rotation?: number;
+      opacity?: number;
+      easing?: string;
+    }>;
   }>;
   splitMode?: 'sentence' | 'words' | 'manual';
   maxWords?: number;
@@ -425,7 +481,10 @@ export interface AssistantAction {
     visualDescription?: string;
     visualType?: string;
     cameraMovement?: string;
+    motionPreset?: string;
+    fitMode?: 'cover' | 'contain';
     transitionOut?: string;
+    keyframes?: Array<Record<string, unknown>>;
   }>;
   cueIndex?: number;
   cueId?: string;
@@ -436,6 +495,7 @@ export interface AssistantAction {
   sceneIndex?: number;
   direction?: -1 | 1;
   text?: string;
+  kicker?: string;
   layerIndex?: number;
   layerId?: string;
   textId?: string;
@@ -444,9 +504,13 @@ export interface AssistantAction {
   imageSrc?: string;
   layerRole?: 'background' | 'object';
   motionPreset?: string;
+  motionIntensity?: number;
+  animation?: string;
   x?: number;
   y?: number;
   scale?: number;
+  scaleX?: number;
+  scaleY?: number;
   opacity?: number;
   rotation?: number;
   visible?: boolean;
@@ -477,13 +541,25 @@ export interface AssistantAction {
   strokeWidth?: number;
   strokeOpacity?: number;
   borderRadius?: number;
+  fontFamily?: 'sans' | 'serif' | 'mono';
+  textAlign?: 'left' | 'center' | 'right';
+  bold?: boolean;
+  italic?: boolean;
+  textColor?: string;
+  accentColor?: string;
+  bgColor?: string;
+  bgOpacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
   onlyMissing?: boolean;
-  visualMode?: 'ai' | 'free-stock';
+  visualMode?: 'auto' | 'ai' | 'free-stock';
   keyframes?: Array<{
     time?: number;
     x?: number;
     y?: number;
     scale?: number;
+    scaleX?: number;
+    scaleY?: number;
     rotation?: number;
     opacity?: number;
     easing?: string;

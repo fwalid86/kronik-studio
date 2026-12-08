@@ -161,6 +161,7 @@ function normalizeSubtitle(raw: any, sceneIndex: number): SubtitleConfig {
           ? s.backgroundColor
           : base.bgColor,
     bgOpacity: asNum(s.bgOpacity ?? s.backgroundOpacity, base.bgOpacity),
+    bgStyle: s.bgStyle === 'line' ? 'line' : 'box',
     borderColor: typeof s.borderColor === 'string' ? s.borderColor : base.borderColor,
     borderWidth: asNum(s.borderWidth, 1),
     borderEnabled: typeof s.borderEnabled === 'boolean' ? s.borderEnabled : undefined,

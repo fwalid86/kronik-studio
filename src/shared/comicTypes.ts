@@ -283,6 +283,8 @@ export interface SubtitleConfig {
   strikethrough?: boolean;
   bgColor: string;
   bgOpacity: number;
+  /** Gaya latar subtitle: 'box' = blok satu kotak utuh, 'line' = blok per baris/kalimat mengikuti teks. */
+  bgStyle?: 'box' | 'line';
   borderColor?: string;
   borderWidth?: number;
   /** Tampilkan border kotak subtitle. Default mengikuti borderWidth > 0. */

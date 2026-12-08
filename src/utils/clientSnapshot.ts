@@ -81,13 +81,17 @@ export async function renderSceneFramePng(
         drawW = drawH * imgRatio;
       }
 
+      const finalScaleX = Math.max(0, tr.scale * (tr.scaleX ?? 1));
+      const finalScaleY = Math.max(0, tr.scale * (tr.scaleY ?? 1));
+      if (finalScaleX <= 0.0005 || finalScaleY <= 0.0005) continue;
+
       ctx.save();
       ctx.globalAlpha = tr.opacity;
       ctx.globalCompositeOperation =
         layer.blendMode === 'normal' ? 'source-over' : layer.blendMode;
       ctx.translate((tr.xPct / 100) * width, (tr.yPct / 100) * height);
       ctx.rotate((tr.rotationDeg * Math.PI) / 180);
-      ctx.scale(tr.scale, tr.scale);
+      ctx.scale(finalScaleX, finalScaleY);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(media as CanvasImageSource, -drawW / 2, -drawH / 2, drawW, drawH);

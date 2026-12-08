@@ -65,6 +65,7 @@ import {
   blueprintToProject,
   buildCameraKeyframesFromShots,
   chunkWords,
+  isRealPhotoVisualType,
   isShotPlaceholderSrc,
   isStoryBlueprint,
   normalizeAtmosphere,
@@ -92,15 +93,19 @@ import { resolveSceneTransition } from './shared/sceneTransitions';
 import { buildSrt, buildVtt, parseSubtitleFile, srtFileName, vttFileName } from './utils/subtitleExport';
 import { buildProjectTimeline, gaplessAudio } from './utils/gaplessAudioScheduler';
 import {
+  cancelRenderJob,
   createProjectOnServer,
   deleteProjectOnServer,
   fetchAllProjects,
   fetchProviderCatalog,
+  generateAutoBgmOnServer,
   generateComicImageOnServer,
   searchFreeImageOnServer,
   generateStoryboardOnServer,
   generateTtsOnServer,
+  pollRenderJob,
   saveProjectOnServer,
+  startRenderOnServer,
   uploadProjectMedia,
   sendStudioAssistantMessage,
   type AssistantAction,
@@ -117,6 +122,12 @@ import { RenderModal } from './components/studio/RenderModal';
 import { ReviewExportPane } from './components/studio/ReviewExportPane';
 import { SubtitleWorkspacePane } from './components/studio/SubtitleWorkspacePane';
 import { PrepWorkspacePane } from './components/studio/PrepWorkspacePane';
+import {
+  QuickCreatePane,
+  type QuickCreateConfig,
+  type QuickPipelineStageId,
+  type QuickPipelineStageState,
+} from './components/studio/QuickCreatePane';
 import { applyVisualToScene } from './utils/prepChecklist';
 import {
   buildCuesFromTextByWords,
@@ -141,6 +152,7 @@ const MAX_RIGHT_PANE_WIDTH = 520;
 
 type StudioLayoutMode = 'default' | 'canvas-left' | 'subtitle';
 type WorkspacePresetId =
+  | 'simple'
   | 'prep'
   | 'assembly'
   | 'studio'
@@ -149,6 +161,74 @@ type WorkspacePresetId =
   | 'audio'
   | 'export';
 type StageZoomOption = 'fit' | 0.5 | 0.75 | 1 | 1.25;
+
+function createInitialQuickStages(): QuickPipelineStageState[] {
+  return [
+    {
+      id: 'narration',
+      order: '01',
+      title: 'Narasi & Adegan',
+      subtitle: 'Menulis naskah cerita, pembagian adegan, shot, dan kartu data.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+    },
+    {
+      id: 'animation',
+      order: '02',
+      title: 'Animasi & Visual',
+      subtitle: 'Mengatur keyframe, koreografi kamera, foto nyata & ilustrasi AI.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+    },
+    {
+      id: 'voiceover',
+      order: '03',
+      title: 'Voiceover',
+      subtitle: 'Menghasilkan audio narasi TTS natural untuk setiap adegan.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+    },
+    {
+      id: 'subtitle',
+      order: '04',
+      title: 'Subtitle',
+      subtitle: 'Menyelaraskan timing kata dan pecahan subtitle dengan audio.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+    },
+    {
+      id: 'audio',
+      order: '05',
+      title: 'Audio & Musik Latar',
+      subtitle: 'Memasang musik latar otomatis dengan ducking suara narasi.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+    },
+    {
+      id: 'render',
+      order: '06',
+      title: 'Render & Download',
+      subtitle: 'Merender video final MP4/WebM di server hingga siap unduh.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+    },
+  ];
+}
+
+const QUICK_STAGE_WEIGHTS: Record<QuickPipelineStageId, number> = {
+  narration: 15,
+  animation: 30,
+  voiceover: 20,
+  subtitle: 10,
+  audio: 5,
+  render: 20,
+};
 
 /** Baca pilihan layout aplikasi terakhir dari localStorage. */
 function readLayoutMode(): StudioLayoutMode {
@@ -165,6 +245,7 @@ function readInitialWorkspace(initialLayout: StudioLayoutMode): WorkspacePresetI
   try {
     const v = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (
+      v === 'simple' ||
       v === 'prep' ||
       v === 'assembly' ||
       v === 'studio' ||
@@ -321,8 +402,34 @@ export default function App() {
   const [importBusy, setImportBusy] = useState(false);
   const [batchRunning, setBatchRunning] = useState(false);
   const batchCancelRef = useRef(false);
+  const [quickRunning, setQuickRunning] = useState(false);
+  const quickCancelRef = useRef(false);
+  const quickRenderJobIdRef = useRef<string | null>(null);
+  const [quickStages, setQuickStages] = useState<QuickPipelineStageState[]>(createInitialQuickStages);
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [quickElapsedSec, setQuickElapsedSec] = useState(0);
+  const [quickCreatedProjectTitle, setQuickCreatedProjectTitle] = useState<string | null>(null);
+  const [quickResultVideoUrl, setQuickResultVideoUrl] = useState<string | null>(null);
+  const [quickResultAspectRatio, setQuickResultAspectRatio] = useState<AspectRatioMode>('9:16');
+  const [quickResultFormat, setQuickResultFormat] = useState<'mp4' | 'webm'>('mp4');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saveLabel, setSaveLabel] = useState<'Tersimpan' | 'Menyimpan...' | 'Gagal simpan'>('Tersimpan');
+
+  useEffect(() => {
+    if (!quickRunning) return;
+    const timer = window.setInterval(() => {
+      setQuickElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [quickRunning]);
+
+  const quickOverallPercent = useMemo(() => {
+    return quickStages.reduce((acc, st) => {
+      const w = QUICK_STAGE_WEIGHTS[st.id] ?? 0;
+      const pct = st.status === 'done' ? 100 : Math.max(0, Math.min(100, st.percent));
+      return acc + (w * pct) / 100;
+    }, 0);
+  }, [quickStages]);
 
 
   const [projectModalOpen, setProjectModalOpen] = useState(false);
@@ -820,6 +927,7 @@ export default function App() {
                 textColor: typeof sub.textColor === 'string' ? sub.textColor : typeof sub.color === 'string' ? sub.color : '#F1F5F9',
                 bgColor: typeof sub.bgColor === 'string' ? sub.bgColor : typeof sub.backgroundColor === 'string' ? sub.backgroundColor : '#0F172A',
                 bgOpacity: asNum(sub.bgOpacity ?? sub.backgroundOpacity, 0.78),
+                bgStyle: sub.bgStyle === 'line' ? 'line' : 'box',
                 borderColor: typeof sub.borderColor === 'string' ? sub.borderColor : '#F1F5F9',
                 borderWidth: asNum(sub.borderWidth, 1),
                 borderOpacity: asNum(sub.borderOpacity, 0.16),
@@ -1428,7 +1536,13 @@ export default function App() {
       if (cancelled) return;
       const dt = Math.min(0.1, (now - lastTickRef.current) / 1000);
       lastTickRef.current = now;
-      const nextT = globalTimeRef.current + dt * playbackRateRef.current;
+      const syncedAudioT = gaplessAudio.getSyncedTimelineTime();
+      const nextT =
+        syncedAudioT !== null
+          ? Math.max(0, syncedAudioT)
+          : gaplessAudio.isStarting()
+            ? globalTimeRef.current
+            : globalTimeRef.current + dt * playbackRateRef.current;
       const spanNow = activeSpanRef.current;
 
       if (loopModeRef.current === 'scene' && spanNow) {
@@ -3023,16 +3137,19 @@ export default function App() {
     factorY: number
   ) => {
     if (
-    !activeScene ||
-    !Number.isFinite(factorX) ||
-    !Number.isFinite(factorY) ||
-    factorX <= 0 ||
-    factorY <= 0
-  )
-    return;
+      !activeScene ||
+      !Number.isFinite(factorX) ||
+      !Number.isFinite(factorY) ||
+      factorX < 0 ||
+      factorY < 0
+    )
+      return;
     const byId = new Map(members.map((m) => [`${m.type}:${m.id}`, m]));
     const clampSize = (v: number) =>
-      Math.max(1, Math.min(150, Math.round(v * 10) / 10));
+      Math.max(1, Math.min(300, Math.round(v * 10) / 10));
+    const clampScale = (v: number) =>
+      Math.max(0, Math.min(10, Math.round(v * 100) / 100));
+    const zeroScale = factorX === 0 && factorY === 0;
     const time = Math.round(localTimeSec * 10) / 10;
     const layers = activeScene.layers.map((l) => {
       const m = byId.get(`layer:${l.id}`);
@@ -3043,15 +3160,21 @@ export default function App() {
       return {
         ...l,
         keyframes: upsertGroupKeyframe(l.keyframes, time, {
-          scale: Math.max(0.1, Math.min(4, Math.round(baseScale * 100) / 100)),
-          scaleX: Math.max(0.1, Math.min(4, Math.round(baseScaleX * factorX * 100) / 100)),
-          scaleY: Math.max(0.1, Math.min(4, Math.round(baseScaleY * factorY * 100) / 100)),
+          scale: clampScale(baseScale),
+          scaleX: clampScale(baseScaleX * factorX),
+          scaleY: clampScale(baseScaleY * factorY),
         }),
       };
     });
     const textOverlays = (activeScene.textOverlays || []).map((t) => {
       const m = byId.get(`text:${t.id}`);
       if (!m) return t;
+      if (zeroScale) {
+        return {
+          ...t,
+          keyframes: upsertGroupKeyframe(t.keyframes || [], time, { scale: 0 }),
+        };
+      }
       const baseW = m.widthPct && m.widthPct > 0 ? m.widthPct : 86;
       return {
         ...t,
@@ -3061,6 +3184,16 @@ export default function App() {
     const shapes = (activeScene.shapes || []).map((s) => {
       const m = byId.get(`shape:${s.id}`);
       if (!m) return s;
+      if (zeroScale) {
+        const existingKfs = s.keyframes || [];
+        return {
+          ...s,
+          scale: 0,
+          ...(existingKfs.length > 0
+            ? { keyframes: upsertGroupKeyframe(existingKfs, time, { scale: 0 }) }
+            : {}),
+        };
+      }
       return {
         ...s,
         widthPct: clampSize((m.widthPct ?? s.widthPct) * factorX),
@@ -4317,6 +4450,7 @@ export default function App() {
       textColor: src.textColor,
       bgColor: src.bgColor,
       bgOpacity: src.bgOpacity,
+      bgStyle: src.bgStyle,
       borderColor: src.borderColor,
       borderWidth: src.borderWidth,
       borderOpacity: src.borderOpacity,
@@ -4781,7 +4915,7 @@ export default function App() {
     }
   };
 
-  const handleBatchGenerateAllShotVisuals = async (mode: 'ai' | 'free-stock' = 'ai') => {
+  const handleBatchGenerateAllShotVisuals = async (mode: 'auto' | 'ai' | 'free-stock' = 'auto') => {
     const projNow = activeProjectRef.current;
     if (!projNow || batchRunning) return;
 
@@ -4791,6 +4925,7 @@ export default function App() {
       layerId: string | null;
       prompt: string;
       narration: string;
+      visualType?: string;
     };
     const tasks: VisualTask[] = [];
     for (const sc of projNow.scenes) {
@@ -4806,6 +4941,7 @@ export default function App() {
             layerId: l.id,
             prompt: matchedShot?.visualDescription || matchedShot?.narration || sc.narrationText || sc.title,
             narration: sc.narrationText,
+            visualType: matchedShot?.visualType,
           });
         }
       } else if (sc.layers.length === 0 && (sc.narrationText?.trim() || sc.title?.trim())) {
@@ -4835,18 +4971,24 @@ export default function App() {
       for (let i = 0; i < tasks.length; i++) {
         if (batchCancelRef.current) break;
         const task = tasks[i];
+        const taskMode: 'ai' | 'free-stock' =
+          mode === 'auto'
+            ? isRealPhotoVisualType(task.visualType)
+              ? 'free-stock'
+              : 'ai'
+            : mode;
         setBusyState({
           message:
-            mode === 'free-stock'
-              ? `Mencari foto gratis (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
-              : `Membuat visual AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
+            taskMode === 'free-stock'
+              ? `Mencari foto nyata (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
+              : `Membuat ilustrasi AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
           percent: Math.round((i / tasks.length) * 100),
           current: i + 1,
           total: tasks.length,
         });
         const latestProj = activeProjectRef.current ?? projNow;
         let imageUrl = '';
-        if (mode === 'free-stock') {
+        if (taskMode === 'free-stock') {
           try {
             const free = await searchFreeImageOnServer({
               query: task.prompt,
@@ -4855,8 +4997,27 @@ export default function App() {
             });
             imageUrl = free.imageUrl;
           } catch {
-            failCount += 1;
-            continue;
+            if (mode === 'auto') {
+              try {
+                const aiRes = await generateComicImageOnServer({
+                  projectId: latestProj.id,
+                  sceneId: task.sceneId,
+                  narrationText: task.narration,
+                  customVisualPrompt: task.prompt,
+                  stylePrompt: latestProj.comicStylePrompt,
+                  aspectRatio: latestProj.aspectRatio,
+                  provider: latestProj.aiImageProvider,
+                });
+                imageUrl = aiRes.imageUrl;
+                fallbackCount += 1;
+              } catch {
+                failCount += 1;
+                continue;
+              }
+            } else {
+              failCount += 1;
+              continue;
+            }
           }
         } else {
           try {
@@ -4906,7 +5067,11 @@ export default function App() {
                         imageSrc: imageUrl,
                         mediaType: 'image',
                         visible: true,
-                        fitMode: isShotPlaceholderSrc(l.imageSrc) ? 'cover' : l.fitMode,
+                        fitMode: isShotPlaceholderSrc(l.imageSrc)
+                          ? l.id.startsWith('layer-obj-')
+                            ? 'contain'
+                            : 'cover'
+                          : l.fitMode,
                       }
                     : l
                 ),
@@ -4926,15 +5091,15 @@ export default function App() {
         doneCount += 1;
         setBusyState({
           message:
-            mode === 'free-stock'
-              ? `Mencari foto gratis (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
-              : `Membuat visual AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
+            taskMode === 'free-stock'
+              ? `Mencari foto nyata (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
+              : `Membuat ilustrasi AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
           percent: Math.round(((i + 1) / tasks.length) * 100),
           current: i + 1,
           total: tasks.length,
         });
 
-        if (mode === 'ai' && i < tasks.length - 1 && !batchCancelRef.current) {
+        if (taskMode === 'ai' && i < tasks.length - 1 && !batchCancelRef.current) {
           await new Promise((r) => setTimeout(r, 900));
         }
       }
@@ -5879,24 +6044,75 @@ export default function App() {
     }
   };
 
-  const handleCreateAiProject = async (
-    topic: string,
-    sceneCount: number,
-    ratio: AspectRatioMode
-  ) => {
-    setBusyState({ message: 'Menulis naskah multi-adegan dengan AI...', percent: 10 });
-    try {
-      await flushPendingSave();
-      const draft = await generateStoryboardOnServer({ topic, sceneCount });
-      setBusyState({ message: 'Menyusun adegan, shot, kamera & subtitle...', percent: 24 });
+  const normalizeAiKeyframes = (
+    rawKfs: unknown,
+    idPrefix: string,
+    fallback: { x: number; y: number; scale: number; rotation: number; opacity: number }
+  ): LayerKeyframe[] => {
+    if (!Array.isArray(rawKfs) || rawKfs.length === 0) return [];
+    return rawKfs
+      .map((k: any, ki: number) => ({
+        id: `${idPrefix}-kf-${ki}-${Date.now()}`,
+        time: typeof k?.time === 'number' ? Math.max(0, k.time) : ki,
+        x: typeof k?.x === 'number' ? k.x : fallback.x,
+        y: typeof k?.y === 'number' ? k.y : fallback.y,
+        scale:
+          typeof k?.scale === 'number'
+            ? Math.max(0, Math.min(10, k.scale))
+            : fallback.scale,
+        ...(typeof k?.scaleX === 'number'
+          ? { scaleX: Math.max(0, Math.min(10, k.scaleX)) }
+          : {}),
+        ...(typeof k?.scaleY === 'number'
+          ? { scaleY: Math.max(0, Math.min(10, k.scaleY)) }
+          : {}),
+        rotation: typeof k?.rotation === 'number' ? k.rotation : fallback.rotation,
+        opacity:
+          typeof k?.opacity === 'number'
+            ? Math.max(0, Math.min(1, k.opacity))
+            : fallback.opacity,
+        easing: (typeof k?.easing === 'string' ? k.easing : 'easeInOut') as KeyframeEasing,
+        ...(typeof k?.animation === 'string' ? { animation: k.animation as any } : {}),
+      }))
+      .sort((a, b) => a.time - b.time);
+  };
+
+  const buildProjectFromStoryboardDraft = (draft: any, ratio: AspectRatioMode): ComicProject => {
     const proj = createBlankProject(draft.projectTitle, ratio);
     proj.globalSubtitleEnabled = true;
+    if (typeof draft.comicStylePrompt === 'string' && draft.comicStylePrompt.trim()) {
+      proj.comicStylePrompt = draft.comicStylePrompt.trim();
+    }
+    if (typeof draft.stylePreset === 'string' && draft.stylePreset.trim()) {
+      proj.subtitle = draft.stylePreset.trim();
+    }
+    const subStyle = draft.subtitleStyle;
     proj.scenes = draft.scenes.map((s: any, idx: number) => {
       const sc = createBlankScene(idx, s.title ?? `Adegan ${idx + 1}`);
       sc.yearLocation = s.yearLocation ?? '';
       sc.narrationText = s.narrationText ?? '';
       sc.subtitle.text = s.comicCaption ?? s.narrationText?.slice(0, 120) ?? '';
       sc.subtitle.titleTag = `ADEGAN ${String(idx + 1).padStart(2, '0')} · ${(sc.yearLocation || 'KRONIK').toUpperCase()}`;
+      if (subStyle) {
+        if (subStyle.bgStyle === 'line' || subStyle.bgStyle === 'box') {
+          sc.subtitle.bgStyle = subStyle.bgStyle;
+        }
+        if (typeof subStyle.bgColor === 'string') sc.subtitle.bgColor = subStyle.bgColor;
+        if (typeof subStyle.bgOpacity === 'number') {
+          sc.subtitle.bgOpacity = Math.max(0, Math.min(1, subStyle.bgOpacity));
+        }
+        if (typeof subStyle.wordByWord === 'boolean') sc.subtitle.wordByWord = subStyle.wordByWord;
+        if (typeof subStyle.activeWordColor === 'string') {
+          sc.subtitle.activeWordColor = subStyle.activeWordColor;
+        }
+        if (
+          subStyle.fontFamily === 'sans' ||
+          subStyle.fontFamily === 'serif' ||
+          subStyle.fontFamily === 'mono'
+        ) {
+          sc.subtitle.fontFamily = subStyle.fontFamily;
+        }
+      }
       if (typeof s.atmosphere === 'string') {
         sc.atmosphere = normalizeAtmosphere(s.atmosphere, 'none');
       }
@@ -5912,6 +6128,15 @@ export default function App() {
       if (typeof s.cameraSweepX === 'number') sc.cameraSweepX = Math.max(-12, Math.min(12, s.cameraSweepX));
       if (typeof s.cameraSweepY === 'number') sc.cameraSweepY = Math.max(-8, Math.min(8, s.cameraSweepY));
       if (typeof s.vignetteIntensity === 'number') sc.vignetteIntensity = Math.max(0, Math.min(1, s.vignetteIntensity));
+      if (s.colorGrading && typeof s.colorGrading === 'object') {
+        sc.colorGrading = {
+          brightness: typeof s.colorGrading.brightness === 'number' ? Math.max(0.5, Math.min(1.5, s.colorGrading.brightness)) : 1,
+          contrast: typeof s.colorGrading.contrast === 'number' ? Math.max(0.5, Math.min(1.5, s.colorGrading.contrast)) : 1,
+          saturation: typeof s.colorGrading.saturation === 'number' ? Math.max(0, Math.min(2, s.colorGrading.saturation)) : 1,
+          temperature: typeof s.colorGrading.temperature === 'number' ? Math.max(-1, Math.min(1, s.colorGrading.temperature)) : 0,
+          tint: typeof s.colorGrading.tint === 'number' ? Math.max(-1, Math.min(1, s.colorGrading.tint)) : 0,
+        };
+      }
 
       // Bangun pecahan subtitle -> shots + placeholder layers + cameraKeyframes bila AI mengembalikan shots[]
       if (Array.isArray(s.shots) && s.shots.length > 0) {
@@ -5933,7 +6158,7 @@ export default function App() {
           const sw = Math.max(1, String(rawShot?.narration || '').split(/\s+/).filter(Boolean).length);
           const endSec = isLast
             ? sc.durationSec
-            : Math.round(Math.min(sc.durationSec - 0.3, cursor + Math.max(1.5, (sc.durationSec * sw) / totalShotWords)) * 100) / 100;
+            : Math.round(Math.min(sc.durationSec - 0.3, cursor + Math.max(1.2, (sc.durationSec * sw) / totalShotWords)) * 100) / 100;
           const shotNo = String(si + 1).padStart(2, '0');
           const layerId = `layer-shot-${idx + 1}-${si + 1}`;
           const accent = BLUEPRINT_MARKER_COLORS[si % BLUEPRINT_MARKER_COLORS.length];
@@ -5988,11 +6213,20 @@ export default function App() {
             placeholderLayerId: layerId,
             ...(shotCueIds.length > 0 ? { cueIds: shotCueIds } : {}),
           });
+
+          const shotKeyframes = normalizeAiKeyframes(rawShot?.keyframes, layerId, {
+            x: 50,
+            y: 50,
+            scale: 1,
+            rotation: 0,
+            opacity: 1,
+          });
+
           layers.push(
             shotPlaceholderLayer({
               id: layerId,
               shotNo,
-              visualLabel: 'Visual AI',
+              visualLabel: isRealPhotoVisualType(rawShot?.visualType) ? 'Foto Nyata' : 'Visual AI',
               description: String(rawShot?.visualPrompt || s.visualPrompt || ''),
               accent,
               aspectRatio: ratio,
@@ -6001,6 +6235,9 @@ export default function App() {
               sceneDurationSec: sc.durationSec,
               transitionIn: si > 0 ? { mode: 'fade', durationSec: 0.25 } : { mode: 'none', durationSec: 0 },
               transitionOut: !isLast ? objectTransitionForShot(rawShot?.transitionOut) : { mode: 'none', durationSec: 0 },
+              motionPreset: typeof rawShot?.motionPreset === 'string' ? (rawShot.motionPreset as any) : 'none',
+              fitMode: rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain' ? rawShot.fitMode : 'contain',
+              keyframes: shotKeyframes.length > 0 ? shotKeyframes : undefined,
             })
           );
           if (cursor > 0.05 && cursor < sc.durationSec - 0.05) {
@@ -6093,15 +6330,571 @@ export default function App() {
           sc.markers = rebuildSubtitleMarkers(sc, validCues, sc.durationSec);
         }
       }
+
+      // Materialisasi textOverlays[] kreatif (kronologi, angka data, badge bukti, dsb.)
+      if (Array.isArray(s.textOverlays) && s.textOverlays.length > 0) {
+        const sceneCues = sc.subtitle?.cues || [];
+        const scenePlans = sc.shots || [];
+        const aiTexts: SceneTextOverlay[] = s.textOverlays.map((ov: any, oi: number) => {
+          const base = createDefaultTextOverlay(String(ov?.text || 'Info'), String(ov?.kicker || ''));
+          const cueTarget = typeof ov?.cueIndex === 'number' ? sceneCues[ov.cueIndex] : undefined;
+          const shotTarget = typeof ov?.shotIndex === 'number' ? scenePlans[ov.shotIndex] : undefined;
+          const fromSec =
+            typeof ov?.visibleFromSec === 'number'
+              ? ov.visibleFromSec
+              : cueTarget?.start ?? shotTarget?.startSec ?? 0;
+          const toSec =
+            typeof ov?.visibleToSec === 'number'
+              ? ov.visibleToSec
+              : cueTarget?.end ?? (shotTarget ? (shotTarget.endSec >= sc.durationSec - 0.02 ? null : shotTarget.endSec) : null);
+          const xPct = typeof ov?.xPct === 'number' ? ov.xPct : 50;
+          const yPct = typeof ov?.yPct === 'number' ? ov.yPct : 18;
+          const borderWidth = typeof ov?.borderWidth === 'number' ? ov.borderWidth : 1;
+          const kfs = normalizeAiKeyframes(ov?.keyframes, `text-ai-${idx}-${oi}`, {
+            x: xPct,
+            y: yPct,
+            scale: 1,
+            rotation: 0,
+            opacity: 1,
+          });
+          return {
+            ...base,
+            name: typeof ov?.name === 'string' && ov.name.trim() ? ov.name.trim() : base.name,
+            xPct,
+            yPct,
+            widthPct: typeof ov?.widthPct === 'number' ? ov.widthPct : 82,
+            fontSize: typeof ov?.fontSize === 'number' ? ov.fontSize : 30,
+            fontFamily:
+              ov?.fontFamily === 'serif' || ov?.fontFamily === 'mono' || ov?.fontFamily === 'sans'
+                ? ov.fontFamily
+                : 'sans',
+            textAlign:
+              ov?.textAlign === 'left' || ov?.textAlign === 'right' || ov?.textAlign === 'center'
+                ? ov.textAlign
+                : 'center',
+            textColor: typeof ov?.textColor === 'string' ? ov.textColor : '#F8FAFC',
+            accentColor: typeof ov?.accentColor === 'string' ? ov.accentColor : '#F59E0B',
+            bgColor: typeof ov?.bgColor === 'string' ? ov.bgColor : '#090B10',
+            bgOpacity: typeof ov?.bgOpacity === 'number' ? Math.max(0, Math.min(1, ov.bgOpacity)) : 0.8,
+            borderColor: typeof ov?.borderColor === 'string' ? ov.borderColor : '#F59E0B',
+            borderWidth,
+            borderEnabled: borderWidth > 0,
+            borderOpacity: borderWidth > 0 ? 0.65 : 0,
+            borderRadius: typeof ov?.borderRadius === 'number' ? ov.borderRadius : 10,
+            visibleFromSec: fromSec,
+            visibleToSec: toSec,
+            ...(cueTarget ? { cueId: cueTarget.id } : {}),
+            transitionIn: { mode: 'fade', durationSec: 0.25 },
+            transitionOut: { mode: 'fade', durationSec: 0.2 },
+            keyframes:
+              kfs.length > 0
+                ? kfs
+                : [
+                    {
+                      id: `text-ai-${idx}-${oi}-kf0`,
+                      time: 0,
+                      x: xPct,
+                      y: yPct,
+                      scale: 1,
+                      rotation: 0,
+                      opacity: 1,
+                      easing: 'easeInOut',
+                    },
+                  ],
+          };
+        });
+        sc.textOverlays = [...(sc.textOverlays || []), ...aiTexts];
+      }
+
+      // Materialisasi shapes[] kreatif (kotak/lingkaran sorotan, garis timeline, scrim)
+      if (Array.isArray(s.shapes) && s.shapes.length > 0) {
+        const sceneCues = sc.subtitle?.cues || [];
+        const scenePlans = sc.shots || [];
+        const aiShapes: SceneShapeOverlay[] = s.shapes.map((sh: any, si: number) => {
+          const cueTarget = typeof sh?.cueIndex === 'number' ? sceneCues[sh.cueIndex] : undefined;
+          const shotTarget = typeof sh?.shotIndex === 'number' ? scenePlans[sh.shotIndex] : undefined;
+          const fromSec =
+            typeof sh?.visibleFromSec === 'number'
+              ? sh.visibleFromSec
+              : cueTarget?.start ?? shotTarget?.startSec ?? 0;
+          const toSec =
+            typeof sh?.visibleToSec === 'number'
+              ? sh.visibleToSec
+              : cueTarget?.end ?? (shotTarget ? (shotTarget.endSec >= sc.durationSec - 0.02 ? null : shotTarget.endSec) : null);
+          const xPct = typeof sh?.xPct === 'number' ? sh.xPct : 50;
+          const yPct = typeof sh?.yPct === 'number' ? sh.yPct : 50;
+          const scale = typeof sh?.scale === 'number' ? Math.max(0, Math.min(10, sh.scale)) : 1;
+          const rotationDeg = typeof sh?.rotationDeg === 'number' ? sh.rotationDeg : 0;
+          const kfs = normalizeAiKeyframes(sh?.keyframes, `shape-ai-${idx}-${si}`, {
+            x: xPct,
+            y: yPct,
+            scale,
+            rotation: rotationDeg,
+            opacity: 1,
+          });
+          return {
+            id: `shape-ai-${Date.now()}-${idx}-${si}`,
+            name: typeof sh?.name === 'string' && sh.name.trim() ? sh.name.trim() : 'Penanda Visual',
+            shape:
+              sh?.shape === 'ellipse' || sh?.shape === 'triangle' || sh?.shape === 'line'
+                ? sh.shape
+                : 'rectangle',
+            xPct,
+            yPct,
+            widthPct: typeof sh?.widthPct === 'number' ? sh.widthPct : 34,
+            heightPct: typeof sh?.heightPct === 'number' ? sh.heightPct : 20,
+            rotationDeg,
+            scale,
+            fillColor: typeof sh?.fillColor === 'string' ? sh.fillColor : '#EF4444',
+            fillOpacity: typeof sh?.fillOpacity === 'number' ? Math.max(0, Math.min(1, sh.fillOpacity)) : 0.16,
+            strokeColor: typeof sh?.strokeColor === 'string' ? sh.strokeColor : '#EF4444',
+            strokeWidth: typeof sh?.strokeWidth === 'number' ? sh.strokeWidth : 3,
+            strokeOpacity: typeof sh?.strokeOpacity === 'number' ? Math.max(0, Math.min(1, sh.strokeOpacity)) : 0.9,
+            borderRadius: typeof sh?.borderRadius === 'number' ? sh.borderRadius : 10,
+            visibleFromSec: fromSec,
+            visibleToSec: toSec,
+            ...(cueTarget ? { cueId: cueTarget.id } : {}),
+            ...(kfs.length > 0 ? { keyframes: kfs } : {}),
+          };
+        });
+        sc.shapes = [...(sc.shapes || []), ...aiShapes];
+      }
+
       return sc;
     });
-    const saved = await createProjectOnServer(proj.title, ratio, proj);
-    setProjects((prev) => [saved, ...prev]);
-    setActiveProjectId(saved.id);
-    setActiveSceneIndex(0);
-    setGlobalTimeSec(0);
+    return proj;
+  };
 
-    // Perkaya proyek: generate TTS, sinkronisasi word timings, & isi gambar per shot
+  const updateQuickStage = (
+    id: QuickPipelineStageId,
+    patch: Partial<QuickPipelineStageState>
+  ) => {
+    setQuickStages((prev) => prev.map((st) => (st.id === id ? { ...st, ...patch } : st)));
+  };
+
+  const handleCancelQuickCreatePipeline = async () => {
+    quickCancelRef.current = true;
+    const jobId = quickRenderJobIdRef.current;
+    if (jobId) {
+      try {
+        await cancelRenderJob(jobId);
+      } catch {
+        // abaikan jika render sudah berhenti
+      }
+    }
+  };
+
+  const handleRunQuickCreatePipeline = async (config: QuickCreateConfig) => {
+    if (quickRunning) return;
+    quickCancelRef.current = false;
+    quickRenderJobIdRef.current = null;
+    setQuickRunning(true);
+    setQuickError(null);
+    setQuickElapsedSec(0);
+    setQuickCreatedProjectTitle(null);
+    setQuickResultVideoUrl(null);
+    setQuickResultAspectRatio(config.aspectRatio);
+    setQuickResultFormat(config.format);
+    setQuickStages(createInitialQuickStages());
+
+    let currentStageId: QuickPipelineStageId = 'narration';
+
+    try {
+      // Tahap 1: Narasi & Adegan
+      currentStageId = 'narration';
+      updateQuickStage('narration', {
+        status: 'running',
+        percent: 20,
+        detail: 'Menulis naskah, pecahan shot, dan overlay data dengan AI...',
+      });
+      await flushPendingSave();
+      const draft = await generateStoryboardOnServer({
+        topic: config.topic,
+        sceneCount: config.sceneCount,
+        style: config.style || undefined,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      updateQuickStage('narration', {
+        percent: 75,
+        detail: 'Menyusun struktur adegan & proyek di server...',
+      });
+      const builtProj = buildProjectFromStoryboardDraft(draft, config.aspectRatio);
+      const saved = await createProjectOnServer(builtProj.title, config.aspectRatio, builtProj);
+      setProjects((prev) => [saved, ...prev]);
+      setActiveProjectId(saved.id);
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+      setQuickCreatedProjectTitle(saved.title);
+
+      const working = structuredClone(saved);
+      const totalShotsCount = working.scenes.reduce(
+        (acc, sc) => acc + Math.max(1, sc.shots?.length || 0),
+        0
+      );
+      updateQuickStage('narration', {
+        status: 'done',
+        percent: 100,
+        detail: `${working.scenes.length} adegan & ${totalShotsCount} shot tersusun (${saved.title}).`,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      // Tahap 2: Animasi & Visual
+      currentStageId = 'animation';
+      updateQuickStage('animation', {
+        status: 'running',
+        percent: 5,
+        detail: 'Menyiapkan keyframe gerakan, kamera, dan mengisi visual tiap shot...',
+      });
+      type QuickVisualTask = {
+        sceneIdx: number;
+        layerId: string | null;
+        prompt: string;
+        visualType?: string;
+        label: string;
+      };
+      const visualTasks: QuickVisualTask[] = [];
+      working.scenes.forEach((sc, si) => {
+        const draftSc = draft.scenes[si] ?? {};
+        const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
+        if (phLayers.length > 0) {
+          phLayers.forEach((ph, pi) => {
+            const shot = (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id);
+            visualTasks.push({
+              sceneIdx: si,
+              layerId: ph.id,
+              prompt: shot?.visualDescription || draftSc.visualPrompt || sc.narrationText,
+              visualType: shot?.visualType,
+              label: `Adegan ${si + 1}/${working.scenes.length} · Shot ${pi + 1}/${phLayers.length}`,
+            });
+          });
+        } else {
+          visualTasks.push({
+            sceneIdx: si,
+            layerId: null,
+            prompt: draftSc.visualPrompt || sc.narrationText,
+            label: `Adegan ${si + 1}/${working.scenes.length}`,
+          });
+        }
+      });
+
+      let visualOk = 0;
+      for (let ti = 0; ti < visualTasks.length; ti++) {
+        if (quickCancelRef.current) throw new Error('__CANCELLED__');
+        const task = visualTasks[ti];
+        const sc = working.scenes[task.sceneIdx];
+        const useRealPhoto = isRealPhotoVisualType(task.visualType);
+        updateQuickStage('animation', {
+          percent: Math.round((ti / Math.max(1, visualTasks.length)) * 100),
+          detail: `${task.label} (${useRealPhoto ? 'Mencari foto nyata' : 'Membuat ilustrasi AI'})...`,
+        });
+
+        let imgUrl = '';
+        if (useRealPhoto) {
+          try {
+            const free = await searchFreeImageOnServer({
+              query: task.prompt,
+              projectId: working.id,
+              sceneId: sc.id,
+            });
+            imgUrl = free.imageUrl;
+          } catch {
+            try {
+              const img = await generateComicImageOnServer({
+                projectId: working.id,
+                sceneId: sc.id,
+                narrationText: sc.narrationText,
+                customVisualPrompt: task.prompt,
+                stylePrompt: working.comicStylePrompt,
+                aspectRatio: working.aspectRatio,
+                provider: working.aiImageProvider,
+              });
+              imgUrl = img.imageUrl;
+            } catch {
+              imgUrl = '';
+            }
+          }
+        } else {
+          try {
+            const img = await generateComicImageOnServer({
+              projectId: working.id,
+              sceneId: sc.id,
+              narrationText: sc.narrationText,
+              customVisualPrompt: task.prompt,
+              stylePrompt: working.comicStylePrompt,
+              aspectRatio: working.aspectRatio,
+              provider: working.aiImageProvider,
+            });
+            imgUrl = img.imageUrl;
+          } catch {
+            try {
+              const free = await searchFreeImageOnServer({
+                query: task.prompt,
+                projectId: working.id,
+                sceneId: sc.id,
+              });
+              imgUrl = free.imageUrl;
+            } catch {
+              imgUrl = '';
+            }
+          }
+        }
+
+        if (imgUrl) {
+          visualOk += 1;
+          if (task.layerId) {
+            sc.layers = sc.layers.map((l) =>
+              l.id === task.layerId
+                ? {
+                    ...l,
+                    imageSrc: imgUrl,
+                    mediaType: 'image',
+                    visible: true,
+                    fitMode: l.id.startsWith('layer-obj-') ? 'contain' : 'cover',
+                  }
+                : l
+            );
+          } else {
+            const newLayer = createDefaultLayer(
+              `ai-layer-${Date.now()}-${task.sceneIdx}`,
+              `Visual (${sc.title})`,
+              imgUrl,
+              'cover',
+              'ken-zoom-in',
+              'background'
+            );
+            sc.layers = [newLayer, ...sc.layers];
+          }
+        }
+      }
+
+      updateQuickStage('animation', {
+        status: 'done',
+        percent: 100,
+        detail: `${visualOk}/${visualTasks.length} visual & animasi keyframe terpasang.`,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      // Tahap 3: Voiceover
+      currentStageId = 'voiceover';
+      const voiceScenes = working.scenes.filter((sc) => sc.narrationText.trim().length > 0);
+      let ttsOk = 0;
+      for (let vi = 0; vi < working.scenes.length; vi++) {
+        if (quickCancelRef.current) throw new Error('__CANCELLED__');
+        const sc = working.scenes[vi];
+        if (!sc.narrationText.trim()) continue;
+        updateQuickStage('voiceover', {
+          status: 'running',
+          percent: Math.round((vi / Math.max(1, working.scenes.length)) * 100),
+          detail: `Membuat voiceover adegan ${vi + 1}/${working.scenes.length}: ${sc.title}...`,
+        });
+        try {
+          const tts = await generateTtsOnServer({
+            projectId: working.id,
+            sceneId: sc.id,
+            text: sc.narrationText,
+            provider: working.ttsProvider,
+            voice: working.ttsVoice,
+          });
+          sc.audio = {
+            src: tts.audioUrl,
+            durationSec: tts.durationSec,
+            volume: 1,
+            sourceType: 'tts',
+            provider: tts.provider,
+            voice: tts.voice,
+            wordTimings: tts.wordTimings,
+          };
+          if (working.audioSettings.autoFitSceneDuration) {
+            sc.durationSec = Math.max(
+              sc.durationSec,
+              Math.ceil((tts.durationSec + 0.45) * 10) / 10
+            );
+          }
+          ttsOk += 1;
+        } catch {
+          // Lanjutkan bila satu adegan gagal TTS
+        }
+      }
+      updateQuickStage('voiceover', {
+        status: 'done',
+        percent: 100,
+        detail: `${ttsOk}/${Math.max(1, voiceScenes.length)} adegan memiliki voiceover narasi.`,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      // Tahap 4: Subtitle
+      currentStageId = 'subtitle';
+      updateQuickStage('subtitle', {
+        status: 'running',
+        percent: 30,
+        detail: 'Menyelaraskan timing kata dan pecahan subtitle dengan durasi suara...',
+      });
+      let totalCues = 0;
+      working.globalSubtitleEnabled = true;
+      working.scenes = working.scenes.map((sc, sIdx) => {
+        const synced = syncSceneFromWordTimings(sc, {
+          fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+        });
+        synced.subtitle = {
+          ...synced.subtitle,
+          enabled: true,
+          text:
+            synced.subtitle?.text?.trim() ||
+            synced.narrationText?.trim() ||
+            synced.title,
+          titleTag:
+            synced.subtitle?.titleTag?.trim() ||
+            `ADEGAN ${String(sIdx + 1).padStart(2, '0')} · ${(synced.yearLocation || 'KRONIK').toUpperCase()}`,
+        };
+        totalCues += synced.subtitle.cues?.length ?? 0;
+        return synced;
+      });
+      updateQuickStage('subtitle', {
+        status: 'done',
+        percent: 100,
+        detail: `${totalCues} pecahan subtitle tersinkron otomatis ke timeline.`,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      // Tahap 5: Audio & Musik Latar
+      currentStageId = 'audio';
+      updateQuickStage('audio', {
+        status: 'running',
+        percent: 35,
+        detail: 'Membuat musik latar otomatis sesuai suasana & memasang ducking...',
+      });
+      try {
+        const bgm = await generateAutoBgmOnServer({
+          projectId: working.id,
+          style: config.style || working.subtitle,
+          atmosphere: working.scenes[0]?.atmosphere,
+        });
+        working.audioSettings = {
+          ...working.audioSettings,
+          bgmSrc: bgm.audioUrl,
+          bgmName: bgm.filename,
+          bgmVolume: 0.22,
+          bgmLoop: true,
+          bgmDucking: true,
+          duckingRatio: 8,
+          bgmFadeInSec: 1.2,
+          bgmFadeOutSec: 2.0,
+        };
+        updateQuickStage('audio', {
+          status: 'done',
+          percent: 100,
+          detail: `${bgm.filename} aktif dengan ducking narasi.`,
+        });
+      } catch {
+        updateQuickStage('audio', {
+          status: 'done',
+          percent: 100,
+          detail: 'Audio narasi siap (tanpa musik latar tambahan).',
+        });
+      }
+
+      try {
+        const finalized = await saveProjectOnServer(working);
+        setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+      } catch {
+        setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+      }
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      // Tahap 6: Render & Download
+      currentStageId = 'render';
+      updateQuickStage('render', {
+        status: 'running',
+        percent: 5,
+        detail: `Memulai render ${config.format.toUpperCase()} (${config.quality === 'hd' ? '1080p' : '720p'})...`,
+      });
+      const startedJob = await startRenderOnServer(
+        working,
+        config.format,
+        config.quality,
+        config.aspectRatio
+      );
+      quickRenderJobIdRef.current = startedJob.id;
+
+      let latestJob = startedJob;
+      while (
+        latestJob.status === 'queued' ||
+        latestJob.status === 'rendering' ||
+        latestJob.status === 'encoding'
+      ) {
+        if (quickCancelRef.current) {
+          await cancelRenderJob(latestJob.id).catch(() => undefined);
+          throw new Error('__CANCELLED__');
+        }
+        await new Promise((r) => window.setTimeout(r, 600));
+        if (quickCancelRef.current) {
+          await cancelRenderJob(latestJob.id).catch(() => undefined);
+          throw new Error('__CANCELLED__');
+        }
+        latestJob = await pollRenderJob(latestJob.id);
+        const etaNote =
+          typeof latestJob.etaSec === 'number' && latestJob.etaSec > 1
+            ? ` · ± ${Math.round(latestJob.etaSec)} dtk`
+            : '';
+        updateQuickStage('render', {
+          percent: Math.max(5, Math.min(99, latestJob.progress || 5)),
+          detail: `${latestJob.message || 'Sedang merender video...'}${etaNote}`,
+        });
+      }
+
+      if (latestJob.status === 'done' && latestJob.outputUrl) {
+        setQuickResultVideoUrl(latestJob.outputUrl);
+        updateQuickStage('render', {
+          status: 'done',
+          percent: 100,
+          detail: `Render ${config.format.toUpperCase()} selesai. Video siap ditonton & diunduh.`,
+        });
+      } else if (latestJob.status === 'cancelled') {
+        throw new Error('__CANCELLED__');
+      } else {
+        throw new Error(latestJob.error || 'Render video di server gagal diselesaikan.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Proses pembuatan video gagal.';
+      if (msg === '__CANCELLED__') {
+        updateQuickStage(currentStageId, {
+          status: 'cancelled',
+          detail: 'Dibatalkan oleh pengguna.',
+        });
+        setQuickError('Proses otomatis dibatalkan. Proyek yang sudah terbentuk tetap tersimpan di Mode Studio.');
+      } else {
+        updateQuickStage(currentStageId, {
+          status: 'error',
+          detail: msg,
+        });
+        setQuickError(msg);
+      }
+    } finally {
+      quickRenderJobIdRef.current = null;
+      setQuickRunning(false);
+    }
+  };
+
+  const handleCreateAiProject = async (
+    topic: string,
+    sceneCount: number,
+    ratio: AspectRatioMode,
+    style?: string
+  ) => {
+    setBusyState({ message: 'Menulis naskah & koreografi kreatif dengan AI...', percent: 10 });
+    try {
+      await flushPendingSave();
+      const draft = await generateStoryboardOnServer({ topic, sceneCount, style });
+      setBusyState({ message: 'Menyusun adegan, shot, overlay & animasi...', percent: 24 });
+      const proj = buildProjectFromStoryboardDraft(draft, ratio);
+      const saved = await createProjectOnServer(proj.title, ratio, proj);
+      setProjects((prev) => [saved, ...prev]);
+      setActiveProjectId(saved.id);
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+
+    // Perkaya proyek: generate TTS, sinkronisasi word timings, & isi gambar per shot (foto nyata vs AI)
     const working = structuredClone(saved);
     const totalSteps =
       working.scenes.length +
@@ -6155,20 +6948,14 @@ export default function App() {
           const ph = phLayers[pi];
           const shot = (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id);
           const promptText = shot?.visualDescription || draftScene.visualPrompt || sc.narrationText;
-          updateAiProgress(`Membuat ilustrasi adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`);
+          const useRealPhoto = isRealPhotoVisualType(shot?.visualType);
+          updateAiProgress(
+            useRealPhoto
+              ? `Mencari foto nyata adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`
+              : `Membuat ilustrasi adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`
+          );
           let imgUrl = '';
-          try {
-            const img = await generateComicImageOnServer({
-              projectId: saved.id,
-              sceneId: sc.id,
-              narrationText: sc.narrationText,
-              customVisualPrompt: promptText,
-              stylePrompt: working.comicStylePrompt,
-              aspectRatio: working.aspectRatio,
-              provider: working.aiImageProvider,
-            });
-            imgUrl = img.imageUrl;
-          } catch {
+          if (useRealPhoto) {
             try {
               const free = await searchFreeImageOnServer({
                 query: promptText,
@@ -6177,12 +6964,57 @@ export default function App() {
               });
               imgUrl = free.imageUrl;
             } catch {
-              imgUrl = '';
+              try {
+                const img = await generateComicImageOnServer({
+                  projectId: saved.id,
+                  sceneId: sc.id,
+                  narrationText: sc.narrationText,
+                  customVisualPrompt: promptText,
+                  stylePrompt: working.comicStylePrompt,
+                  aspectRatio: working.aspectRatio,
+                  provider: working.aiImageProvider,
+                });
+                imgUrl = img.imageUrl;
+              } catch {
+                imgUrl = '';
+              }
+            }
+          } else {
+            try {
+              const img = await generateComicImageOnServer({
+                projectId: saved.id,
+                sceneId: sc.id,
+                narrationText: sc.narrationText,
+                customVisualPrompt: promptText,
+                stylePrompt: working.comicStylePrompt,
+                aspectRatio: working.aspectRatio,
+                provider: working.aiImageProvider,
+              });
+              imgUrl = img.imageUrl;
+            } catch {
+              try {
+                const free = await searchFreeImageOnServer({
+                  query: promptText,
+                  projectId: saved.id,
+                  sceneId: sc.id,
+                });
+                imgUrl = free.imageUrl;
+              } catch {
+                imgUrl = '';
+              }
             }
           }
           if (imgUrl) {
             sc.layers = sc.layers.map((l) =>
-              l.id === ph.id ? { ...l, imageSrc: imgUrl, mediaType: 'image', visible: true, fitMode: 'cover' } : l
+              l.id === ph.id
+                ? {
+                    ...l,
+                    imageSrc: imgUrl,
+                    mediaType: 'image',
+                    visible: true,
+                    fitMode: l.id.startsWith('layer-obj-') ? 'contain' : 'cover',
+                  }
+                : l
             );
           }
           completedSteps += 1;
@@ -6398,12 +7230,27 @@ export default function App() {
           ...(matchedCueIds.length > 0 ? { cueIds: matchedCueIds } : {}),
         });
 
+        const shotKfs = normalizeAiKeyframes((rawShot as any)?.keyframes, layerId, {
+          x: 50,
+          y: 50,
+          scale: 1,
+          rotation: 0,
+          opacity: 1,
+        });
+
         if (hasRealPrevMedia && prevLayer) {
           existingShotLayerIds.add(prevLayer.id);
           nextShotLayers.push({
             ...prevLayer,
             visibleFromSec: startSec,
             visibleToSec: isLast ? null : endSec,
+            ...(typeof (rawShot as any)?.motionPreset === 'string'
+              ? { motionPreset: (rawShot as any).motionPreset as any }
+              : {}),
+            ...(rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain'
+              ? { fitMode: rawShot.fitMode }
+              : {}),
+            ...(shotKfs.length > 0 ? { keyframes: shotKfs } : {}),
           });
         } else {
           if (prevLayer) existingShotLayerIds.add(prevLayer.id);
@@ -6411,7 +7258,7 @@ export default function App() {
             shotPlaceholderLayer({
               id: layerId,
               shotNo,
-              visualLabel: 'Visual AI',
+              visualLabel: isRealPhotoVisualType(rawShot?.visualType) ? 'Foto Nyata' : 'Visual AI',
               description: desc || narrationText,
               accent,
               aspectRatio: ratio,
@@ -6423,6 +7270,15 @@ export default function App() {
               transitionOut: !isLast
                 ? objectTransitionForShot(rawShot?.transitionOut)
                 : { mode: 'none', durationSec: 0 },
+              motionPreset:
+                typeof (rawShot as any)?.motionPreset === 'string'
+                  ? ((rawShot as any).motionPreset as any)
+                  : 'none',
+              fitMode:
+                rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain'
+                  ? rawShot.fitMode
+                  : 'contain',
+              keyframes: shotKfs.length > 0 ? shotKfs : undefined,
             })
           );
         }
@@ -6484,7 +7340,8 @@ export default function App() {
               await handleCreateAiProject(
                 aiTopic,
                 action.sceneCount && action.sceneCount > 0 ? action.sceneCount : 4,
-                action.aspectRatio === '16:9' ? '16:9' : '9:16'
+                action.aspectRatio === '16:9' ? '16:9' : '9:16',
+                action.style
               );
             } else {
               await handleCreateBlankProject(
@@ -6647,6 +7504,17 @@ export default function App() {
                   if (typeof action.patch.vignetteIntensity === 'number') {
                     sc.vignetteIntensity = Math.max(0, Math.min(1, action.patch.vignetteIntensity));
                   }
+                  if (action.patch.colorGrading && typeof action.patch.colorGrading === 'object') {
+                    const cg = action.patch.colorGrading as Record<string, unknown>;
+                    const cur = sc.colorGrading ?? { brightness: 1, contrast: 1, saturation: 1, temperature: 0, tint: 0 };
+                    sc.colorGrading = {
+                      brightness: typeof cg.brightness === 'number' ? Math.max(0.5, Math.min(1.5, cg.brightness)) : cur.brightness,
+                      contrast: typeof cg.contrast === 'number' ? Math.max(0.5, Math.min(1.5, cg.contrast)) : cur.contrast,
+                      saturation: typeof cg.saturation === 'number' ? Math.max(0, Math.min(2, cg.saturation)) : cur.saturation,
+                      temperature: typeof cg.temperature === 'number' ? Math.max(-1, Math.min(1, cg.temperature)) : cur.temperature,
+                      tint: typeof cg.tint === 'number' ? Math.max(-1, Math.min(1, cg.tint)) : cur.tint,
+                    };
+                  }
                 }
                 const visualDesc =
                   action.visualDescription ??
@@ -6704,6 +7572,20 @@ export default function App() {
                 if (typeof patch.cameraMotionPreset === 'string') {
                   next.cameraMotionPreset = patch.cameraMotionPreset as any;
                 }
+                if (typeof patch.vignetteIntensity === 'number') {
+                  next.vignetteIntensity = Math.max(0, Math.min(1, patch.vignetteIntensity));
+                }
+                if (patch.colorGrading && typeof patch.colorGrading === 'object') {
+                  const cg = patch.colorGrading as Record<string, unknown>;
+                  const cur = sc.colorGrading ?? { brightness: 1, contrast: 1, saturation: 1, temperature: 0, tint: 0 };
+                  next.colorGrading = {
+                    brightness: typeof cg.brightness === 'number' ? Math.max(0.5, Math.min(1.5, cg.brightness)) : cur.brightness,
+                    contrast: typeof cg.contrast === 'number' ? Math.max(0.5, Math.min(1.5, cg.contrast)) : cur.contrast,
+                    saturation: typeof cg.saturation === 'number' ? Math.max(0, Math.min(2, cg.saturation)) : cur.saturation,
+                    temperature: typeof cg.temperature === 'number' ? Math.max(-1, Math.min(1, cg.temperature)) : cur.temperature,
+                    tint: typeof cg.tint === 'number' ? Math.max(-1, Math.min(1, cg.tint)) : cur.tint,
+                  };
+                }
                 return next;
               }),
             }));
@@ -6750,22 +7632,52 @@ export default function App() {
           case 'add_layer': {
             const idx =
               typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
-            // Jika tidak ada imageSrc tetapi ada topic/text, cari gambar gratis otomatis.
             let imageSrc = (action as any).imageSrc as string | undefined;
             const query = (action as any).topic || (action as any).text || action.title;
+            const projNow = activeProjectRef.current;
+            const targetSc = projNow?.scenes[idx];
             if (!imageSrc && query) {
-              setBusyMessage(`Mencari gambar untuk objek adegan ${idx + 1}...`);
-              try {
-                const free = await searchFreeImageOnServer({
-                  query: String(query),
-                  projectId: activeProjectRef.current?.id,
-                  sceneId: activeProjectRef.current?.scenes[idx]?.id,
-                });
-                imageSrc = free?.imageUrl;
-              } catch {
-                imageSrc = undefined;
-              } finally {
-                setBusyMessage(null);
+              if (action.visualMode === 'ai' && projNow && targetSc) {
+                setBusyMessage(`Membuat visual AI untuk objek adegan ${idx + 1}...`);
+                try {
+                  const aiRes = await generateComicImageOnServer({
+                    projectId: projNow.id,
+                    sceneId: targetSc.id,
+                    narrationText: targetSc.narrationText,
+                    customVisualPrompt: String(query),
+                    stylePrompt: projNow.comicStylePrompt,
+                    aspectRatio: projNow.aspectRatio,
+                    provider: projNow.aiImageProvider,
+                  });
+                  imageSrc = aiRes?.imageUrl;
+                } catch {
+                  try {
+                    const free = await searchFreeImageOnServer({
+                      query: String(query),
+                      projectId: projNow.id,
+                      sceneId: targetSc.id,
+                    });
+                    imageSrc = free?.imageUrl;
+                  } catch {
+                    imageSrc = undefined;
+                  }
+                } finally {
+                  setBusyMessage(null);
+                }
+              } else {
+                setBusyMessage(`Mencari gambar untuk objek adegan ${idx + 1}...`);
+                try {
+                  const free = await searchFreeImageOnServer({
+                    query: String(query),
+                    projectId: projNow?.id,
+                    sceneId: targetSc?.id,
+                  });
+                  imageSrc = free?.imageUrl;
+                } catch {
+                  imageSrc = undefined;
+                } finally {
+                  setBusyMessage(null);
+                }
               }
             }
             updateActiveProject((proj) => {
@@ -6834,31 +7746,32 @@ export default function App() {
                   : typeof (action as any).yPct === 'number'
                     ? (action as any).yPct
                     : 50;
-              let kfs: any[] = [];
-              if (Array.isArray((action as any).keyframes) && (action as any).keyframes.length > 0) {
-                kfs = (action as any).keyframes.map((k: any, i: number) => ({
-                  id: `kf-ai-${Date.now()}-${i}`,
-                  time: typeof k.time === 'number' ? k.time : i * 1,
-                  x: typeof k.x === 'number' ? k.x : xVal,
-                  y: typeof k.y === 'number' ? k.y : yVal,
-                  scale: typeof k.scale === 'number' ? k.scale : (typeof (action as any).scale === 'number' ? (action as any).scale : defaultScale),
-                  rotation: typeof k.rotation === 'number' ? k.rotation : (typeof (action as any).rotation === 'number' ? (action as any).rotation : 0),
-                  opacity: typeof k.opacity === 'number' ? k.opacity : (typeof (action as any).opacity === 'number' ? (action as any).opacity : 1),
-                  easing: typeof k.easing === 'string' ? k.easing : 'easeInOut',
-                }));
-              } else {
-                kfs = [{
-                  id: `kf-ai-${Date.now()}`,
-                  time: 0,
-                  x: xVal,
-                  y: yVal,
-                  scale: typeof (action as any).scale === 'number' ? (action as any).scale : defaultScale,
-                  rotation: typeof (action as any).rotation === 'number' ? (action as any).rotation : 0,
-                  opacity: typeof (action as any).opacity === 'number' ? (action as any).opacity : 1,
-                  easing: 'easeInOut',
-                }];
-              }
-              newLayer.keyframes = kfs.sort((a, b) => a.time - b.time);
+              const initScale =
+                typeof (action as any).scale === 'number'
+                  ? Math.max(0, Math.min(10, (action as any).scale))
+                  : defaultScale;
+              const kfs = normalizeAiKeyframes((action as any).keyframes, layerId, {
+                x: xVal,
+                y: yVal,
+                scale: initScale,
+                rotation: typeof (action as any).rotation === 'number' ? (action as any).rotation : 0,
+                opacity: typeof (action as any).opacity === 'number' ? (action as any).opacity : 1,
+              });
+              newLayer.keyframes =
+                kfs.length > 0
+                  ? kfs
+                  : [
+                      {
+                        id: `kf-ai-${Date.now()}`,
+                        time: 0,
+                        x: xVal,
+                        y: yVal,
+                        scale: initScale,
+                        rotation: typeof (action as any).rotation === 'number' ? (action as any).rotation : 0,
+                        opacity: typeof (action as any).opacity === 'number' ? (action as any).opacity : 1,
+                        easing: 'easeInOut',
+                      },
+                    ];
               sc.layers = [...sc.layers, newLayer];
               scenes[idx] = sc;
               return { ...proj, scenes };
@@ -6882,7 +7795,10 @@ export default function App() {
               if (typeof p.name === 'string') layer.name = p.name;
               if (typeof p.visible === 'boolean') layer.visible = p.visible;
               if (p.fitMode === 'cover' || p.fitMode === 'contain') layer.fitMode = p.fitMode as any;
+              if (typeof p.blendMode === 'string') layer.blendMode = p.blendMode as any;
+              if (p.layerRole === 'background' || p.layerRole === 'object') layer.layerRole = p.layerRole;
               if (typeof p.motionPreset === 'string') layer.motionPreset = p.motionPreset as any;
+              if (typeof p.motionIntensity === 'number') layer.motionIntensity = p.motionIntensity;
               if (typeof p.visibleFromSec === 'number') layer.visibleFromSec = Math.max(0, p.visibleFromSec);
               if (p.visibleToSec !== undefined) layer.visibleToSec = p.visibleToSec;
               if (p.transitionIn && typeof p.transitionIn === 'object' && p.transitionIn.mode) {
@@ -6897,23 +7813,47 @@ export default function App() {
                   durationSec: typeof p.transitionOut.durationSec === 'number' ? p.transitionOut.durationSec : 0.35,
                 };
               }
-              const kfPatch: Partial<import('./shared/comicTypes').LayerKeyframe> = {};
-              if (typeof p.x === 'number') kfPatch.x = p.x;
-              if (typeof p.y === 'number') kfPatch.y = p.y;
-              if (typeof p.scale === 'number') kfPatch.scale = p.scale;
-              if (typeof p.opacity === 'number') kfPatch.opacity = p.opacity;
-              if (typeof p.rotation === 'number') kfPatch.rotation = p.rotation;
-              if (Object.keys(kfPatch).length > 0) {
-                const t = 0;
-                const existing = [...(layer.keyframes || [])].sort((a, b) => a.time - b.time);
-                const idxK = existing.findIndex((k) => Math.abs(k.time - t) < 0.05);
-                if (idxK >= 0) {
-                  existing[idxK] = { ...existing[idxK], ...kfPatch };
-                } else {
-                  const base = existing[0] || { id: `kf-${Date.now()}`, time: 0, x: 50, y: 50, scale: 1, rotation: 0, opacity: 1, easing: 'easeInOut' as const };
-                  existing.push({ ...base, id: `kf-ai-${Date.now()}`, time: t, ...kfPatch });
+              const rawKeyframes = Array.isArray(p.keyframes)
+                ? p.keyframes
+                : Array.isArray(action.keyframes)
+                  ? action.keyframes
+                  : null;
+              if (rawKeyframes && rawKeyframes.length > 0) {
+                const baseKf = layer.keyframes?.[0] ?? {
+                  x: 50,
+                  y: 50,
+                  scale: 1,
+                  rotation: 0,
+                  opacity: 1,
+                };
+                layer.keyframes = normalizeAiKeyframes(rawKeyframes, layer.id, {
+                  x: baseKf.x,
+                  y: baseKf.y,
+                  scale: baseKf.scale,
+                  rotation: baseKf.rotation,
+                  opacity: baseKf.opacity,
+                });
+              } else {
+                const kfPatch: Partial<import('./shared/comicTypes').LayerKeyframe> = {};
+                if (typeof p.x === 'number') kfPatch.x = p.x;
+                if (typeof p.y === 'number') kfPatch.y = p.y;
+                if (typeof p.scale === 'number') kfPatch.scale = Math.max(0, Math.min(10, p.scale));
+                if (typeof p.scaleX === 'number') kfPatch.scaleX = Math.max(0, Math.min(10, p.scaleX));
+                if (typeof p.scaleY === 'number') kfPatch.scaleY = Math.max(0, Math.min(10, p.scaleY));
+                if (typeof p.opacity === 'number') kfPatch.opacity = p.opacity;
+                if (typeof p.rotation === 'number') kfPatch.rotation = p.rotation;
+                if (Object.keys(kfPatch).length > 0) {
+                  const t = 0;
+                  const existing = [...(layer.keyframes || [])].sort((a, b) => a.time - b.time);
+                  const idxK = existing.findIndex((k) => Math.abs(k.time - t) < 0.05);
+                  if (idxK >= 0) {
+                    existing[idxK] = { ...existing[idxK], ...kfPatch };
+                  } else {
+                    const base = existing[0] || { id: `kf-${Date.now()}`, time: 0, x: 50, y: 50, scale: 1, rotation: 0, opacity: 1, easing: 'easeInOut' as const };
+                    existing.push({ ...base, id: `kf-ai-${Date.now()}`, time: t, ...kfPatch });
+                  }
+                  layer.keyframes = existing.sort((a, b) => a.time - b.time);
                 }
-                layer.keyframes = existing.sort((a, b) => a.time - b.time);
               }
               sc.layers[li] = layer;
               scenes[idx] = sc;
@@ -7184,10 +8124,69 @@ export default function App() {
               const sc = scenes[idx];
               if (!sc) return proj;
               const cueTarget = resolveCueTargetForAction(sc, action);
-              const ov = createDefaultTextOverlay(action.title || 'Teks', action.text || 'Teks Baru');
+              const ov = createDefaultTextOverlay(
+                action.text || action.title || 'Teks Baru',
+                action.kicker ?? action.title ?? ''
+              );
+              if (typeof action.label === 'string' && action.label.trim()) ov.name = action.label.trim();
               if (typeof action.xPct === 'number') ov.xPct = action.xPct;
               if (typeof action.yPct === 'number') ov.yPct = action.yPct;
+              if (typeof action.widthPct === 'number') ov.widthPct = action.widthPct;
               if (typeof action.fontSize === 'number') ov.fontSize = action.fontSize;
+              if (action.fontFamily === 'serif' || action.fontFamily === 'sans' || action.fontFamily === 'mono') {
+                ov.fontFamily = action.fontFamily;
+              }
+              if (action.textAlign === 'left' || action.textAlign === 'center' || action.textAlign === 'right') {
+                ov.textAlign = action.textAlign;
+              }
+              if (typeof action.bold === 'boolean') ov.bold = action.bold;
+              if (typeof action.italic === 'boolean') ov.italic = action.italic;
+              if (typeof action.textColor === 'string') ov.textColor = action.textColor;
+              if (typeof action.accentColor === 'string') ov.accentColor = action.accentColor;
+              if (typeof action.bgColor === 'string') ov.bgColor = action.bgColor;
+              if (typeof action.bgOpacity === 'number') ov.bgOpacity = Math.max(0, Math.min(1, action.bgOpacity));
+              if (typeof action.borderColor === 'string') ov.borderColor = action.borderColor;
+              if (typeof action.borderWidth === 'number') {
+                ov.borderWidth = action.borderWidth;
+                ov.borderEnabled = action.borderWidth > 0;
+                ov.borderOpacity = action.borderWidth > 0 ? 0.65 : 0;
+              }
+              if (typeof action.borderRadius === 'number') ov.borderRadius = action.borderRadius;
+              if (action.transitionIn?.mode) {
+                ov.transitionIn = {
+                  mode: action.transitionIn.mode as any,
+                  durationSec: typeof action.transitionIn.durationSec === 'number' ? action.transitionIn.durationSec : 0.3,
+                };
+              }
+              if (action.transitionOut?.mode) {
+                ov.transitionOut = {
+                  mode: action.transitionOut.mode as any,
+                  durationSec: typeof action.transitionOut.durationSec === 'number' ? action.transitionOut.durationSec : 0.25,
+                };
+              }
+              const kfs = normalizeAiKeyframes(action.keyframes, ov.id, {
+                x: ov.xPct,
+                y: ov.yPct,
+                scale: typeof action.scale === 'number' ? Math.max(0, Math.min(10, action.scale)) : 1,
+                rotation: typeof action.rotation === 'number' ? action.rotation : 0,
+                opacity: typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1,
+              });
+              if (kfs.length > 0) {
+                ov.keyframes = kfs;
+              } else {
+                ov.keyframes = [
+                  {
+                    id: `${ov.id}-kf-0`,
+                    time: 0,
+                    x: ov.xPct,
+                    y: ov.yPct,
+                    scale: typeof action.scale === 'number' ? Math.max(0, Math.min(10, action.scale)) : 1,
+                    rotation: typeof action.rotation === 'number' ? action.rotation : 0,
+                    opacity: typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1,
+                    easing: 'easeInOut',
+                  },
+                ];
+              }
               if (cueTarget) {
                 ov.cueId = cueTarget.cueId;
                 ov.visibleFromSec =
@@ -7213,9 +8212,26 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
-              sc.textOverlays = (sc.textOverlays || []).map((t) =>
-                action.textId ? (t.id === action.textId ? { ...t, ...(action.patch || {}) } as any : t) : t
-              );
+              const p = { ...(action.patch || {}) } as any;
+              sc.textOverlays = (sc.textOverlays || []).map((t) => {
+                if (action.textId && t.id !== action.textId) return t;
+                const next = { ...t, ...p };
+                if (typeof p.borderWidth === 'number') {
+                  next.borderEnabled = p.borderWidth > 0;
+                  next.borderOpacity = p.borderWidth > 0 ? 0.65 : 0;
+                }
+                const rawKfs = Array.isArray(p.keyframes) ? p.keyframes : Array.isArray(action.keyframes) ? action.keyframes : null;
+                if (rawKfs && rawKfs.length > 0) {
+                  next.keyframes = normalizeAiKeyframes(rawKfs, t.id, {
+                    x: next.xPct ?? 50,
+                    y: next.yPct ?? 50,
+                    scale: 1,
+                    rotation: 0,
+                    opacity: 1,
+                  });
+                }
+                return next;
+              });
               scenes[idx] = sc;
               return { ...proj, scenes };
             });
@@ -7251,16 +8267,28 @@ export default function App() {
                 action.visibleToSec !== undefined
                   ? action.visibleToSec
                   : cueTarget?.endSec;
+              const shapeId = `shape-ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+              const xPct = typeof action.xPct === 'number' ? action.xPct : 50;
+              const yPct = typeof action.yPct === 'number' ? action.yPct : 50;
+              const scale = typeof action.scale === 'number' ? Math.max(0, Math.min(10, action.scale)) : 1;
+              const rotationDeg = typeof action.rotation === 'number' ? action.rotation : 0;
+              const kfs = normalizeAiKeyframes(action.keyframes, shapeId, {
+                x: xPct,
+                y: yPct,
+                scale,
+                rotation: rotationDeg,
+                opacity: typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1,
+              });
               const shape: SceneShapeOverlay = {
-                id: `shape-ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                id: shapeId,
                 name: action.label || 'Bentuk AI',
                 shape: action.shape || 'rectangle',
-                xPct: typeof action.xPct === 'number' ? action.xPct : 50,
-                yPct: typeof action.yPct === 'number' ? action.yPct : 50,
+                xPct,
+                yPct,
                 widthPct: typeof action.widthPct === 'number' ? action.widthPct : 32,
                 heightPct: typeof action.heightPct === 'number' ? action.heightPct : 22,
-                rotationDeg: typeof action.rotation === 'number' ? action.rotation : 0,
-                scale: typeof action.scale === 'number' ? action.scale : 1,
+                rotationDeg,
+                scale,
                 fillColor: action.fillColor || '#4F46E5',
                 fillOpacity: typeof action.fillOpacity === 'number' ? action.fillOpacity : 0.85,
                 strokeColor: action.strokeColor || '#FFFFFF',
@@ -7270,6 +8298,29 @@ export default function App() {
                 ...(cueTarget ? { cueId: cueTarget.cueId } : {}),
                 ...(typeof fromSec === 'number' ? { visibleFromSec: fromSec } : {}),
                 ...(toSec !== undefined ? { visibleToSec: toSec } : {}),
+                ...(action.transitionIn?.mode
+                  ? {
+                      transitionIn: {
+                        mode: action.transitionIn.mode as any,
+                        durationSec:
+                          typeof action.transitionIn.durationSec === 'number'
+                            ? action.transitionIn.durationSec
+                            : 0.3,
+                      },
+                    }
+                  : {}),
+                ...(action.transitionOut?.mode
+                  ? {
+                      transitionOut: {
+                        mode: action.transitionOut.mode as any,
+                        durationSec:
+                          typeof action.transitionOut.durationSec === 'number'
+                            ? action.transitionOut.durationSec
+                            : 0.25,
+                      },
+                    }
+                  : {}),
+                ...(kfs.length > 0 ? { keyframes: kfs } : {}),
               };
               sc.shapes = [...(sc.shapes || []), shape];
               scenes[idx] = sc;
@@ -7284,9 +8335,25 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
-              sc.shapes = (sc.shapes || []).map((sh) =>
-                sh.id === action.shapeId ? ({ ...sh, ...(action.patch || {}) } as any) : sh
-              );
+              const p = { ...(action.patch || {}) } as any;
+              sc.shapes = (sc.shapes || []).map((sh) => {
+                if (sh.id !== action.shapeId) return sh;
+                const next = { ...sh, ...p };
+                if (typeof next.scale === 'number') {
+                  next.scale = Math.max(0, Math.min(10, next.scale));
+                }
+                const rawKfs = Array.isArray(p.keyframes) ? p.keyframes : Array.isArray(action.keyframes) ? action.keyframes : null;
+                if (rawKfs && rawKfs.length > 0) {
+                  next.keyframes = normalizeAiKeyframes(rawKfs, sh.id, {
+                    x: next.xPct ?? 50,
+                    y: next.yPct ?? 50,
+                    scale: typeof next.scale === 'number' ? next.scale : 1,
+                    rotation: next.rotationDeg ?? 0,
+                    opacity: 1,
+                  });
+                }
+                return next;
+              });
               scenes[idx] = sc;
               return { ...proj, scenes };
             });
@@ -7418,10 +8485,16 @@ export default function App() {
                   sourceText,
                   dur,
                   action.maxWords ?? 6,
-                  sc.audio?.wordTimings
+                  sc.audio?.wordTimings,
+                  sc.audio?.durationSec
                 );
               } else {
-                nextCues = buildSentenceCuesFromText(sourceText, dur);
+                nextCues = buildSentenceCuesFromText(
+                  sourceText,
+                  dur,
+                  sc.audio?.wordTimings,
+                  sc.audio?.durationSec
+                );
               }
               if (nextCues.length === 0) return proj;
 
@@ -7476,7 +8549,9 @@ export default function App() {
                   ? sc.subtitle.cues
                   : buildSentenceCuesFromText(
                       sc.narrationText || sc.subtitle?.text || '',
-                      dur
+                      dur,
+                      sc.audio?.wordTimings,
+                      sc.audio?.durationSec
                     );
               if (cues.length === 0) return proj;
 
@@ -7669,7 +8744,13 @@ export default function App() {
             break;
           }
           case 'batch_generate_visuals': {
-            await handleBatchGenerateAllShotVisuals(action.visualMode === 'free-stock' ? 'free-stock' : 'ai');
+            const vMode =
+              action.visualMode === 'free-stock'
+                ? 'free-stock'
+                : action.visualMode === 'ai'
+                  ? 'ai'
+                  : 'auto';
+            await handleBatchGenerateAllShotVisuals(vMode);
             break;
           }
           default:
@@ -7823,6 +8904,7 @@ export default function App() {
                       textColor: src.textColor,
                       bgColor: src.bgColor,
                       bgOpacity: src.bgOpacity,
+                      bgStyle: src.bgStyle,
                       borderColor: src.borderColor,
                       borderWidth: src.borderWidth,
                       borderOpacity: src.borderOpacity,
@@ -7977,7 +9059,7 @@ export default function App() {
       }
 
       setLayoutMode('default');
-      if (workspace === 'prep') {
+      if (workspace === 'prep' || workspace === 'simple') {
         setLeftCollapsed(true);
         setRightCollapsed(true);
         setDockHidden(true);
@@ -8158,6 +9240,7 @@ export default function App() {
               textColor: src.textColor,
               bgColor: src.bgColor,
               bgOpacity: src.bgOpacity,
+              bgStyle: src.bgStyle,
               borderColor: src.borderColor,
               borderWidth: src.borderWidth,
               borderOpacity: src.borderOpacity,
@@ -8988,10 +10071,11 @@ export default function App() {
           <nav
             aria-label="Alur kerja editor"
             role="tablist"
-            className="hidden items-center gap-1 md:flex"
+            className="hidden items-center gap-0.5 md:flex"
           >
             {(
               [
+                { id: 'simple', label: 'Buat Cepat', title: 'Mode Simpel 1-Klik: Input Topik hingga Render & Download' },
                 { id: 'prep', label: 'Persiapan', title: 'Checklist Persiapan Aset, Narasi, VO & Subtitle' },
                 { id: 'assembly', label: 'Naskah', title: 'Workspace Naskah & Storyboard' },
                 { id: 'studio', label: 'Studio', title: 'Workspace Studio (3 Kolom)' },
@@ -9010,7 +10094,7 @@ export default function App() {
                   aria-selected={isActive}
                   title={ws.title}
                   onClick={() => applyWorkspace(ws.id)}
-                  className={`inline-flex h-8 items-center rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex h-8 items-center rounded-md px-2.5 lg:px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-[#1B2030] text-slate-100'
                       : 'text-slate-400 hover:bg-[#181C27]/70 hover:text-slate-200'
@@ -9177,7 +10261,7 @@ export default function App() {
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      if (activeWorkspace === 'export' || activeWorkspace === 'prep') setActiveWorkspace('studio');
+                      if (activeWorkspace === 'export' || activeWorkspace === 'prep' || activeWorkspace === 'simple') setActiveWorkspace('studio');
                       setLayoutMode((m) => (m === 'canvas-left' ? 'default' : 'canvas-left'));
                       setOpenTopMenu(null);
                     }}
@@ -9278,6 +10362,7 @@ export default function App() {
           aria-label="Workspace editor"
           className="h-7 shrink-0 rounded-md border border-[#242938] bg-[#181C27] px-2 text-xs font-medium text-slate-200 focus:border-[#6366F1] focus:outline-none"
         >
+          <option value="simple">Buat Cepat</option>
           <option value="prep">Persiapan</option>
           <option value="assembly">Naskah</option>
           <option value="studio">Studio</option>
@@ -9339,7 +10424,24 @@ export default function App() {
             : 'relative flex w-full min-h-0 flex-1 flex-col'
         }
       >
-        {activeWorkspace === 'prep' && layoutMode === 'default' ? (
+        {activeWorkspace === 'simple' && layoutMode === 'default' ? (
+          <QuickCreatePane
+            providers={providers}
+            running={quickRunning}
+            stages={quickStages}
+            overallPercent={quickOverallPercent}
+            elapsedSec={quickElapsedSec}
+            errorMessage={quickError}
+            createdProjectTitle={quickCreatedProjectTitle}
+            resultVideoUrl={quickResultVideoUrl}
+            resultAspectRatio={quickResultAspectRatio}
+            resultFormat={quickResultFormat}
+            onStartPipeline={handleRunQuickCreatePipeline}
+            onCancelPipeline={handleCancelQuickCreatePipeline}
+            onOpenInStudio={() => applyWorkspace('studio')}
+            onDownloadSrt={handleExportSrt}
+          />
+        ) : activeWorkspace === 'prep' && layoutMode === 'default' ? (
           <PrepWorkspacePane
             project={activeProject}
             activeSceneIndex={activeSceneIndex}
@@ -9535,7 +10637,7 @@ export default function App() {
         onOpenChange={setChatOpen}
       />
 
-      {layoutMode === 'default' && activeWorkspace !== 'prep' && timelineDockNode}
+      {layoutMode === 'default' && activeWorkspace !== 'prep' && activeWorkspace !== 'simple' && timelineDockNode}
 
       <ProjectModal
         isOpen={projectModalOpen}

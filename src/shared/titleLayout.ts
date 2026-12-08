@@ -7,7 +7,7 @@ import {
   type StageSize,
   type SubtitleTextMeasurer,
   wrapSubtitleLines,
-} from './subtitleLayout';
+} from './subtitleLayout.ts';
 
 /**
  * Judul adegan adalah elemen terpisah dari subtitle: posisinya sendiri,
@@ -192,8 +192,10 @@ export function drawTitleCanvas(
   });
   if (!layout || !title) return;
 
+  const tScale = Math.max(0, transform?.scale ?? 1);
+  if (tScale <= 0.0005) return;
+
   ctx.save();
-  const tScale = Math.max(0.05, transform?.scale ?? 1);
   const tRotation = transform?.rotation ?? 0;
   const tOpacity = Math.max(0, Math.min(1, transform?.opacity ?? 1));
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity * tOpacity));

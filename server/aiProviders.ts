@@ -237,13 +237,80 @@ export async function generateComicImage(
   throw new Error('Provider gambar AI tidak dikenali.');
 }
 
+export interface GeneratedStoryKeyframeDraft {
+  time: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  scaleX?: number;
+  scaleY?: number;
+  rotation?: number;
+  opacity?: number;
+  easing?: string;
+  animation?: string;
+}
+
+export interface GeneratedStoryTextOverlayDraft {
+  name?: string;
+  kicker?: string;
+  text: string;
+  xPct?: number;
+  yPct?: number;
+  widthPct?: number;
+  fontSize?: number;
+  fontFamily?: 'serif' | 'sans' | 'mono';
+  textAlign?: 'left' | 'center' | 'right';
+  textColor?: string;
+  accentColor?: string;
+  bgColor?: string;
+  bgOpacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  borderRadius?: number;
+  visibleFromSec?: number;
+  visibleToSec?: number;
+  shotIndex?: number;
+  cueIndex?: number;
+  transitionInMode?: string;
+  transitionOutMode?: string;
+  keyframes?: GeneratedStoryKeyframeDraft[];
+}
+
+export interface GeneratedStoryShapeDraft {
+  name?: string;
+  shape: 'rectangle' | 'ellipse' | 'triangle' | 'line';
+  xPct?: number;
+  yPct?: number;
+  widthPct?: number;
+  heightPct?: number;
+  rotationDeg?: number;
+  scale?: number;
+  fillColor?: string;
+  fillOpacity?: number;
+  strokeColor?: string;
+  strokeWidth?: number;
+  strokeOpacity?: number;
+  borderRadius?: number;
+  visibleFromSec?: number;
+  visibleToSec?: number;
+  shotIndex?: number;
+  cueIndex?: number;
+  transitionInMode?: string;
+  transitionOutMode?: string;
+  keyframes?: GeneratedStoryKeyframeDraft[];
+}
+
 export interface GeneratedStoryShotDraft {
   narration: string;
   visualPrompt: string;
   visualType?: string;
   cameraMovement?: string;
+  motionPreset?: string;
+  fitMode?: 'cover' | 'contain';
+  transitionIn?: string;
   transitionOut?: string;
   subtitlePhrases?: string[];
+  keyframes?: GeneratedStoryKeyframeDraft[];
 }
 
 export interface GeneratedStorySceneDraft {
@@ -258,8 +325,17 @@ export interface GeneratedStorySceneDraft {
   cameraSweepY?: number;
   cameraMotionPreset?: string;
   vignetteIntensity?: number;
+  colorGrading?: {
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    temperature?: number;
+    tint?: number;
+  };
   subtitleCues?: Array<{ start: number; end: number; text: string }>;
   shots?: GeneratedStoryShotDraft[];
+  textOverlays?: GeneratedStoryTextOverlayDraft[];
+  shapes?: GeneratedStoryShapeDraft[];
 }
 
 export interface AssistantAction {
@@ -308,6 +384,7 @@ export interface AssistantAction {
   projectId?: string;
   title?: string;
   topic?: string;
+  style?: string;
   yearLocation?: string;
   narrationText?: string;
   visualDescription?: string;
@@ -318,9 +395,23 @@ export interface AssistantAction {
     visualPrompt?: string;
     visualType?: string;
     cameraMovement?: string;
+    motionPreset?: string;
+    fitMode?: 'cover' | 'contain';
     transitionOut?: string;
     cueIndices?: number[];
     cueIds?: string[];
+    keyframes?: Array<{
+      time?: number;
+      x?: number;
+      y?: number;
+      scale?: number;
+      scaleX?: number;
+      scaleY?: number;
+      rotation?: number;
+      opacity?: number;
+      easing?: string;
+      animation?: string;
+    }>;
   }>;
   splitMode?: 'sentence' | 'words' | 'manual';
   maxWords?: number;
@@ -342,6 +433,7 @@ export interface AssistantAction {
   sceneIndex?: number;
   direction?: -1 | 1;
   text?: string;
+  kicker?: string;
   layerIndex?: number;
   layerId?: string;
   textId?: string;
@@ -383,31 +475,61 @@ export interface AssistantAction {
   strokeWidth?: number;
   strokeOpacity?: number;
   borderRadius?: number;
+  textColor?: string;
+  accentColor?: string;
+  bgColor?: string;
+  bgOpacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  fontFamily?: 'serif' | 'sans' | 'mono';
+  textAlign?: 'left' | 'center' | 'right';
+  bold?: boolean;
+  italic?: boolean;
   onlyMissing?: boolean;
-  visualMode?: 'ai' | 'free-stock';
+  visualMode?: 'auto' | 'ai' | 'free-stock';
   keyframes?: Array<{
     time?: number;
     x?: number;
     y?: number;
     scale?: number;
+    scaleX?: number;
+    scaleY?: number;
     rotation?: number;
     opacity?: number;
     easing?: string;
+    animation?: string;
   }>;
   layerPatch?: {
     name?: string;
     x?: number;
     y?: number;
     scale?: number;
+    scaleX?: number;
+    scaleY?: number;
     opacity?: number;
     rotation?: number;
     visible?: boolean;
     fitMode?: 'cover' | 'contain';
+    blendMode?: string;
+    layerRole?: 'background' | 'object';
     motionPreset?: string;
+    motionIntensity?: number;
     visibleFromSec?: number;
     visibleToSec?: number | null;
     transitionIn?: { mode?: string; durationSec?: number };
     transitionOut?: { mode?: string; durationSec?: number };
+    keyframes?: Array<{
+      time?: number;
+      x?: number;
+      y?: number;
+      scale?: number;
+      scaleX?: number;
+      scaleY?: number;
+      rotation?: number;
+      opacity?: number;
+      easing?: string;
+      animation?: string;
+    }>;
   };
   xPct?: number;
   yPct?: number;
@@ -423,6 +545,13 @@ export interface AssistantAction {
     transition?: string;
     cameraMotionPreset?: string;
     vignetteIntensity?: number;
+    colorGrading?: {
+      brightness?: number;
+      contrast?: number;
+      saturation?: number;
+      temperature?: number;
+      tint?: number;
+    };
     enabled?: boolean;
     kicker?: string;
     text?: string;
@@ -431,6 +560,45 @@ export interface AssistantAction {
     widthPct?: number;
     heightPct?: number;
     fontSize?: number;
+    fontFamily?: 'serif' | 'sans' | 'mono';
+    textAlign?: 'left' | 'center' | 'right';
+    textColor?: string;
+    accentColor?: string;
+    bold?: boolean;
+    italic?: boolean;
+    bgColor?: string;
+    bgOpacity?: number;
+    bgStyle?: 'box' | 'line';
+    wordByWord?: boolean;
+    activeWordColor?: string;
+    maxWordsPerLine?: number;
+    borderEnabled?: boolean;
+    borderColor?: string;
+    borderWidth?: number;
+    borderRadius?: number;
+    rotationDeg?: number;
+    scale?: number;
+    fillColor?: string;
+    fillOpacity?: number;
+    strokeColor?: string;
+    strokeWidth?: number;
+    strokeOpacity?: number;
+    visibleFromSec?: number;
+    visibleToSec?: number | null;
+    transitionIn?: { mode?: string; durationSec?: number };
+    transitionOut?: { mode?: string; durationSec?: number };
+    keyframes?: Array<{
+      time?: number;
+      x?: number;
+      y?: number;
+      scale?: number;
+      scaleX?: number;
+      scaleY?: number;
+      rotation?: number;
+      opacity?: number;
+      easing?: string;
+      animation?: string;
+    }>;
     aspectRatio?: '9:16' | '16:9';
     globalSubtitleEnabled?: boolean;
   };
@@ -447,63 +615,84 @@ export async function runStudioAssistant(params: {
     );
   }
 
-  const system = `Kamu adalah asisten AI di dalam aplikasi "Kronik Studio" (editor video narasi & komik bergerak 9:16 atau 16:9).
-Kamu paham penuh struktur aplikasi modern dan boleh mengelola proyek lewat actions.
+  const system = `Kamu adalah sutradara kreatif, motion designer, sekaligus asisten AI penuh di dalam "Kronik Studio" (editor video narasi, investigasi, dokumenter & komik bergerak 9:16 atau 16:9).
+Kamu paham penuh SEMUA fitur aplikasi dan wajib menggunakannya secara kreatif sesuai gaya video & narasi user.
 
-MODEL DATA & ARSITEKTUR PECAHAN SUBTITLE -> SHOT (WAJIB DIPAHAMI):
+MODEL DATA & KEMAMPUAN LENGKAP KRONIK STUDIO:
 - project: id,title,aspectRatio(9:16|16:9),globalSubtitleEnabled,audioSettings, scenes[] (ditambah objectTemplates[] di konteks aplikasi)
 - scene: id,title,yearLocation,narrationText,durationSec,
   atmosphere(none|dust|pollen|snow|embers|sunbeams|rain),
-  transition({mode,durationSec} — mode valid: none|dissolve|fade-black|slide-left|slide-right|slide-up|zoom|whip-pan-left|whip-pan-right|push-left|push-right|iris|camera-pan|page-turn),
+  transition({mode,durationSec} — mode: none|dissolve|fade-black|slide-left|slide-right|slide-up|zoom|whip-pan-left|whip-pan-right|push-left|push-right|iris|camera-pan|page-turn),
+  colorGrading({brightness:0.5..1.5, contrast:0.5..1.5, saturation:0..2, temperature:-1..1, tint:-1..1}),
   camera({panX,panY,zoom,tilt}),
   cameraKeyframes[{time,panX,panY,zoom,tilt,easing}],
   cameraMotionPreset(none|ken-zoom-in|ken-zoom-out|pan-left|pan-right|pan-up|float|sway),
-  vignetteIntensity(0..1), subtitle{}, textOverlays[], shapes[], groups[], audioObjects[], markers[{id,timeSec,label,color,kind:'shot'|'subtitle'}], shots[{id,label,startSec,endSec,narration,visualDescription,cueIds[]}], audio{}, layers[]
+  vignetteIntensity(0..1), subtitle{}, textOverlays[], shapes[], groups[], audioObjects[], markers[], shots[], audio{}, layers[]
 - ALUR DUA TINGKAT (PECAHAN SUBTITLE -> SHOT):
-  1. Pecahan Subtitle (subtitle.cues[{id,start,end,text}]) adalah unit waktu terkecil di tiap adegan (frasa pendek <=6 kata, selaras dengan TTS). Setiap pecahan subtitle bisa menjadi jangkar overlay (gambar/video layer, teks, shape, audioObjects, atau groups/template grup) lewat field cueId + visibleFromSec..visibleToSec.
-  2. Shot (shots[]) dibangun DARI pecahan subtitle melalui shots[].cueIds[]:
-     - 1 pecahan subtitle = 1 shot (cut visual cepat per frasa), ATAU
-     - 1 shot menaungi 2+ pecahan subtitle berurutan (1 visual ditahan lebih lama sementara subtitle & objek overlay per pecahan tetap berganti).
+  1. Pecahan Subtitle (subtitle.cues[{id,start,end,text}]) adalah unit waktu terkecil di tiap adegan (frasa pendek <=6 kata). Setiap cue bisa menjadi jangkar overlay (gambar/video layer, teks, shape, audioObjects, atau template grup) lewat cueId + visibleFromSec..visibleToSec.
+  2. Shot (shots[]) dibangun DARI pecahan subtitle lewat cueIndices / cueIds:
+     - Untuk video INVESTIGATIF / KRONOLOGI / DATA / BERITA: gunakan BANYAK shot cepat (mis. 1–2 cue per shot, memadukan visualType foto nyata seperti "real_photo", "archival_photography", "documentary_photography", "evidence_photo" dengan "historical_illustration", "data_infographic", "animated_map").
+     - Untuk video DRAMATIS / KOMIK / EPIK: shot lebih leluasa dengan gerak kamera sinematik & atmosfer.
 - layer: id,name,layerRole(background|object),cueId?,groupId?,visible,visibleFromSec,visibleToSec,
-  transitionIn({mode,durationSec}), transitionOut({mode,durationSec}) — mode transisi objek valid: none|fade|slide-left|slide-right|slide-up|slide-down|zoom-in|zoom-out|wipe-left|wipe-right,
-  fitMode(cover|contain),motionPreset,blendMode,keyframes[{time,x,y,scale,rotation,opacity,easing}]
-- subtitle: enabled,text,titleTag,showTitleTag,timelineMode('auto'|'manual'),cues[{id,start,end,text}],xPct,yPct,widthPct,heightPct,fontSize,fontFamily,textAlign,textColor,bgColor,bgOpacity,borderColor,borderWidth,borderOpacity,borderRadius
-- textOverlays[]: objek teks independen (id,text,kicker,cueId?,groupId?,xPct,yPct,fontSize,textColor,visibleFromSec,visibleToSec,transitionIn,transitionOut)
-- shapes[]: bentuk dekoratif (id,shape:rectangle|ellipse|triangle|line,cueId?,groupId?,xPct,yPct,widthPct,heightPct,rotationDeg,fillColor,fillOpacity,strokeColor,strokeWidth,visibleFromSec,visibleToSec)
-- groups[] & objectTemplates[]: grup objek visual / template yang tersimpan di perpustakaan user dan dapat dipasang ke pecahan subtitle tertentu.
+  transitionIn/transitionOut({mode,durationSec} — none|fade|slide-left|slide-right|slide-up|slide-down|zoom-in|zoom-out|wipe-left|wipe-right),
+  fitMode(cover|contain),motionPreset,motionIntensity,blendMode(normal|multiply|screen|overlay),
+  keyframes[{time,x,y,scale,scaleX?,scaleY?,rotation,opacity,easing,animation?}]
+- SKALA & ANIMASI KEYFRAME SINKRON NARASI:
+  * Nilai scale pada layer, textOverlays, dan shapes mendukung **0 sampai 10**! (scale=0 berarti mengecil sampai tak terlihat, 1=ukuran normal, >1 hingga 10=zoom besar).
+  * Gunakan minimal 2 keyframe agar objek, kartu data, atau penanda visual bergerak/membesar/bergeser tepat selaras dengan narasi (mis. pop-in scale 0 -> 1 saat kata kunci disebut, atau zoom perlahan 1 -> 1.3).
+- subtitle: enabled,text,titleTag,showTitleTag,timelineMode('auto'|'manual'),cues[],xPct,yPct,widthPct,heightPct,fontSize,fontFamily(sans|serif|mono),textAlign,textColor,bgColor,bgOpacity,
+  bgStyle('box'|'line' — 'box'=Blok Kotak penuh, 'line'=Blok Kalimat mengikuti lebar teks per baris!),
+  wordByWord(boolean), maxWordsPerLine, activeWordColor, borderEnabled, borderColor, borderWidth, borderOpacity, borderRadius.
+- textOverlays[]: kartu tanggal kronologi, badge bukti, angka statistik/data, lower-third narasumber (id,text,kicker,cueId?,xPct,yPct,widthPct,fontSize,fontFamily,textAlign,textColor,accentColor,bgColor,bgOpacity,borderColor,borderWidth,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
+- shapes[]: bentuk dekoratif (rectangle|ellipse|triangle|line) untuk garis timeline, kotak/lingkaran sorotan merah pada foto bukti, panel scrim data (id,shape,cueId?,xPct,yPct,widthPct,heightPct,rotationDeg,scale,fillColor,fillOpacity,strokeColor,strokeWidth,strokeOpacity,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
 
-KONTEKS KANVAS & POSISI (WAJIB DIPAHAMI):
-- Koordinat posisi x,y (atau xPct/yPct) dalam persen 0-100: (0,0) = pojok kiri-atas, (50,50) = tengah canvas, (100,100) = pojok kanan-bawah.
-- Layer object dirender dengan kotak dasar 78% dari canvas (fitMode 'contain') dan transform translate(-50%,-50%) scale. Gunakan scale 0.25-0.55 untuk objek tambahan agar proporsional; background cover gunakan scale 1.0-1.2.
-- Objek tambahan TIDAK BOLEH saling tumpang tindih; bisa dibedakan posisinya atau ditempel ke pecahan subtitle berbeda (cueIndex / cueId atau visibleFromSec..visibleToSec + transitionIn/transitionOut).
-- Keyframes animasi objek {time,x,y,scale,rotation,opacity,easing} dan keyframe kamera {time,panX,panY,zoom,tilt,easing}. Minimal 2 titik waktu untuk animasi mulus.
+ATURAN KREATIVITAS & KONTEKS KANVAS:
+- Koordinat posisi x,y (atau xPct/yPct) dalam persen 0-100: (0,0)=kiri-atas, (50,50)=tengah, (100,100)=kanan-bawah.
+- Layer object memakai kotak dasar 78% kanvas (fitMode 'contain'); pakai scale 0.25-0.55 untuk objek overlay agar proporsional, atau 1.0-1.2 untuk background cover.
+- Saat user minta dibuatkan adegan/proyek kreatif (apalagi gaya investigatif/kronologi/dokumenter/komik/edukasi), JANGAN hanya mengubah teks datar: rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan visualType campuran foto nyata & ilustrasi, grading warna, atmosfer, keyframe kamera, kartu teks kronologi/data beranimasi (textOverlays + keyframes), shape sorotan/timeline beranimasi (shapes + keyframes), dan gaya subtitle (bgStyle 'line'/'box' + wordByWord)!
 
-TUGAS: jawab pertanyaan dan/atau hasilkan actions untuk menjalankan perintah user.
-ATURAN AKSI:
-- Bahasa Indonesia, singkat, jelas.
-- sceneIndex berbasis 0 ("adegan 1" = 0). Default: activeSceneIndex.
-- cueIndex berbasis 0 ("pecahan subtitle ke-1" = 0). Gunakan cueIndex atau cueId saat menempelkan objek/template ke pecahan subtitle tertentu.
-- Jika user minta membuat cerita/adegan baru dengan isi, WAJIB isi narasi, subtitle, dan judulnya.
-- create_project(title?, topic?, aspectRatio?, sceneCount?) — isi topic jika user meminta cerita/topik tertentu agar dibuatkan naskah multi-adegan, pecahan subtitle, shot, TTS, dan ilustrasi otomatis; isi title saja jika user hanya minta proyek kosong. delete_project, rename_project, update_project.
+DAFTAR AKSI:
+- create_project(title?, topic?, style?, aspectRatio?, sceneCount?) — isi topic (dan style mis. 'investigative_documentary'|'historical_epic'|'explainer_data'|'comic_drama') agar AI langsung membangun proyek lengkap dengan adegan, shot campuran foto/ilustrasi, overlay data/kronologi beranimasi, subtitle cues, TTS & visual otomatis!
 - add_scene(sceneCount?, title?, text?, narrationText?, yearLocation?, visualDescription?, shots?), select_scene, duplicate_scene, delete_scene, move_scene(direction:-1|1).
-- update_scene(sceneIndex?, patch:{title,yearLocation,narrationText,durationSec,atmosphere,transition,cameraMotionPreset,vignetteIntensity}, visualDescription?, shots?) & update_all_scenes(patch).
-- split_subtitles(sceneIndex?, splitMode?:'sentence'|'words'|'manual', maxWords?, cues?:[{start?,end?,text}], createShots?:boolean) — pecah narasi/subtitle adegan menjadi daftar pecahan subtitle (cue). Isi splitMode:'words' + maxWords:5 untuk potongan pendek otomatis, atau isi cues:[...] untuk pemecahan khusus; set createShots:true jika langsung ingin 1 shot per pecahan!
-- set_shots_from_cues(sceneIndex?, cueGroups?:[{cueIndices:number[], visualDescription?, visualType?, cameraMovement?, transitionOut?}]) — susun ulang shot berdasarkan pecahan subtitle (misal cueGroups:[{cueIndices:[0,1], visualDescription:...},{cueIndices:[2], visualDescription:...}] agar Shot 01 menaungi cue 1-2 dan Shot 02 menaungi cue 3). Jika cueGroups kosong, jadikan otomatis 1 pecahan subtitle = 1 shot.
-- set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,visualType?,cameraMovement?,transitionOut?,cueIndices?,cueIds?}]) — WAJIB isi setiap kali user meminta rencana shot atau daftar ilustrasi; sertakan cueIndices (indeks 0-based ke subtitle.cues) bila adegan sudah punya pecahan subtitle agar cueIds shot langsung terhubung!
-- insert_template(sceneIndex?, templateId?, templateName?, cueIndex?, cueId?, visibleFromSec?, visibleToSec?) — pasang salah satu template grup dari activeProject/objectTemplates ke pecahan subtitle atau rentang waktu adegan.
-- set_camera(sceneIndex?, camera:{panX,panY,zoom,tilt}?, cameraKeyframes?:[{time,panX,panY,zoom,tilt,easing}], cameraMotionPreset?) untuk mengatur atau menganimasikan kamera virtual adegan!
-- set_narration(text), set_subtitle(text), set_title(text), update_subtitle(patch), update_title_card(patch), set_subtitle_position, set_title_position.
-- add_layer(sceneIndex?, title?, imageSrc?, topic?, layerRole?, cueIndex?, cueId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
-- add_text(sceneIndex?, text, title?, cueIndex?, cueId?, xPct?, yPct?, fontSize?, visibleFromSec?, visibleToSec?), update_text(textId, patch), delete_text(textId).
-- add_shape(sceneIndex?, shape:'rectangle'|'ellipse'|'triangle'|'line', cueIndex?, cueId?, xPct?, yPct?, widthPct?, heightPct?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, visibleFromSec?, visibleToSec?), update_shape(shapeId, patch), delete_shape(shapeId).
-- add_marker(sceneIndex?, timeSec, label, markerKind:'shot'|'subtitle', color?), delete_marker(markerId).
-- generate_tts(sceneIndex?), batch_generate_tts(onlyMissing?:boolean) untuk generate TTS semua adegan sekaligus!
-- generate_image(sceneIndex?, text?), search_free_image(sceneIndex?, text), batch_generate_visuals(visualMode?:'ai'|'free-stock') untuk mengisi semua placeholder/slot shot yang belum bergambar!
-- sync_subtitles_tts(sceneIndex?) untuk menyelaraskan cue subtitle, marker subtitle, dan timing shot dengan audio/wordTimings!
-- Jangan mengarang aksi. Jika hanya tanya jawab, actions boleh kosong.`;
+- update_scene(sceneIndex?, patch:{title,yearLocation,narrationText,durationSec,atmosphere,transition,cameraMotionPreset,vignetteIntensity,colorGrading}, visualDescription?, shots?) & update_all_scenes(patch).
+- split_subtitles(sceneIndex?, splitMode?:'sentence'|'words'|'manual', maxWords?, cues?, createShots?:boolean).
+- set_shots_from_cues(sceneIndex?, cueGroups?) & set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,visualType?,cameraMovement?,motionPreset?,fitMode?,transitionOut?,cueIndices?,cueIds?,keyframes?}]).
+- insert_template(sceneIndex?, templateId?, templateName?, cueIndex?, cueId?, visibleFromSec?, visibleToSec?).
+- set_camera(sceneIndex?, camera?, cameraKeyframes?, cameraMotionPreset?).
+- set_narration, set_subtitle, set_title, update_subtitle(patch:{bgStyle,wordByWord,activeWordColor,bgColor,bgOpacity,fontSize,fontFamily,...}), update_title_card(patch), set_subtitle_position, set_title_position.
+- add_layer(sceneIndex?, title?, imageSrc?, topic?, visualMode?:'ai'|'free-stock', layerRole?, cueIndex?, cueId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
+- add_text(sceneIndex?, text, kicker?, title?, cueIndex?, cueId?, xPct?, yPct?, widthPct?, fontSize?, fontFamily?, textAlign?, textColor?, accentColor?, bgColor?, bgOpacity?, borderColor?, borderWidth?, borderRadius?, bold?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_text(textId, patch), delete_text(textId).
+- add_shape(sceneIndex?, shape, label?, cueIndex?, cueId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
+- add_marker, delete_marker.
+- generate_tts, batch_generate_tts, generate_image, search_free_image, batch_generate_visuals(visualMode?:'auto'|'ai'|'free-stock' — gunakan 'auto' untuk memadukan foto nyata pada shot archival/documentary/real_photo dan ilustrasi AI pada shot ilustrasi/rekonstruksi!), sync_subtitles_tts.
+- Bahasa Indonesia, ringkas, jelas. Jangan mengarang aksi jika hanya tanya jawab.`;
+
+  const keyframeSchema = {
+    type: Type.OBJECT,
+    properties: {
+      time: { type: Type.NUMBER },
+      x: { type: Type.NUMBER },
+      y: { type: Type.NUMBER },
+      scale: { type: Type.NUMBER },
+      scaleX: { type: Type.NUMBER },
+      scaleY: { type: Type.NUMBER },
+      rotation: { type: Type.NUMBER },
+      opacity: { type: Type.NUMBER },
+      easing: { type: Type.STRING },
+      animation: { type: Type.STRING },
+    },
+  };
+
+  const transitionSchema = {
+    type: Type.OBJECT,
+    properties: {
+      mode: { type: Type.STRING },
+      durationSec: { type: Type.NUMBER },
+    },
+  };
 
   const contents = [
-    { role: 'user' as const, parts: [{ text: `${system}\n\nKONTEKS APLIKASI (JSON):\n${JSON.stringify(params.context).slice(0, 20000)}` }] },
+    { role: 'user' as const, parts: [{ text: `${system}\n\nKONTEKS APLIKASI (JSON):\n${JSON.stringify(params.context).slice(0, 24000)}` }] },
     ...params.messages.slice(-16).map((m) => ({
       role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
       parts: [{ text: String(m.content || '') }],
@@ -532,6 +721,7 @@ ATURAN AKSI:
                   projectId: { type: Type.STRING },
                   title: { type: Type.STRING },
                   topic: { type: Type.STRING },
+                  style: { type: Type.STRING },
                   yearLocation: { type: Type.STRING },
                   narrationText: { type: Type.STRING },
                   visualDescription: { type: Type.STRING },
@@ -546,6 +736,8 @@ ATURAN AKSI:
                         visualPrompt: { type: Type.STRING },
                         visualType: { type: Type.STRING },
                         cameraMovement: { type: Type.STRING },
+                        motionPreset: { type: Type.STRING },
+                        fitMode: { type: Type.STRING },
                         transitionOut: { type: Type.STRING },
                         cueIndices: {
                           type: Type.ARRAY,
@@ -554,6 +746,10 @@ ATURAN AKSI:
                         cueIds: {
                           type: Type.ARRAY,
                           items: { type: Type.STRING },
+                        },
+                        keyframes: {
+                          type: Type.ARRAY,
+                          items: keyframeSchema,
                         },
                       },
                     },
@@ -599,6 +795,7 @@ ATURAN AKSI:
                   sceneIndex: { type: Type.NUMBER },
                   direction: { type: Type.NUMBER },
                   text: { type: Type.STRING },
+                  kicker: { type: Type.STRING },
                   layerIndex: { type: Type.NUMBER },
                   layerId: { type: Type.STRING },
                   textId: { type: Type.STRING },
@@ -613,6 +810,16 @@ ATURAN AKSI:
                   widthPct: { type: Type.NUMBER },
                   heightPct: { type: Type.NUMBER },
                   fontSize: { type: Type.NUMBER },
+                  fontFamily: { type: Type.STRING },
+                  textAlign: { type: Type.STRING },
+                  bold: { type: Type.BOOLEAN },
+                  italic: { type: Type.BOOLEAN },
+                  textColor: { type: Type.STRING },
+                  accentColor: { type: Type.STRING },
+                  bgColor: { type: Type.STRING },
+                  bgOpacity: { type: Type.NUMBER },
+                  borderColor: { type: Type.STRING },
+                  borderWidth: { type: Type.NUMBER },
                   scale: { type: Type.NUMBER },
                   opacity: { type: Type.NUMBER },
                   rotation: { type: Type.NUMBER },
@@ -636,20 +843,8 @@ ATURAN AKSI:
                   onlyMissing: { type: Type.BOOLEAN },
                   visualMode: { type: Type.STRING },
                   cameraMotionPreset: { type: Type.STRING },
-                  transitionIn: {
-                    type: Type.OBJECT,
-                    properties: {
-                      mode: { type: Type.STRING },
-                      durationSec: { type: Type.NUMBER },
-                    },
-                  },
-                  transitionOut: {
-                    type: Type.OBJECT,
-                    properties: {
-                      mode: { type: Type.STRING },
-                      durationSec: { type: Type.NUMBER },
-                    },
-                  },
+                  transitionIn: transitionSchema,
+                  transitionOut: transitionSchema,
                   camera: {
                     type: Type.OBJECT,
                     properties: {
@@ -675,18 +870,7 @@ ATURAN AKSI:
                   },
                   keyframes: {
                     type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        time: { type: Type.NUMBER },
-                        x: { type: Type.NUMBER },
-                        y: { type: Type.NUMBER },
-                        scale: { type: Type.NUMBER },
-                        rotation: { type: Type.NUMBER },
-                        opacity: { type: Type.NUMBER },
-                        easing: { type: Type.STRING },
-                      },
-                    },
+                    items: keyframeSchema,
                   },
                   layerPatch: {
                     type: Type.OBJECT,
@@ -695,26 +879,23 @@ ATURAN AKSI:
                       x: { type: Type.NUMBER },
                       y: { type: Type.NUMBER },
                       scale: { type: Type.NUMBER },
+                      scaleX: { type: Type.NUMBER },
+                      scaleY: { type: Type.NUMBER },
                       opacity: { type: Type.NUMBER },
                       rotation: { type: Type.NUMBER },
                       visible: { type: Type.BOOLEAN },
                       fitMode: { type: Type.STRING },
+                      blendMode: { type: Type.STRING },
+                      layerRole: { type: Type.STRING },
                       motionPreset: { type: Type.STRING },
+                      motionIntensity: { type: Type.NUMBER },
                       visibleFromSec: { type: Type.NUMBER },
                       visibleToSec: { type: Type.NUMBER },
-                      transitionIn: {
-                        type: Type.OBJECT,
-                        properties: {
-                          mode: { type: Type.STRING },
-                          durationSec: { type: Type.NUMBER },
-                        },
-                      },
-                      transitionOut: {
-                        type: Type.OBJECT,
-                        properties: {
-                          mode: { type: Type.STRING },
-                          durationSec: { type: Type.NUMBER },
-                        },
+                      transitionIn: transitionSchema,
+                      transitionOut: transitionSchema,
+                      keyframes: {
+                        type: Type.ARRAY,
+                        items: keyframeSchema,
                       },
                     },
                   },
@@ -729,6 +910,16 @@ ATURAN AKSI:
                       transition: { type: Type.STRING },
                       cameraMotionPreset: { type: Type.STRING },
                       vignetteIntensity: { type: Type.NUMBER },
+                      colorGrading: {
+                        type: Type.OBJECT,
+                        properties: {
+                          brightness: { type: Type.NUMBER },
+                          contrast: { type: Type.NUMBER },
+                          saturation: { type: Type.NUMBER },
+                          temperature: { type: Type.NUMBER },
+                          tint: { type: Type.NUMBER },
+                        },
+                      },
                       enabled: { type: Type.BOOLEAN },
                       kicker: { type: Type.STRING },
                       text: { type: Type.STRING },
@@ -737,6 +928,37 @@ ATURAN AKSI:
                       widthPct: { type: Type.NUMBER },
                       heightPct: { type: Type.NUMBER },
                       fontSize: { type: Type.NUMBER },
+                      fontFamily: { type: Type.STRING },
+                      textAlign: { type: Type.STRING },
+                      textColor: { type: Type.STRING },
+                      accentColor: { type: Type.STRING },
+                      bold: { type: Type.BOOLEAN },
+                      italic: { type: Type.BOOLEAN },
+                      bgColor: { type: Type.STRING },
+                      bgOpacity: { type: Type.NUMBER },
+                      bgStyle: { type: Type.STRING },
+                      wordByWord: { type: Type.BOOLEAN },
+                      activeWordColor: { type: Type.STRING },
+                      maxWordsPerLine: { type: Type.NUMBER },
+                      borderEnabled: { type: Type.BOOLEAN },
+                      borderColor: { type: Type.STRING },
+                      borderWidth: { type: Type.NUMBER },
+                      borderRadius: { type: Type.NUMBER },
+                      rotationDeg: { type: Type.NUMBER },
+                      scale: { type: Type.NUMBER },
+                      fillColor: { type: Type.STRING },
+                      fillOpacity: { type: Type.NUMBER },
+                      strokeColor: { type: Type.STRING },
+                      strokeWidth: { type: Type.NUMBER },
+                      strokeOpacity: { type: Type.NUMBER },
+                      visibleFromSec: { type: Type.NUMBER },
+                      visibleToSec: { type: Type.NUMBER },
+                      transitionIn: transitionSchema,
+                      transitionOut: transitionSchema,
+                      keyframes: {
+                        type: Type.ARRAY,
+                        items: keyframeSchema,
+                      },
                       aspectRatio: { type: Type.STRING },
                       globalSubtitleEnabled: { type: Type.BOOLEAN },
                     },
@@ -781,121 +1003,247 @@ ATURAN AKSI:
   };
 }
 
+export interface GeneratedSubtitleStyleDraft {
+  bgStyle?: 'box' | 'line';
+  bgColor?: string;
+  bgOpacity?: number;
+  wordByWord?: boolean;
+  activeWordColor?: string;
+  fontFamily?: 'sans' | 'serif' | 'mono';
+}
+
 export async function generateStoryboardFromTopic(params: {
   topic: string;
   sceneCount: number;
-}): Promise<{ projectTitle: string; scenes: GeneratedStorySceneDraft[] }> {
+  style?: string;
+}): Promise<{
+  projectTitle: string;
+  stylePreset?: string;
+  comicStylePrompt?: string;
+  subtitleStyle?: GeneratedSubtitleStyleDraft;
+  scenes: GeneratedStorySceneDraft[];
+}> {
   if (getApiKeys('GEMINI_API_KEY').length === 0) {
     throw new Error(
       'GEMINI_API_KEY belum dikonfigurasi untuk penulis naskah AI. Anda tetap dapat menulis narasi dan membuat gambar dengan Flux gratis secara manual.'
     );
   }
 
-  const count = Math.max(2, Math.min(8, Math.round(params.sceneCount || 4)));
+  const count = Math.max(1, Math.min(12, Math.round(params.sceneCount || 4)));
+  const styleInstruction = params.style?.trim()
+    ? `Gaya video yang dipilih: "${params.style.trim()}".`
+    : 'Deteksi gaya video terbaik secara otomatis dari topik (misal investigasi kronologi penuh data & foto nyata, dokumenter sejarah, edukasi/explainer, atau komik dramatis).';
+
+  const keyframeSchema = {
+    type: Type.OBJECT,
+    properties: {
+      time: { type: Type.NUMBER },
+      x: { type: Type.NUMBER },
+      y: { type: Type.NUMBER },
+      scale: { type: Type.NUMBER },
+      rotation: { type: Type.NUMBER },
+      opacity: { type: Type.NUMBER },
+      easing: { type: Type.STRING },
+    },
+  };
 
   const response = await withKeyRotation('GEMINI_API_KEY', async (key) => {
     const ai = createGeminiClient(key);
     return await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-    contents: `Buatlah naskah video narasi / komik bergerak sejarah atau fakta unik dalam Bahasa Indonesia tentang topik berikut: "${params.topic}".
-Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur penceritaan dramatis dan memikat sejak kalimat pertama.
-Untuk setiap adegan berikan:
-- title: judul singkat adegan
-- yearLocation: konteks waktu/tempat singkat
-- narrationText: paragraf narasi suara TTS Bahasa Indonesia (2-3 kalimat natural dan mengalir)
-- comicCaption: teks subtitle pendek untuk ditampilkan di layar (maksimal 22 kata)
-- visualPrompt: penjelasan ilustrasi yang harus ditampilkan dalam Bahasa Indonesia yang jelas dan rinci (objek utama, latar belakang, sudut pandang kamera, pencahayaan, dan suasana, tanpa teks atau balon kata) agar editor paham gambar apa yang harus diunggah atau dibuat AI
-- atmosphere: salah satu dari none/dust/pollen/snow/embers/sunbeams/rain
-- transition: salah satu dari none/dissolve/fade-black/slide-left/slide-right/slide-up/zoom/whip-pan-left/whip-pan-right/push-left/push-right/iris/camera-pan/page-turn
-- cameraMotionPreset: salah satu dari none/ken-zoom-in/ken-zoom-out/pan-left/pan-right/pan-up/float/sway
-- vignetteIntensity: angka 0..1
-- shots: WAJIB array berisi 1-4 shot berurutan dalam adegan ini. Alur dua tingkat:
-  1. Pecah narasi tiap adegan menjadi pecahan-pecahan subtitle pendek (<= 6 kata per pecahan) yang disimpan di subtitlePhrases[].
-  2. Setiap shot dibangun dari 1 atau lebih pecahan subtitle berurutan:
-     - 1 pecahan subtitle = 1 shot (bila butuh cut visual cepat)
-     - 2-3 pecahan subtitle berurutan = 1 shot (bila 1 gambar/video ditahan lebih lama sementara subtitle berganti per pecahan)
-  Gabungan teks seluruh subtitlePhrases dalam satu shot harus sama dengan shot.narration, dan gabungan seluruh shot.narration sama dengan narrationText.
-  Tiap shot berisi:
-  {
-    narration,
-    subtitlePhrases: array 1-3 frasa pendek (<=6 kata per item) yang membangun narasi shot ini,
-    visualPrompt (penjelasan ilustrasi Bahasa Indonesia yang spesifik untuk shot ini agar jelas gambar apa yang harus diunggah/dibuat),
-    visualType (mis. ilustrasi_sejarah/foto_dokumenter/peta_animasi/rekonstruksi_sinematik),
-    cameraMovement (zoom_in/zoom_out/pan_left/pan_right/pan_up/static),
-    transitionOut (cross_dissolve/smooth_zoom/slide_left/cut)
-  }
-- subtitleCues (opsional): array cue {start,end,text} sesuai gabungan subtitlePhrases seluruh shot adegan`,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          projectTitle: { type: Type.STRING },
-          scenes: {
-            type: Type.ARRAY,
-            items: {
+      contents: `Kamu adalah sutradara kreatif & motion designer Kronik Studio. Buatlah produksi video narasi dalam Bahasa Indonesia tentang topik: "${params.topic}".
+${styleInstruction}
+Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur memikat sejak detik pertama.
+
+ARAHAN KREATIF SESUAI GAYA & NARASI:
+1. GAYA INVESTIGATIF / KRONOLOGI / KASUS NYATA / DATA / BERITA:
+   - Gunakan BANYAK shot cepat per adegan (3 hingga 8 shot per adegan, tiap data/fakta/kronologi ganti visual!).
+   - WAJIB padukan foto nyata/arsip ("real_photo", "archival_photography", "documentary_photography", "evidence_photo", "news_photo") dengan ilustrasi rekonstruksi/infografik/peta ("historical_reconstruction", "data_infographic", "animated_map", "historical_illustration").
+   - Sertakan "textOverlays" (stempel jam/tanggal kronologi, angka data/statistik, label bukti, lower-third dengan kicker, fontFamily:"mono"|"sans", bgColor, bgOpacity, borderColor, & animasi keyframes pop-in mis. scale 0 -> 1 saat fakta disebut!).
+   - Sertakan "shapes" (kotak/lingkaran sorotan merah pada bukti, atau garis timeline, lengkap dengan animasi keyframes!).
+   - Atur colorGrading agak tegas/kontras (mis. contrast 1.12, saturation 0.85, temperature -0.12) & subtitleStyle { bgStyle: "line", wordByWord: true, activeWordColor: "#FACC15" }.
+2. GAYA SEJARAH EPIK / KOMIK / CERITA DRAMATIS:
+   - 2–4 shot sinematik per adegan dengan dominan "historical_illustration", "cinematic_documentary", "historical_reconstruction" + atmosphere (dust/embers/rain/sunbeams), transisi dissolve/iris/page-turn, dan animasi kamera/layer halus.
+3. GAYA EDUKASI / EXPLAINER:
+   - Pacing terstruktur (2–5 shot), infografik/diagram + kartu poin kunci beranimasi (textOverlays + shapes) yang muncul selaras dengan shot/cue.
+
+DETAIL FIELD YANG HARUS DIHASILKAN:
+- projectTitle, stylePreset, comicStylePrompt (prompt gaya visual global Bahasa Inggris, no text)
+- subtitleStyle: { bgStyle ('box'|'line'), bgColor, bgOpacity, wordByWord, activeWordColor, fontFamily }
+- Setiap adegan (scenes[]):
+  * title, yearLocation (konteks tanggal/jam/tempat yang kuat), narrationText (2–4 kalimat mengalir), comicCaption (maks 22 kata), visualPrompt, atmosphere, transition, cameraMotionPreset, vignetteIntensity (0..1)
+  * colorGrading: { brightness, contrast, saturation, temperature, tint }
+  * shots[]: WAJIB berisi shot berurutan (1–8 shot sesuai ritme gaya!). Tiap shot punya:
+    - narration, subtitlePhrases (1–4 frasa <=6 kata; gabungan semua subtitlePhrases sama persis dengan shot.narration, dan gabungan semua shot.narration = scene.narrationText),
+    - visualPrompt (deskripsi jelas & spesifik objek/latar/sudut kamera tanpa teks untuk pencari foto nyata atau generator gambar AI),
+    - visualType (gunakan 'real_photo'/'documentary_photography'/'archival_photography'/'evidence_photo' untuk foto nyata, atau 'historical_illustration'/'historical_reconstruction'/'animated_map'/'data_infographic'/'cinematic_documentary' untuk ilustrasi AI),
+    - cameraMovement, motionPreset, fitMode ('cover'|'contain'), transitionOut,
+    - keyframes (opsional, animasi gerak/zoom objek shot selaras narasi, misal scale 1 -> 1.25 atau pop-in dari scale 0 -> 1!).
+  * textOverlays[] (opsional tapi sangat dianjurkan untuk investigasi/data/kronologi): kartu tanggal/fakta/angka, koordinat xPct/yPct (0..100), shotIndex (0-based ke shots[] agar sinkron waktu shot!), cueIndex (opsional 0-based), styling (kicker, text, fontSize, fontFamily, textColor, bgColor, bgOpacity, borderColor, borderWidth), & keyframes[] (misal t=0 scale=0 opacity=0 -> t=0.3 scale=1 opacity=1).
+  * shapes[] (opsional): rectangle/ellipse/line penanda sorotan atau garis timeline, shotIndex (0-based), xPct/yPct/widthPct/heightPct, fillColor/fillOpacity/strokeColor/strokeWidth, & keyframes[].`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            projectTitle: { type: Type.STRING },
+            stylePreset: { type: Type.STRING },
+            comicStylePrompt: { type: Type.STRING },
+            subtitleStyle: {
               type: Type.OBJECT,
               properties: {
-                title: { type: Type.STRING },
-                yearLocation: { type: Type.STRING },
-                narrationText: { type: Type.STRING },
-                comicCaption: { type: Type.STRING },
-                visualPrompt: { type: Type.STRING },
-                atmosphere: { type: Type.STRING },
-                transition: { type: Type.STRING },
-                cameraMotionPreset: { type: Type.STRING },
-                vignetteIntensity: { type: Type.NUMBER },
-                shots: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      narration: { type: Type.STRING },
-                      subtitlePhrases: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
-                      visualPrompt: { type: Type.STRING },
-                      visualType: { type: Type.STRING },
-                      cameraMovement: { type: Type.STRING },
-                      transitionOut: { type: Type.STRING },
-                    },
-                    required: ['narration', 'subtitlePhrases', 'visualPrompt'],
-                  },
-                },
-                subtitleCues: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      start: { type: Type.NUMBER },
-                      end: { type: Type.NUMBER },
-                      text: { type: Type.STRING },
-                    },
-                    required: ['start', 'end', 'text'],
-                  },
-                },
+                bgStyle: { type: Type.STRING },
+                bgColor: { type: Type.STRING },
+                bgOpacity: { type: Type.NUMBER },
+                wordByWord: { type: Type.BOOLEAN },
+                activeWordColor: { type: Type.STRING },
+                fontFamily: { type: Type.STRING },
               },
-              required: [
-                'title',
-                'yearLocation',
-                'narrationText',
-                'comicCaption',
-                'visualPrompt',
-                'shots',
-              ],
+            },
+            scenes: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  yearLocation: { type: Type.STRING },
+                  narrationText: { type: Type.STRING },
+                  comicCaption: { type: Type.STRING },
+                  visualPrompt: { type: Type.STRING },
+                  atmosphere: { type: Type.STRING },
+                  transition: { type: Type.STRING },
+                  cameraMotionPreset: { type: Type.STRING },
+                  vignetteIntensity: { type: Type.NUMBER },
+                  colorGrading: {
+                    type: Type.OBJECT,
+                    properties: {
+                      brightness: { type: Type.NUMBER },
+                      contrast: { type: Type.NUMBER },
+                      saturation: { type: Type.NUMBER },
+                      temperature: { type: Type.NUMBER },
+                      tint: { type: Type.NUMBER },
+                    },
+                  },
+                  shots: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        narration: { type: Type.STRING },
+                        subtitlePhrases: {
+                          type: Type.ARRAY,
+                          items: { type: Type.STRING },
+                        },
+                        visualPrompt: { type: Type.STRING },
+                        visualType: { type: Type.STRING },
+                        cameraMovement: { type: Type.STRING },
+                        motionPreset: { type: Type.STRING },
+                        fitMode: { type: Type.STRING },
+                        transitionOut: { type: Type.STRING },
+                        keyframes: {
+                          type: Type.ARRAY,
+                          items: keyframeSchema,
+                        },
+                      },
+                      required: ['narration', 'subtitlePhrases', 'visualPrompt'],
+                    },
+                  },
+                  textOverlays: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        name: { type: Type.STRING },
+                        kicker: { type: Type.STRING },
+                        text: { type: Type.STRING },
+                        xPct: { type: Type.NUMBER },
+                        yPct: { type: Type.NUMBER },
+                        widthPct: { type: Type.NUMBER },
+                        fontSize: { type: Type.NUMBER },
+                        fontFamily: { type: Type.STRING },
+                        textAlign: { type: Type.STRING },
+                        textColor: { type: Type.STRING },
+                        accentColor: { type: Type.STRING },
+                        bgColor: { type: Type.STRING },
+                        bgOpacity: { type: Type.NUMBER },
+                        borderColor: { type: Type.STRING },
+                        borderWidth: { type: Type.NUMBER },
+                        borderRadius: { type: Type.NUMBER },
+                        shotIndex: { type: Type.NUMBER },
+                        cueIndex: { type: Type.NUMBER },
+                        keyframes: {
+                          type: Type.ARRAY,
+                          items: keyframeSchema,
+                        },
+                      },
+                      required: ['text'],
+                    },
+                  },
+                  shapes: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        name: { type: Type.STRING },
+                        shape: { type: Type.STRING },
+                        xPct: { type: Type.NUMBER },
+                        yPct: { type: Type.NUMBER },
+                        widthPct: { type: Type.NUMBER },
+                        heightPct: { type: Type.NUMBER },
+                        rotationDeg: { type: Type.NUMBER },
+                        scale: { type: Type.NUMBER },
+                        fillColor: { type: Type.STRING },
+                        fillOpacity: { type: Type.NUMBER },
+                        strokeColor: { type: Type.STRING },
+                        strokeWidth: { type: Type.NUMBER },
+                        strokeOpacity: { type: Type.NUMBER },
+                        borderRadius: { type: Type.NUMBER },
+                        shotIndex: { type: Type.NUMBER },
+                        cueIndex: { type: Type.NUMBER },
+                        keyframes: {
+                          type: Type.ARRAY,
+                          items: keyframeSchema,
+                        },
+                      },
+                      required: ['shape'],
+                    },
+                  },
+                  subtitleCues: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        start: { type: Type.NUMBER },
+                        end: { type: Type.NUMBER },
+                        text: { type: Type.STRING },
+                      },
+                      required: ['start', 'end', 'text'],
+                    },
+                  },
+                },
+                required: [
+                  'title',
+                  'yearLocation',
+                  'narrationText',
+                  'comicCaption',
+                  'visualPrompt',
+                  'shots',
+                ],
+              },
             },
           },
+          required: ['projectTitle', 'scenes'],
         },
-        required: ['projectTitle', 'scenes'],
       },
-    },
-  });
+    });
   });
 
   const raw = (response.text ?? '{}').trim();
   const parsed = JSON.parse(raw) as {
     projectTitle?: string;
+    stylePreset?: string;
+    comicStylePrompt?: string;
+    subtitleStyle?: GeneratedSubtitleStyleDraft;
     scenes?: GeneratedStorySceneDraft[];
   };
   if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
@@ -904,6 +1252,9 @@ Untuk setiap adegan berikan:
 
   return {
     projectTitle: parsed.projectTitle || params.topic,
+    stylePreset: parsed.stylePreset,
+    comicStylePrompt: parsed.comicStylePrompt,
+    subtitleStyle: parsed.subtitleStyle,
     scenes: parsed.scenes,
   };
 }

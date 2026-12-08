@@ -474,6 +474,84 @@ app.delete('/api/tts/cache', (_req, res) => {
   }
 });
 
+// Buat musik latar ambient otomatis sesuai suasana/gaya video menggunakan FFmpeg
+app.post('/api/audio/auto-bgm', async (req, res) => {
+  try {
+    const { projectId, style, atmosphere } = req.body as {
+      projectId: string;
+      style?: string;
+      atmosphere?: string;
+    };
+    const safeProjectId = sanitizeId(projectId || 'default');
+    const dir = getProjectMediaDir(safeProjectId);
+    const moodText = `${style || ''} ${atmosphere || ''}`.toLowerCase();
+
+    let moodKey: 'investigative' | 'dramatic' | 'uplifting' = 'dramatic';
+    let moodLabel = 'Sinematik Hangat';
+    let expr =
+      '0.16*sin(2*PI*110*t)+0.12*sin(2*PI*164.81*t)+0.10*sin(2*PI*220*t)+0.08*sin(2*PI*261.63*t)*(0.55+0.45*sin(2*PI*0.18*t))+0.06*sin(2*PI*329.63*t)*(0.5+0.5*cos(2*PI*0.12*t))';
+
+    if (/investig|kronologi|kriminal|misteri|nocturne|noir|gelap|kasus|fakta|data/.test(moodText)) {
+      moodKey = 'investigative';
+      moodLabel = 'Investigatif & Kronologi';
+      expr =
+        '0.18*sin(2*PI*73.42*t)*(0.7+0.3*sin(2*PI*0.25*t))+0.13*sin(2*PI*146.83*t)+0.09*sin(2*PI*174.61*t)*(0.5+0.5*sin(2*PI*0.33*t))+0.07*sin(2*PI*220*t)+0.05*sin(2*PI*293.66*t)*(0.45+0.55*cos(2*PI*0.5*t))';
+    } else if (/edukasi|explainer|santai|cerah|pagi|anak|modern|tutorial/.test(moodText)) {
+      moodKey = 'uplifting';
+      moodLabel = 'Edukasi & Jernih';
+      expr =
+        '0.16*sin(2*PI*130.81*t)+0.12*sin(2*PI*196.00*t)+0.10*sin(2*PI*246.94*t)*(0.6+0.4*sin(2*PI*0.2*t))+0.08*sin(2*PI*329.63*t)*(0.55+0.45*cos(2*PI*0.16*t))+0.05*sin(2*PI*392.00*t)*(0.5+0.5*sin(2*PI*0.28*t))';
+    }
+
+    const filename = `bgm-auto-${moodKey}-${Date.now()}.mp3`;
+    const outPath = path.join(dir, filename);
+    const loopDurationSec = 24;
+
+    await new Promise<void>((resolve, reject) => {
+      const ff = spawnProcess(
+        'ffmpeg',
+        [
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          `aevalsrc=${expr}:s=44100:d=${loopDurationSec}`,
+          '-af',
+          'lowpass=f=720,aresample=44100,afade=t=in:st=0:d=1.2,afade=t=out:st=22.5:d=1.5,volume=0.85',
+          '-c:a',
+          'libmp3lame',
+          '-b:a',
+          '128k',
+          outPath,
+        ],
+        { shell: false }
+      );
+      let stderr = '';
+      ff.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      ff.on('error', reject);
+      ff.on('close', (code) => {
+        if (code === 0 && fs.existsSync(outPath)) resolve();
+        else reject(new Error(stderr.trim() || `FFmpeg keluar dengan kode ${code}`));
+      });
+    });
+
+    const audioUrl = `/api/media/${encodeURIComponent(safeProjectId)}/${encodeURIComponent(filename)}`;
+    res.json({
+      audioUrl,
+      filename: `Musik Latar Otomatis (${moodLabel})`,
+      moodKey,
+      moodLabel,
+      durationSec: loopDurationSec,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal membuat musik latar otomatis.',
+    });
+  }
+});
+
 // Cari gambar gratis di internet (Wikimedia Commons) sebagai fallback saat generate AI terkena limit
 app.post('/api/ai/search-free-image', async (req, res) => {
   try {
@@ -613,9 +691,10 @@ app.post('/api/ai/generate-comic', async (req, res) => {
 // Generate multi-scene storyboard script using Gemini
 app.post('/api/ai/generate-storyboard', async (req, res) => {
   try {
-    const { topic, sceneCount } = req.body as {
+    const { topic, sceneCount, style } = req.body as {
       topic: string;
       sceneCount?: number;
+      style?: string;
     };
     if (!topic || !topic.trim()) {
       res.status(400).json({ error: 'Topik cerita tidak boleh kosong.' });
@@ -624,6 +703,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
     const result = await generateStoryboardFromTopic({
       topic: topic.trim(),
       sceneCount: sceneCount ?? 4,
+      style: typeof style === 'string' && style.trim() ? style.trim() : undefined,
     });
     res.json(result);
   } catch (err) {

@@ -461,7 +461,7 @@ export function evaluateObjectTransitionAtTime(params: {
     opacity: clamp01(opacity),
     offsetXPct,
     offsetYPct,
-    scale: Math.max(0.05, scale),
+    scale: Math.max(0, scale),
     clipInset: hasClip ? [clipTop, clipRight, clipBottom, clipLeft] : null,
   };
 }

@@ -130,17 +130,18 @@ export function AiChatBox({ project, activeSceneIndex, objectTemplates = [], onS
         app: {
           name: 'Kronik Studio',
           capabilities: [
-            'create/rename/delete/select project',
+            'create/rename/delete/select project (with style preset & auto mixed real-photo/AI visuals)',
             'add/duplicate/delete/move/select scene',
-            'update scene (title, yearLocation, narrationText, durationSec, atmosphere, transition, cameraMotionPreset, vignetteIntensity)',
+            'update scene & update_all_scenes (title, yearLocation, narrationText, durationSec, atmosphere, transition, colorGrading, cameraMotionPreset, vignetteIntensity)',
             'animate camera via set_camera (camera rig + cameraKeyframes + cameraMotionPreset)',
-            'update subtitle text/style/position & sync subtitle cues + markers to TTS wordTimings',
-            'split subtitle cues (split_subtitles) & build/group shots from subtitle cues (set_shots_from_cues)',
+            'update subtitle text/style/position (bgStyle: box|line, wordByWord, activeWordColor, fontFamily, bgColor, bgOpacity, border) & sync cues to TTS wordTimings',
+            'split subtitle cues (split_subtitles) & build/group shots from subtitle cues (set_shots_from_cues, set_shots with keyframes & motionPreset)',
             'attach layer/text/shape/object template to a specific subtitle cue (cueIndex/cueId or insert_template)',
-            'add/update/delete textOverlays, shapes, and timeline markers (shot/subtitle)',
-            'add/update/delete/move layer (keyframes, visibleFromSec/visibleToSec, transitionIn/transitionOut, fitMode, motionPreset)',
+            'add/update/delete stylized textOverlays (kicker, bgColor, border, transitionIn/Out, keyframes with scale 0..10)',
+            'add/update/delete decorative shapes (rectangle/ellipse/triangle/line, transitionIn/Out, keyframes with scale 0..10)',
+            'add/update/delete/move layer (full keyframes[] with scale 0..10 & scaleX/scaleY, visibleFromSec/visibleToSec, transitionIn/transitionOut, fitMode, blendMode, motionPreset)',
             'generate TTS per scene or batch_generate_tts across all scenes',
-            'generate AI image or search free image per scene or batch_generate_visuals for all placeholder shots',
+            'generate AI image, search free real photo, or batch_generate_visuals (auto/ai/free-stock) for all placeholder shots',
             'update project settings (aspectRatio, globalSubtitleEnabled, audioSettings)',
           ],
         },
@@ -149,8 +150,8 @@ export function AiChatBox({ project, activeSceneIndex, objectTemplates = [], onS
           coordinateSystem:
             'x,y (atau xPct/yPct) dalam persen 0-100 dari lebar/tinggi canvas; (0,0)=kiri-atas, (50,50)=tengah, (100,100)=kanan-bawah',
           objectLayerBaseSize:
-            "contain = 78% canvas; transform translate(-50%,-50%) scale; scale 1.0 ≈ 78% canvas",
-          recommendedObjectScale: '0.25-0.55 untuk objek tambahan; 1.0-1.2 untuk background cover',
+            "contain = 78% canvas; transform translate(-50%,-50%) scale; scale mendukung 0 (tak terlihat) sampai 10 (zoom ekstrem)",
+          recommendedObjectScale: '0 untuk efek pop-in awal, 0.25-0.55 untuk objek overlay, 1.0-1.2 untuk background cover, 1.5-4.0 untuk zoom dramatis',
           safeZone: 'posisi aman x 15-85, y 15-85 (hindari tepi)',
         },
         activeProject: {

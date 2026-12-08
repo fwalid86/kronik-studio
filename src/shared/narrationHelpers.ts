@@ -14,6 +14,7 @@ import {
   objectTransitionForShot,
   shotPlaceholderLayer,
 } from './storyBlueprint.ts';
+import { alignPhraseTextsToTimings } from './subtitleLayout.ts';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -353,10 +354,11 @@ export interface SyncSceneTtsOptions {
   syncShots?: boolean;
   maxWordsPerCue?: number;
   fitDurationFromAudio?: boolean;
+  forceRechunk?: boolean;
 }
 
 /**
- * Menyelaraskan cue subtitle, marker patokan subtitle, serta batas shot + layer shot
+ * Menyelaraskan cue subtitle, marker patokan subtitle, objek terpasang, serta batas shot + layer shot
  * dengan wordTimings TTS (atau distribusi proporsional durasi audio bila wordTimings tidak tersedia).
  */
 export function syncSceneFromWordTimings(
@@ -401,15 +403,46 @@ export function syncSceneFromWordTimings(
     });
   }
 
-  let nextCues = Array.isArray(scene.subtitle?.cues) ? [...scene.subtitle.cues] : [];
-  if (syncCues && wordTimings.length > 0) {
+  const existingCues = Array.isArray(scene.subtitle?.cues) ? [...scene.subtitle.cues] : [];
+  let nextCues = existingCues;
+  const hasExistingManualCues =
+    !options.forceRechunk &&
+    scene.subtitle?.timelineMode === 'manual' &&
+    existingCues.length > 0 &&
+    existingCues.some((c) => cleanText(c.text).length > 0);
+
+  if (syncCues && hasExistingManualCues) {
+    // Pertahankan pemecahan & tanda baca cue buatan pengguna, cukup selaraskan waktu start/end ke VO.
+    const nonEmpty = existingCues.filter((c) => cleanText(c.text).length > 0);
+    const aligned = alignPhraseTextsToTimings(
+      nonEmpty.map((c) => cleanText(c.text)),
+      wordTimings,
+      targetDuration,
+      audioDur
+    );
+    let ai = 0;
+    nextCues = existingCues.map((cue) => {
+      if (!cleanText(cue.text)) return cue;
+      const match = aligned[ai++];
+      if (!match) return cue;
+      return {
+        ...cue,
+        start: match.start,
+        end: match.end,
+      };
+    });
+  } else if (syncCues && wordTimings.length > 0) {
     const grouped: Array<Array<{ word: string; start: number; end: number }>> = [];
     let current: Array<{ word: string; start: number; end: number }> = [];
+
+    const sourceWords = sourceText ? sourceText.split(/\s+/).filter(Boolean) : [];
+    const canKeepPunctuation = sourceWords.length > 0 && sourceWords.length === wordTimings.length;
 
     wordTimings.forEach((wt, idx) => {
       const prev = idx > 0 ? wordTimings[idx - 1] : null;
       const gap = prev ? wt.start - prev.end : 0;
-      const prevEndsPunct = prev ? /[.!?…,;:]$/.test(prev.word) : false;
+      const prevToken = canKeepPunctuation && prev ? sourceWords[idx - 1] : prev?.word ?? '';
+      const prevEndsPunct = prev ? /[.!?…,;:]$/.test(prevToken) : false;
 
       if (
         current.length > 0 &&
@@ -425,6 +458,7 @@ export function syncSceneFromWordTimings(
     });
     if (current.length > 0) grouped.push(current);
 
+    let wordOffset = 0;
     nextCues = grouped.map((chunk, ci) => {
       const start = round2(Math.max(0, Math.min(targetDuration - 0.1, chunk[0].start)));
       const nextChunkStart =
@@ -435,18 +469,53 @@ export function syncSceneFromWordTimings(
           Math.min(targetDuration, Math.max(chunk[chunk.length - 1].end, Math.min(nextChunkStart, chunk[chunk.length - 1].end + 0.12)))
         )
       );
+      const text = canKeepPunctuation
+        ? sourceWords.slice(wordOffset, wordOffset + chunk.length).join(' ')
+        : chunk.map((w) => w.word).join(' ');
+      wordOffset += chunk.length;
       return {
         id: `cue-sync-${scene.id}-${ci + 1}`,
         start,
         end,
-        text: chunk.map((w) => w.word).join(' '),
+        text,
       };
     });
   }
 
+  // Perbarui objek (layer, teks, shape, audioObject) yang terikat via cueId
+  const cueMap = new Map(nextCues.map((c) => [c.id, c]));
+  const syncCueTimingItem = <
+    T extends { cueId?: string | null; visibleFromSec?: number; visibleToSec?: number | null }
+  >(
+    item: T
+  ): T => {
+    if (!item.cueId) return item;
+    const cue = cueMap.get(item.cueId);
+    if (!cue) return item;
+    return {
+      ...item,
+      visibleFromSec: round2(cue.start),
+      visibleToSec: round2(cue.end),
+    };
+  };
+
+  let nextLayers = [...scene.layers].map(syncCueTimingItem);
+  const nextTextOverlays = Array.isArray(scene.textOverlays)
+    ? scene.textOverlays.map(syncCueTimingItem)
+    : scene.textOverlays;
+  const nextShapes = Array.isArray(scene.shapes)
+    ? scene.shapes.map(syncCueTimingItem)
+    : scene.shapes;
+  const nextAudioObjects = Array.isArray(scene.audioObjects)
+    ? scene.audioObjects.map((a) => {
+        if (!a.cueId) return a;
+        const cue = cueMap.get(a.cueId);
+        return cue ? { ...a, startSec: round2(cue.start) } : a;
+      })
+    : scene.audioObjects;
+
   // Perbarui shot & layer batas tampil bila tersedia
   let nextShots = scene.shots ? [...scene.shots] : undefined;
-  let nextLayers = [...scene.layers];
   const prevShots = Array.isArray(scene.shots) ? scene.shots : [];
 
   if (syncShots && prevShots.length > 0) {
@@ -498,7 +567,20 @@ export function syncSceneFromWordTimings(
     // Petakan cueIds pada tiap shot dan rapatkan batas shot ke pecahan cue terdekat agar tidak memotong tengah frasa
     if (nextCues.length > 0) {
       const assignedByShot: string[][] = nextShots.map(() => []);
+      const usedCueIds = new Set<string>();
+
+      // Jika shot sudah memiliki cueIds yang cocok dengan nextCues (cue ID dipertahankan), gunakan itu dulu.
+      nextShots.forEach((sh, si) => {
+        for (const cid of sh.cueIds || []) {
+          if (cueMap.has(cid) && !usedCueIds.has(cid)) {
+            assignedByShot[si].push(cid);
+            usedCueIds.add(cid);
+          }
+        }
+      });
+
       nextCues.forEach((cue) => {
+        if (usedCueIds.has(cue.id)) return;
         const mid = (cue.start + cue.end) / 2;
         let ownerIdx = nextShots!.findIndex(
           (sh) => mid >= sh.startSec - 0.04 && mid <= sh.endSec + 0.04
@@ -516,12 +598,11 @@ export function syncSceneFromWordTimings(
         if (ownerIdx >= 0) assignedByShot[ownerIdx].push(cue.id);
       });
 
-      const cueById = new Map(nextCues.map((c) => [c.id, c]));
       nextShots = nextShots.map((shot, idx) => {
         const ids = assignedByShot[idx] || [];
         if (ids.length === 0) return shot;
-        const firstCue = cueById.get(ids[0])!;
-        const lastCue = cueById.get(ids[ids.length - 1])!;
+        const firstCue = cueMap.get(ids[0])!;
+        const lastCue = cueMap.get(ids[ids.length - 1])!;
         const isFirst = idx === 0;
         const isLast = idx === nextShots!.length - 1;
         return {
@@ -612,6 +693,9 @@ export function syncSceneFromWordTimings(
     durationSec: targetDuration,
     shots: nextShots,
     layers: nextLayers,
+    textOverlays: nextTextOverlays,
+    shapes: nextShapes,
+    audioObjects: nextAudioObjects,
     markers: nextMarkers,
     cameraKeyframes: nextCamKfs,
     subtitle: {
