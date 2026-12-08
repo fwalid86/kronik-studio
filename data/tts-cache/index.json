@@ -2,6 +2,291 @@
   "version": 1,
   "entries": [
     {
+      "key": "a26755d0d2c69602386880011ab6d19f62a588b5",
+      "file": "a26755d0d2c69602386880011ab6d19f62a588b5.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Namun, tahukah kamu? Sejarah Papua jauh lebih tua daripada kedatangan bangsa Eropa. Selama berabad-abad, masyarakat Papua telah membangun kehidupan. Dengan beragam suku dan bahasa. Tradisi, dan sistem sosial yang unik.",
+      "stylePrompt": "",
+      "durationSec": 17.45,
+      "bytes": 104688,
+      "createdAt": "2026-12-07T21:13:38.466Z",
+      "lastUsedAt": "2026-12-07T21:13:38.466Z",
+      "projectId": "proj-naskah-1796667134743-5gjt",
+      "sceneId": "scene-naskah-1796667134743-2-9hda",
+      "wordTimings": [
+        {
+          "word": "Namun",
+          "start": 0.1,
+          "end": 0.6749999999999999
+        },
+        {
+          "word": "tahukah",
+          "start": 0.95,
+          "end": 1.325
+        },
+        {
+          "word": "kamu",
+          "start": 1.325,
+          "end": 1.8125
+        },
+        {
+          "word": "Sejarah",
+          "start": 2.65,
+          "end": 3.125
+        },
+        {
+          "word": "Papua",
+          "start": 3.125,
+          "end": 3.4125
+        },
+        {
+          "word": "jauh",
+          "start": 3.4125,
+          "end": 3.7375000000000003
+        },
+        {
+          "word": "lebih",
+          "start": 3.7375,
+          "end": 3.9499999999999997
+        },
+        {
+          "word": "tua",
+          "start": 3.95,
+          "end": 4.2125
+        },
+        {
+          "word": "daripada",
+          "start": 4.2125,
+          "end": 4.6375
+        },
+        {
+          "word": "kedatangan",
+          "start": 4.6375,
+          "end": 5.125
+        },
+        {
+          "word": "bangsa",
+          "start": 5.125,
+          "end": 5.425
+        },
+        {
+          "word": "Eropa",
+          "start": 5.425,
+          "end": 6
+        },
+        {
+          "word": "Selama",
+          "start": 6.8375,
+          "end": 7.2
+        },
+        {
+          "word": "berabad-abad",
+          "start": 7.2,
+          "end": 8.0125
+        },
+        {
+          "word": "masyarakat",
+          "start": 8.3,
+          "end": 8.8125
+        },
+        {
+          "word": "Papua",
+          "start": 8.8125,
+          "end": 9.15
+        },
+        {
+          "word": "telah",
+          "start": 9.15,
+          "end": 9.3625
+        },
+        {
+          "word": "membangun",
+          "start": 9.3625,
+          "end": 9.8
+        },
+        {
+          "word": "kehidupan",
+          "start": 9.8,
+          "end": 10.4875
+        },
+        {
+          "word": "Dengan",
+          "start": 11.325,
+          "end": 11.649999999999999
+        },
+        {
+          "word": "beragam",
+          "start": 11.65,
+          "end": 11.9875
+        },
+        {
+          "word": "suku",
+          "start": 11.9875,
+          "end": 12.325000000000001
+        },
+        {
+          "word": "dan",
+          "start": 12.325,
+          "end": 12.5125
+        },
+        {
+          "word": "bahasa",
+          "start": 12.5125,
+          "end": 13.1625
+        },
+        {
+          "word": "Tradisi",
+          "start": 14,
+          "end": 14.725
+        },
+        {
+          "word": "dan",
+          "start": 15.025,
+          "end": 15.25
+        },
+        {
+          "word": "sistem",
+          "start": 15.25,
+          "end": 15.5875
+        },
+        {
+          "word": "sosial",
+          "start": 15.5875,
+          "end": 16.0125
+        },
+        {
+          "word": "yang",
+          "start": 16.0125,
+          "end": 16.162499999999998
+        },
+        {
+          "word": "unik",
+          "start": 16.1625,
+          "end": 16.6
+        }
+      ]
+    },
+    {
+      "key": "40dbcdcbc04e35428b1ab71db0e67431a312d936",
+      "file": "40dbcdcbc04e35428b1ab71db0e67431a312d936.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Jauh di ujung timur Nusantara... Terdapat sebuah tanah yang menyimpan sejarah luar biasa. Namanya Papua.",
+      "stylePrompt": "",
+      "durationSec": 8.54,
+      "bytes": 51264,
+      "createdAt": "2026-12-07T18:34:52.570Z",
+      "lastUsedAt": "2026-12-07T18:34:52.570Z",
+      "projectId": "proj-naskah-1796667134743-5gjt",
+      "sceneId": "scene-naskah-1796667134742-1-2a53",
+      "wordTimings": [
+        {
+          "word": "Jauh",
+          "start": 0.1,
+          "end": 0.5875
+        },
+        {
+          "word": "di",
+          "start": 0.5875,
+          "end": 0.675
+        },
+        {
+          "word": "ujung",
+          "start": 0.675,
+          "end": 1
+        },
+        {
+          "word": "timur",
+          "start": 1,
+          "end": 1.2875
+        },
+        {
+          "word": "Nusantara",
+          "start": 1.2875,
+          "end": 2.05
+        },
+        {
+          "word": "Terdapat",
+          "start": 2.8875,
+          "end": 3.3375000000000004
+        },
+        {
+          "word": "sebuah",
+          "start": 3.3375,
+          "end": 3.6374999999999997
+        },
+        {
+          "word": "tanah",
+          "start": 3.6375,
+          "end": 3.9625000000000004
+        },
+        {
+          "word": "yang",
+          "start": 3.9625,
+          "end": 4.0875
+        },
+        {
+          "word": "menyimpan",
+          "start": 4.0875,
+          "end": 4.4625
+        },
+        {
+          "word": "sejarah",
+          "start": 4.4625,
+          "end": 4.8875
+        },
+        {
+          "word": "luar",
+          "start": 4.8875,
+          "end": 5.1000000000000005
+        },
+        {
+          "word": "biasa",
+          "start": 5.1,
+          "end": 5.7375
+        },
+        {
+          "word": "Namanya",
+          "start": 6.575,
+          "end": 7.075
+        },
+        {
+          "word": "Papua",
+          "start": 7.075,
+          "end": 7.6875
+        }
+      ]
+    },
+    {
+      "key": "6bbc8b2499ec3fb2646596bb40a2548b23c9bd7e",
+      "file": "6bbc8b2499ec3fb2646596bb40a2548b23c9bd7e.wav",
+      "provider": "gemini-tts",
+      "voice": "Fenrir",
+      "text": "Jauh sebelum negara Indonesia terbentuk, manusia telah menghuni kawasan Papua selama puluhan ribu tahun. Papua merupakan bagian dari daratan purba Sahul, yang dahulu menghubungkan Papua dengan Australia ketika permukaan laut lebih rendah. Para leluhur masyarakat Papua merupakan bagian dari perjalanan besar manusia modern yang menyebar ke kawasan Pasifik. Bukti arkeologi dari berbagai situs di Papua menunjukkan bahwa wilayah ini memiliki sejarah hunian manusia yang sangat panjang.",
+      "stylePrompt": "",
+      "durationSec": 36.23,
+      "bytes": 1746800,
+      "createdAt": "2026-12-07T10:03:39.363Z",
+      "lastUsedAt": "2026-12-07T10:03:39.363Z",
+      "projectId": "kronik-papua-sejarah-tersembunyi",
+      "sceneId": "papua-02"
+    },
+    {
+      "key": "1dfef5aef10b93c3fbe8f0f8693ef84a7360b35e",
+      "file": "1dfef5aef10b93c3fbe8f0f8693ef84a7360b35e.wav",
+      "provider": "gemini-tts",
+      "voice": "Kore",
+      "text": "Jauh sebelum negara Indonesia terbentuk, manusia telah menghuni kawasan Papua selama puluhan ribu tahun. Papua merupakan bagian dari daratan purba Sahul, yang dahulu menghubungkan Papua dengan Australia ketika permukaan laut lebih rendah. Para leluhur masyarakat Papua merupakan bagian dari perjalanan besar manusia modern yang menyebar ke kawasan Pasifik. Bukti arkeologi dari berbagai situs di Papua menunjukkan bahwa wilayah ini memiliki sejarah hunian manusia yang sangat panjang.",
+      "stylePrompt": "",
+      "durationSec": 38.16,
+      "bytes": 1839440,
+      "createdAt": "2026-12-07T09:52:08.290Z",
+      "lastUsedAt": "2026-12-07T09:52:08.290Z",
+      "projectId": "kronik-papua-sejarah-tersembunyi",
+      "sceneId": "papua-02"
+    },
+    {
       "key": "612705450c7ca7adb1827790d87e1235f8b4bd6f",
       "file": "612705450c7ca7adb1827790d87e1235f8b4bd6f.wav",
       "provider": "gemini-tts",

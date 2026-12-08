@@ -1128,6 +1128,11 @@ export default function App() {
     if (!isPlaying) {
       cancelAnimationFrame(playLoopRef.current);
       gaplessAudio.stopAll();
+      // Sinkronkan state waktu ke posisi terakhir play-loop agar nilai
+      // property di inspector cocok dengan posisi berhenti yang sebenarnya.
+      setGlobalTimeSec((prev) =>
+        Math.abs(prev - globalTimeRef.current) > 0.01 ? globalTimeRef.current : prev
+      );
       return;
     }
 
@@ -1891,33 +1896,45 @@ export default function App() {
       applyKfs(nextKfs);
       setSelectedKeyframeId(existing.id);
     } else {
-      const base = keyframes.length
-        ? evaluateKeyframesAtTime(keyframes, roundedT)
+      // Properti titik baru disalin dari keyframe sebelumnya (bukan hasil
+      // interpolasi di waktu itu), supaya menambah titik tidak mengubah
+      // animasi yang sudah ada. Bila belum ada titik sebelumnya, pakai titik
+      // paling awal; bila belum ada sama sekali, pakai nilai dasar objek.
+      const orderedKfs = [...keyframes].sort((a, b) => a.time - b.time);
+      const previousKf =
+        orderedKfs.filter((k) => k.time < roundedT - 0.001).pop() ?? orderedKfs[0];
+      const base = previousKf
+        ? {
+            x: previousKf.x ?? 50,
+            y: previousKf.y ?? 50,
+            scale: previousKf.scale ?? 1,
+            scaleX: previousKf.scaleX ?? 1,
+            scaleY: previousKf.scaleY ?? 1,
+            rotation: previousKf.rotation ?? 0,
+            opacity: previousKf.opacity ?? 1,
+            easing: previousKf.easing ?? 'easeInOut',
+          }
         : {
-            xPct: shape?.xPct ?? 50,
-            yPct: shape?.yPct ?? 50,
+            x: shape?.xPct ?? 50,
+            y: shape?.yPct ?? 50,
             scale: shape?.scale ?? 1,
             scaleX: 1,
             scaleY: 1,
-            rotationDeg: shape?.rotationDeg ?? 0,
+            rotation: shape?.rotationDeg ?? 0,
             opacity: 1,
+            easing: 'easeInOut' as const,
           };
-      // Skala dasar dari keyframe pertama (bukan dari animasi motion yang sedang berjalan),
-      // agar drag/gerak tidak membekukan zoom dari preset motion.
-      const baseScale = keyframes.length ? (keyframes[0].scale ?? 1) : (shape?.scale ?? 1);
-      const baseScaleX = keyframes.length ? (keyframes[0].scaleX ?? 1) : 1;
-      const baseScaleY = keyframes.length ? (keyframes[0].scaleY ?? 1) : 1;
       const newKf: LayerKeyframe = {
         id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         time: roundedT,
-        x: patch.x ?? Math.round(base.xPct * 10) / 10,
-        y: patch.y ?? Math.round(base.yPct * 10) / 10,
-        scale: patch.scale ?? Math.round(baseScale * 100) / 100,
-        scaleX: patch.scaleX ?? Math.round(baseScaleX * 100) / 100,
-        scaleY: patch.scaleY ?? Math.round(baseScaleY * 100) / 100,
-        rotation: patch.rotation ?? Math.round(base.rotationDeg),
+        x: patch.x ?? Math.round(base.x * 10) / 10,
+        y: patch.y ?? Math.round(base.y * 10) / 10,
+        scale: patch.scale ?? Math.round(base.scale * 100) / 100,
+        scaleX: patch.scaleX ?? Math.round(base.scaleX * 100) / 100,
+        scaleY: patch.scaleY ?? Math.round(base.scaleY * 100) / 100,
+        rotation: patch.rotation ?? Math.round(base.rotation),
         opacity: patch.opacity ?? Math.round(base.opacity * 100) / 100,
-        easing: patch.easing ?? 'easeInOut',
+        easing: patch.easing ?? base.easing,
       };
       const nextKfs = [...keyframes, newKf].sort((a, b) => a.time - b.time);
       applyKfs(nextKfs);
@@ -5021,6 +5038,8 @@ export default function App() {
               selectedAudioId={selectedAudioId}
               selectedKeyframeId={selectedKeyframeId}
               localTimeSec={localTimeSec}
+              isPlaying={isPlaying}
+              timeRef={globalTimeRef}
               busyMessage={busyMessage}
                              errorMessage={errorMessage}
                onClearError={() => setErrorMessage(null)}
@@ -5256,8 +5275,8 @@ export default function App() {
               onResizeLayerScale={(layerId, scale) =>
                 handleUpsertKeyframeAtTime(layerId, { scale })
               }
-              onResizeLayerScaleRatios={(layerId, scaleX, scaleY, xPct, yPct) =>
-                handleUpsertKeyframeAtTime(layerId, { scaleX, scaleY, x: xPct, y: yPct })
+              onResizeLayerScaleRatios={(layerId, scale, scaleX, scaleY, xPct, yPct) =>
+                handleUpsertKeyframeAtTime(layerId, { scale, scaleX, scaleY, x: xPct, y: yPct })
               }
               onDragGroupMembers={handleDragGroupMembers}
               onResizeGroupMembers={handleResizeGroupMembers}

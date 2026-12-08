@@ -152,6 +152,8 @@ interface InspectorPanelProps {
   selectedAudioId?: string | null;
   selectedKeyframeId: string | null;
   localTimeSec: number;
+  isPlaying?: boolean;
+  timeRef?: { current: number };
   busyMessage: string | null;
   errorMessage: string | null;
   onClearError?: () => void;
@@ -225,6 +227,8 @@ export function InspectorPanel({
   selectedAudioId,
   selectedKeyframeId,
   localTimeSec,
+  isPlaying,
+  timeRef,
   busyMessage,
   errorMessage,
   onClearError,
@@ -282,6 +286,23 @@ export function InspectorPanel({
 }: InspectorPanelProps) {
   const [customAiPrompt, setCustomAiPrompt] = useState('');
   const [narrationSplitOpen, setNarrationSplitOpen] = useState(false);
+  // Saat play, localTimeSec dari App hanya di-sync tiap ~100ms; pakai ref waktu
+  // agar nilai property (interpolasi keyframe) tetap sesuai posisi playhead.
+  const [playTime, setPlayTime] = useState(localTimeSec);
+  useEffect(() => {
+    if (!isPlaying || !timeRef) {
+      setPlayTime(localTimeSec);
+      return;
+    }
+    let raf = 0;
+    const tick = () => {
+      setPlayTime(timeRef.current);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [isPlaying, timeRef, localTimeSec]);
+  const effectiveTimeSec = isPlaying && timeRef ? playTime : localTimeSec;
   const [myGradingPresets, setMyGradingPresets] = useState<Array<{ name: string; cg: ColorGrading; vignette?: number }>>(() => {
     try {
       const raw = localStorage.getItem('kronik.colorGradingPresets');
@@ -390,15 +411,15 @@ export function InspectorPanel({
 
   const activeKf = selectedLayer
     ? selectedLayer.keyframes.find((k) => k.id === selectedKeyframeId) ??
-      evaluateKeyframesAtTime(selectedLayer.keyframes, localTimeSec)
+      evaluateKeyframesAtTime(selectedLayer.keyframes, effectiveTimeSec)
     : null;
 
   const evalKf = selectedLayer
-    ? evaluateKeyframesAtTime(selectedLayer.keyframes, localTimeSec)
+    ? evaluateKeyframesAtTime(selectedLayer.keyframes, effectiveTimeSec)
     : null;
 
   const evalShapeKf = selectedShape
-    ? evaluateKeyframesAtTime(selectedShape.keyframes || [], localTimeSec)
+    ? evaluateKeyframesAtTime(selectedShape.keyframes || [], effectiveTimeSec)
     : null;
   const activeShapeKf = selectedShape
     ? (selectedShape.keyframes || []).find((k) => k.id === selectedKeyframeId) ?? evalShapeKf
@@ -1790,7 +1811,7 @@ export function InspectorPanel({
                       type="button"
                       onClick={() => {
                         const cues = scene.subtitle.cues ?? [];
-                        const start = Math.round(localTimeSec * 10) / 10;
+                        const start = Math.round(effectiveTimeSec * 10) / 10;
                         const end = Math.min(scene.durationSec, start + 2);
                         const newCue = { id: `cue-${Date.now()}`, start, end, text: '' };
                         onUpdateSubtitle({ cues: [...cues, newCue].sort((a, b) => a.start - b.start) });
@@ -2772,7 +2793,7 @@ export function InspectorPanel({
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span>Posisi X (%)</span>
                           <span className="font-mono tabular-nums">
-                            {Math.round(selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).xPct : selectedText.xPct)}%
+                            {Math.round(selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, effectiveTimeSec).xPct : selectedText.xPct)}%
                           </span>
                         </div>
                         <input
@@ -2780,7 +2801,7 @@ export function InspectorPanel({
                           min={-20}
                           max={120}
                           step={0.5}
-                          value={selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).xPct : selectedText.xPct}
+                          value={selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, effectiveTimeSec).xPct : selectedText.xPct}
                           onChange={(e) => {
                             const v = parseFloat(e.target.value);
                             if (selectedText.keyframes && selectedText.keyframes.length > 0) {
@@ -2796,7 +2817,7 @@ export function InspectorPanel({
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span>Posisi Y (%)</span>
                           <span className="font-mono tabular-nums">
-                            {Math.round(selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).yPct : selectedText.yPct)}%
+                            {Math.round(selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, effectiveTimeSec).yPct : selectedText.yPct)}%
                           </span>
                         </div>
                         <input
@@ -2804,7 +2825,7 @@ export function InspectorPanel({
                           min={-20}
                           max={120}
                           step={0.5}
-                          value={selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, localTimeSec).yPct : selectedText.yPct}
+                          value={selectedText.keyframes && selectedText.keyframes.length > 0 ? evaluateKeyframesAtTime(selectedText.keyframes, effectiveTimeSec).yPct : selectedText.yPct}
                           onChange={(e) => {
                             const v = parseFloat(e.target.value);
                             if (selectedText.keyframes && selectedText.keyframes.length > 0) {
@@ -2844,7 +2865,7 @@ export function InspectorPanel({
                         <span className="font-mono tabular-nums">
                           {evaluateKeyframesAtTime(
                             selectedText.keyframes || [],
-                            localTimeSec
+                            effectiveTimeSec
                           ).scale.toFixed(2)}
                           x
                         </span>
@@ -2855,7 +2876,7 @@ export function InspectorPanel({
                         max={3}
                         step={0.02}
                         value={
-                          evaluateKeyframesAtTime(selectedText.keyframes || [], localTimeSec)
+                          evaluateKeyframesAtTime(selectedText.keyframes || [], effectiveTimeSec)
                             .scale
                         }
                         onChange={(e) =>

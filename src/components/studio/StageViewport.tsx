@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Image as ImageIcon, Move } from 'lucide-react';
 import type { AspectRatioMode, ComicScene, SceneShapeOverlay } from '../../shared/comicTypes';
-import { resolveLayerMediaType } from '../../shared/layerMedia';
+import { resolveLayerMediaType, isVideoSrc } from '../../shared/layerMedia';
 import { evaluateKeyframesAtTime, evaluateLayerAtTime } from '../../shared/motionEngine';
 import {
   computeTransitionFrame,
@@ -16,7 +16,7 @@ import {
   type SubtitleLayout,
 } from '../../shared/subtitleLayout';
 import { layoutTitleCard, type TitleLayout } from '../../shared/titleLayout';
-import { coverLayerOverscan, resolveFrameCamera } from '../../shared/cameraFrame';
+import { resolveFrameCamera } from '../../shared/cameraFrame';
 import { measureTextBrowser } from '../../utils/canvasTextMeasure';
 import { AtmosphereCanvas } from '../AtmosphereCanvas';
 
@@ -97,6 +97,7 @@ interface StageViewportProps {
   onResizeLayerScale?: (layerId: string, scale: number) => void;
   onResizeLayerScaleRatios?: (
     layerId: string,
+    scale: number,
     scaleX: number,
     scaleY: number,
     xPct: number,
@@ -172,13 +173,39 @@ export function StageViewport({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
   const layerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const textRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const shapeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const titleRef = useRef<HTMLDivElement | null>(null);
   const lastUiSyncRef = useRef<number>(0);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const stageSizeRef = useRef(stageSize);
+  stageSizeRef.current = stageSize;
   // Ukuran bingkai dihitung dari ruang yang tersedia agar kanvas selalu pas
   // (responsif, tanpa perlu menggulir).
   const [frameBox, setFrameBox] = useState({ width: 0, height: 0 });
   // Rasio aspek media asli per layer, agar border seleksi bisa mengikuti ukuran objek.
   const [mediaAspectById, setMediaAspectById] = useState<Record<string, number>>({});
+  // Preload gambar adegan aktif agar resolusi penuh tersedia sebelum render,
+  // sehingga kanvas tidak menampilkan versi blur/rendah saat gambar diskalakan.
+  useEffect(() => {
+    const sources = new Set<string>();
+    for (const layer of scene.layers || []) {
+      if (layer.imageSrc && !isVideoSrc(layer.imageSrc)) sources.add(layer.imageSrc);
+    }
+    const images: HTMLImageElement[] = [];
+    for (const src of sources) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'sync';
+      img.src = src;
+      images.push(img);
+    }
+    return () => {
+      images.forEach((img) => {
+        img.src = '';
+      });
+    };
+  }, [scene]);
   const [dragTarget, setDragTarget] = useState<
     | {
         type: 'layer';
@@ -301,6 +328,7 @@ export function StageViewport({
         baseScaleY: number;
         baseHalfW: number;
         baseHalfH: number;
+        baseRotation: number;
         baseX: number;
         baseY: number;
         axis?: 'x' | 'y' | 'both';
@@ -352,8 +380,9 @@ export function StageViewport({
         );
         // Perluasan layer cover dibawa masuk ke transform scale, bukan ke lebar/
         // tinggi, supaya gambar tidak di-re-layout dan di-repaint tiap frame.
-        const overscan =
-          layer.fitMode === 'cover' ? 1.3 : 1;
+        // Perluasan cover tetap (tidak ikut posisi) supaya menggeser objek
+        // tidak mengubah ukurannya.
+        const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
         // Posisi juga ikut ke transform (bukan left/top) agar tiap frame hanya
         // compositing: tanpa layout/paint ulang, gerakan tidak terasa patah.
         // Persen translate mengacu ke ukuran elemen, jadi dikonversi dari skala
@@ -365,9 +394,95 @@ export function StageViewport({
         el.style.transform = `translate3d(${(tr.xPct * posK - 50).toFixed(3)}%, ${(
           tr.yPct * posK -
           50
-        ).toFixed(3)}%, 0) rotate(${tr.rotationDeg}deg) scale(${(tr.scale * overscan).toFixed(
+        ).toFixed(3)}%, 0) rotate(${tr.rotationDeg}deg) scale(${(tr.scale * overscan * tr.scaleX).toFixed(
           5
-        )})`;
+        )}, ${(tr.scale * overscan * tr.scaleY).toFixed(5)})`;
+      }
+    };
+    const updateTexts = (local: number) => {
+      const ss = stageSizeRef.current;
+      if (!(ss.width > 0) || !(ss.height > 0)) return;
+      for (const t of scene.textOverlays || []) {
+        const el = textRefs.current.get(t.id);
+        if (!el) continue;
+        const from = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
+        const to = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
+        if (local < from || (to !== null && local > to)) {
+          el.style.display = 'none';
+          continue;
+        }
+        el.style.display = '';
+        const kf =
+          t.keyframes && t.keyframes.length > 0
+            ? evaluateKeyframesAtTime(t.keyframes, local)
+            : null;
+        const effective = kf
+          ? ({ ...t, xPct: kf.xPct, yPct: kf.yPct } as any)
+          : (t as any);
+        const layout = layoutTitleCard(effective, ss, measureTextBrowser);
+        if (!layout) continue;
+        el.style.left = `${layout.boxX}px`;
+        el.style.top = `${layout.boxY}px`;
+        const scale = Math.max(0.1, kf?.scale ?? 1);
+        const scaleXRatio = kf?.scaleX ?? 1;
+        const scaleYRatio = kf?.scaleY ?? 1;
+        const rotation = kf?.rotationDeg ?? 0;
+        const kfOpacity = kf?.opacity ?? 1;
+        el.style.transform = `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`;
+        el.style.opacity = `${kfOpacity}`;
+      }
+    };
+    const updateTitle = (local: number) => {
+      const el = titleRef.current;
+      if (!el) return;
+      const title = scene.titleCard;
+      if (!title || !title.enabled) {
+        el.style.display = 'none';
+        return;
+      }
+      el.style.display = '';
+      const ss = stageSizeRef.current;
+      if (!(ss.width > 0) || !(ss.height > 0)) return;
+      const kf =
+        title.keyframes && title.keyframes.length > 0
+          ? evaluateKeyframesAtTime(title.keyframes, local)
+          : null;
+      const effective = kf ? ({ ...title, xPct: kf.xPct, yPct: kf.yPct } as any) : (title as any);
+      const layout = layoutTitleCard(effective, ss, measureTextBrowser);
+      if (!layout) return;
+      el.style.left = `${layout.boxX}px`;
+      el.style.top = `${layout.boxY}px`;
+      const scale = Math.max(0.1, kf?.scale ?? 1);
+      const scaleXRatio = kf?.scaleX ?? 1;
+      const scaleYRatio = kf?.scaleY ?? 1;
+      const rotation = kf?.rotationDeg ?? 0;
+      const kfOpacity = kf?.opacity ?? 1;
+      el.style.transform = `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`;
+      el.style.opacity = `${kfOpacity}`;
+    };
+    const updateShapes = (local: number) => {
+      for (const s of scene.shapes || []) {
+        const el = shapeRefs.current.get(s.id);
+        if (!el) continue;
+        const from = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
+        const to = typeof s.visibleToSec === 'number' ? s.visibleToSec : null;
+        if (local < from || (to !== null && local > to)) {
+          el.style.display = 'none';
+          continue;
+        }
+        el.style.display = '';
+        const kfs = s.keyframes || [];
+        const kf =
+          kfs.length > 0 ? evaluateKeyframesAtTime(kfs, local) : null;
+        const x = kf?.xPct ?? s.xPct;
+        const y = kf?.yPct ?? s.yPct;
+        const scale = (s.scale ?? 1) * (kf?.scale ?? 1);
+        const rotation = (s.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
+        const opacity = kf?.opacity ?? 1;
+        el.style.left = `${x}%`;
+        el.style.top = `${y}%`;
+        el.style.opacity = `${opacity}`;
+        el.style.transform = `translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
       }
     };
     const tick = (now: number) => {
@@ -376,6 +491,9 @@ export function StageViewport({
       const local = Math.max(0, Math.min(dur, global - sceneStartSec));
       displayTimeRef.current = local;
       updateLayers(local);
+      updateTexts(local);
+      updateShapes(local);
+      updateTitle(local);
 
       // Transisi harus ikut beranimasi tiap frame. State waktu normalnya hanya
       // diperbarui saat pause, jadi selama jendela transisi kita dorong state
@@ -407,6 +525,9 @@ export function StageViewport({
     const initialLocal = Math.max(0, Math.min(initialDur, initialGlobal - sceneStartSec));
     displayTimeRef.current = initialLocal;
     updateLayers(initialLocal);
+    updateTexts(initialLocal);
+    updateShapes(initialLocal);
+    updateTitle(initialLocal);
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [isPlaying, globalTimeRef, sceneStartSec, sceneDurationSec, scene, previousScene]);
@@ -528,9 +649,17 @@ export function StageViewport({
     const base = layer.fitMode === 'cover' ? 100 : 78;
     let w = base;
     let h = base;
-    if (layer.fitMode === 'contain' && mediaAspect) {
-      if (mediaAspect >= boxAspect) h = base * (boxAspect / mediaAspect);
-      else w = base * (mediaAspect / boxAspect);
+    if (mediaAspect) {
+      if (layer.fitMode === 'cover') {
+        // Cover: media utuh lalu diperbesar transform scale sampai menutupi
+        // frame, jadi sisi objek = kotak cover (bukan kotak 100% layer).
+        if (mediaAspect >= boxAspect) w = base * (mediaAspect / boxAspect);
+        else h = base * (boxAspect / mediaAspect);
+      } else if (mediaAspect >= boxAspect) {
+        h = base * (boxAspect / mediaAspect);
+      } else {
+        w = base * (mediaAspect / boxAspect);
+      }
     }
     const s = Math.max(0.001, scale);
     return { halfW: (w * s * ratioX) / 2, halfH: (h * s * ratioY) / 2 };
@@ -561,8 +690,7 @@ export function StageViewport({
       const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
       if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
       const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
-      const overscan =
-        layer.fitMode === 'cover' ? 1.3 : 1;
+      const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
       const { halfW, halfH } = layerHalfSizePct(layer, tr.scale * overscan);
       pushBox(tr.xPct, tr.yPct, halfW, halfH);
     }
@@ -750,6 +878,10 @@ export function StageViewport({
         const axis = resizeTarget.axis ?? 'both';
         const sx = resizeTarget.sx ?? 1;
         const sy = resizeTarget.sy ?? 1;
+        // Layer cover selalu lebih besar dari frame, jadi handle-nya diskalakan
+        // dari titik tengah (tanpa menggeser x/y) agar objek tidak melompat.
+        const isCoverLayer =
+          scene.layers.find((l) => l.id === resizeTarget.id)?.fitMode === 'cover';
         let factor = 1;
         let hasFactor = false;
         if (axis === 'both') {
@@ -791,25 +923,43 @@ export function StageViewport({
           } else {
             const clampRatio = (v: number) =>
               Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
-            const nextRx = clampRatio(
-              resizeTarget.baseScaleX * (axis === 'y' ? 1 : factor)
-            );
-            const nextRy = clampRatio(
-              resizeTarget.baseScaleY * (axis === 'x' ? 1 : factor)
-            );
+            // Skala seragam (scale) diperbarui saat kedua sumbu diskalakan,
+            // agar properti objek di inspector ikut berubah; scaleX/scaleY
+            // tetap untuk kasus non-seragam (satu sumbu).
+            const nextScale =
+              axis === 'both'
+                ? clampRatio(resizeTarget.baseScale * factor)
+                : resizeTarget.baseScale;
+            const nextRx =
+              axis === 'both'
+                ? resizeTarget.baseScaleX
+                : clampRatio(
+                    resizeTarget.baseScaleX * (axis === 'y' ? 1 : factor)
+                  );
+            const nextRy =
+              axis === 'both'
+                ? resizeTarget.baseScaleY
+                : clampRatio(
+                    resizeTarget.baseScaleY * (axis === 'x' ? 1 : factor)
+                  );
             const alt = e.altKey;
-            const shiftX = alt
+            // Cover & objek yang diputar diskalakan dari titik tengah: rumus
+            // anchor sudut hanya benar untuk objek tegak yang tidak terpotong.
+            const centerAnchored =
+              alt || isCoverLayer || Math.abs(resizeTarget.baseRotation) > 0.01;
+            const shiftX = centerAnchored
               ? 0
               : resizeTarget.baseHalfW *
                 (nextRx / (resizeTarget.baseScaleX || 1) - 1) *
                 sx;
-            const shiftY = alt
+            const shiftY = centerAnchored
               ? 0
               : resizeTarget.baseHalfH *
                 (nextRy / (resizeTarget.baseScaleY || 1) - 1) *
                 sy;
             onResizeLayerScaleRatios?.(
               resizeTarget.id,
+              nextScale,
               nextRx,
               nextRy,
               resizeTarget.baseX + shiftX,
@@ -994,16 +1144,9 @@ export function StageViewport({
       let outX: number;
       let outY: number;
       if (dragTarget.type === 'layer') {
-        const draggedLayer = scene.layers.find((l) => l.id === dragTarget.layerId);
-        if (draggedLayer?.fitMode === 'cover') {
-          // Batasi gerakan agar gambar cover tetap menutup frame (tanpa zoom dinamis).
-          const half = 65;
-          outX = Math.max(100 - half, Math.min(half, round1(nextX)));
-          outY = Math.max(100 - half, Math.min(half, round1(nextY)));
-        } else {
-          outX = round1(nextX);
-          outY = round1(nextY);
-        }
+        // Layer cover boleh digeser penuh tanpa mengubah ukurannya.
+        outX = round1(nextX);
+        outY = round1(nextY);
       } else {
         outX = clampPct(nextX);
         outY = clampPct(nextY);
@@ -1229,6 +1372,7 @@ export function StageViewport({
           : 'items-start text-left';
     return (
       <div
+        ref={titleRef}
         onPointerDown={(e) => {
           if (!interactive) return;
           e.stopPropagation();
@@ -1249,8 +1393,8 @@ export function StageViewport({
           });
         }}
         style={{
-          left: `${layout.boxX}px`,
-          top: `${layout.boxY}px`,
+          left: isPlaying ? undefined : `${layout.boxX}px`,
+          top: isPlaying ? undefined : `${layout.boxY}px`,
           width: `${layout.boxWidth}px`,
           padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
           boxSizing: 'border-box',
@@ -1261,9 +1405,9 @@ export function StageViewport({
               ? `${layout.borderPx}px solid ${layout.borderColorCss}`
               : undefined,
           borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
-          transform: `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
+          transform: isPlaying ? undefined : `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
           transformOrigin: 'center center',
-          opacity: kfOpacity,
+          opacity: isPlaying ? undefined : kfOpacity,
         }}
         className={`group absolute flex flex-col ${alignClass} ${
           interactive
@@ -1377,6 +1521,10 @@ export function StageViewport({
     return (
       <div
         key={text.id}
+        ref={(el) => {
+          if (el) textRefs.current.set(text.id, el);
+          else textRefs.current.delete(text.id);
+        }}
         onPointerDown={(e) => {
           if (!interactive) return;
           e.stopPropagation();
@@ -1404,8 +1552,8 @@ export function StageViewport({
           });
         }}
         style={{
-          left: `${layout.boxX}px`,
-          top: `${layout.boxY}px`,
+          left: isPlaying ? undefined : `${layout.boxX}px`,
+          top: isPlaying ? undefined : `${layout.boxY}px`,
           width: `${layout.boxWidth}px`,
           padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
           boxSizing: 'border-box',
@@ -1416,9 +1564,9 @@ export function StageViewport({
               ? `${layout.borderPx}px solid ${layout.borderColorCss}`
               : undefined,
           borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
-          transform: `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
+          transform: isPlaying ? undefined : `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
           transformOrigin: 'center center',
-          opacity: kfOpacity,
+          opacity: isPlaying ? undefined : kfOpacity,
         }}
         className={`group absolute flex flex-col ${alignClass} ${
           interactive
@@ -1595,6 +1743,10 @@ export function StageViewport({
     return (
       <div
         key={shape.id}
+        ref={(el) => {
+          if (el) shapeRefs.current.set(shape.id, el);
+          else shapeRefs.current.delete(shape.id);
+        }}
         onPointerDown={(e) => {
           if (!interactive) return;
           e.stopPropagation();
@@ -1617,12 +1769,12 @@ export function StageViewport({
           });
         }}
         style={{
-          left: `${shapeX}%`,
-          top: `${shapeY}%`,
+          left: isPlaying ? undefined : `${shapeX}%`,
+          top: isPlaying ? undefined : `${shapeY}%`,
           width: `${shape.widthPct}%`,
           height: `${shape.heightPct}%`,
-          opacity: shapeOpacity,
-          transform: `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
+          opacity: isPlaying ? undefined : shapeOpacity,
+          transform: isPlaying ? undefined : `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
         }}
         className={`group absolute ${
           interactive
@@ -1813,8 +1965,7 @@ export function StageViewport({
           );
           // Perluasan layer cover ikut ke transform scale (lihat updateLayers),
           // jadi ukuran elemen tetap dan animasi keyframe tetap mulus.
-          const layerOverscan =
-            layer.fitMode === 'cover' ? 1.3 : 1;
+          const layerOverscan = layer.fitMode === 'cover' ? 1.3 : 1;
           const layerSizePct = (layer.fitMode === 'cover' ? 100 : 78).toFixed(2);
           // Sama dengan updateLayers: posisi lewat transform, bukan left/top.
           const layerPosK = layer.fitMode === 'cover' ? 1 : 100 / 78;
@@ -1838,6 +1989,38 @@ export function StageViewport({
               containW = mediaAspect * (100 / boxAspect);
             }
           }
+          // Cover tidak memakai object-fit: cover. Gambar ditampilkan utuh
+          // (object-contain) lalu diperbesar lewat transform scale agar menutupi
+          // frame. Dengan begitu seluruh isi gambar tetap ada dan hanya tepi
+          // kanvas yang memotongnya.
+          const coverScale =
+            layer.fitMode === 'cover' && mediaAspect
+              ? Math.max(mediaAspect / boxAspect, boxAspect / mediaAspect)
+              : 1;
+          // Kotak media dibuat seukuran isi gambar asli (rasio media), lalu
+          // diperbesar coverScale. Hasil akhirnya = kotak objek, sehingga baik
+          // handle maupun area geser mengikuti ukuran objek yang sebenarnya.
+          const mediaBoxW = mediaAspect
+            ? (mediaAspect >= boxAspect ? 100 : (mediaAspect / boxAspect) * 100).toFixed(4)
+            : '100';
+          const mediaBoxH = mediaAspect
+            ? (mediaAspect >= boxAspect ? (boxAspect / mediaAspect) * 100 : 100).toFixed(4)
+            : '100';
+          const mediaStyle: CSSProperties =
+            layer.fitMode === 'cover'
+              ? {
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  width: `${mediaBoxW}%`,
+                  height: `${mediaBoxH}%`,
+                  maxWidth: 'none',
+                  maxHeight: 'none',
+                  transform: `translate(-50%, -50%) scale(${coverScale.toFixed(5)})`,
+                  transformOrigin: 'center',
+                  imageRendering: 'auto',
+                }
+              : { width: '100%', height: '100%', imageRendering: 'auto' };
 
           return (
             <div
@@ -1887,7 +2070,9 @@ export function StageViewport({
                       ).toFixed(5)}, ${(tr.scale * layerOverscan * tr.scaleY).toFixed(5)})`,
                     }
               }
-              className={`absolute cursor-move will-change-transform overflow-hidden ${
+              className={`absolute cursor-move ${
+                isPlaying ? 'will-change-transform' : ''
+              } ${
                 isSelected && (layer.fitMode === 'cover' || !mediaAspect)
                   ? 'ring-2 ring-inset ring-indigo-400'
                   : ''
@@ -1915,14 +2100,10 @@ export function StageViewport({
                       }));
                     }
                   }}
-                  className={`pointer-events-none block ${
-                    layer.fitMode === 'cover' ? 'object-cover' : 'object-contain'
-                  }`}
-                  style={
-                    layer.fitMode === 'cover'
-                      ? { width: 'calc(100% + 2px)', height: 'calc(100% + 2px)', margin: '-1px' }
-                      : { width: '100%', height: '100%' }
-                  }
+                  // Media ikut menerima pointer agar area geser mengikuti
+                  // ukuran objek, termasuk bagian di luar kotak layer.
+                  className="block cursor-move object-contain"
+                  style={mediaStyle}
                 />
               ) : (
                 <img
@@ -1930,14 +2111,11 @@ export function StageViewport({
                   alt={layer.name}
                   draggable={false}
                   referrerPolicy="no-referrer"
-                  className={`pointer-events-none block ${
-                    layer.fitMode === 'cover' ? 'object-cover' : 'object-contain'
-                  }`}
-                  style={
-                    layer.fitMode === 'cover'
-                      ? { width: 'calc(100% + 2px)', height: 'calc(100% + 2px)', margin: '-1px' }
-                      : { width: '100%', height: '100%' }
-                  }
+                  loading="eager"
+                  decoding="sync"
+                  fetchPriority="high"
+                  className="block cursor-move object-contain"
+                  style={mediaStyle}
                   onLoad={(e) => {
                     const img = e.currentTarget;
                     if (img.naturalWidth && img.naturalHeight) {
@@ -1999,7 +2177,7 @@ export function StageViewport({
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerLeave}
         style={frameBox.width > 0 ? { width: frameBox.width, height: frameBox.height } : undefined}
-        className={`relative overflow-hidden border border-slate-700 bg-[#0F172A] shadow-2xl select-none ${
+        className={`relative border border-slate-700 bg-[#0F172A] shadow-2xl select-none ${
           frameBox.width > 0
             ? ''
             :             isPortrait
@@ -2007,6 +2185,9 @@ export function StageViewport({
               : 'aspect-[16/9] w-full'
         }`}
       >
+        {/* Semua isi kanvas dipotong di bingkai; handle seleksi dirender di
+            luarnya agar tetap mengikuti tepi objek walau objek keluar frame. */}
+        <div className="absolute inset-0 overflow-hidden">
         {/* Outgoing scene during the transition into this scene */}
         {transitionActive && previousScene && (
           <div
@@ -2045,6 +2226,8 @@ export function StageViewport({
           transitionActive ? transitionFrame.incoming.opacity : 1
         )}
 
+        </div>
+
         {/* Pegangan skala untuk layer terpilih / anggota grup terpilih */}
         {(() => {
           const handleLayers =
@@ -2060,38 +2243,65 @@ export function StageViewport({
           return handleLayers.map((layer) => {
             if (!layer.visible) return null;
             const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
-            const overscan =
-          layer.fitMode === 'cover' ? 1.3 : 1;
+            const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
             const half = layerHalfSizePct(
               layer,
               tr.scale * overscan,
               tr.scaleX,
               tr.scaleY
             );
-            const left = Math.max(1.5, Math.min(98.5, tr.xPct - half.halfW));
-            const right = Math.max(1.5, Math.min(98.5, tr.xPct + half.halfW));
-            const top = Math.max(1.5, Math.min(98.5, tr.yPct - half.halfH));
-            const bottom = Math.max(1.5, Math.min(98.5, tr.yPct + half.halfH));
-            const cx = (left + right) / 2;
-            const cy = (top + bottom) / 2;
+            // Handle mengikuti tepi objek (tanpa clamp) dan ikut berputar
+            // bersama objek, karena offset dihitung dalam piksel lalu diputar.
+            const W = stageSize.width > 0 ? stageSize.width : 1;
+            const H = stageSize.height > 0 ? stageSize.height : 1;
+            const rad = (tr.rotationDeg * Math.PI) / 180;
+            const cosR = Math.cos(rad);
+            const sinR = Math.sin(rad);
+            const edgePoint = (dxPct: number, dyPct: number) => {
+              const dx = (dxPct / 100) * W;
+              const dy = (dyPct / 100) * H;
+              return {
+                x: tr.xPct + ((dx * cosR - dy * sinR) / W) * 100,
+                y: tr.yPct + ((dx * sinR + dy * cosR) / H) * 100,
+              };
+            };
+            // Kursor dipilih dari arah handle setelah rotasi objek.
+            const cursorFor = (dxPct: number, dyPct: number) => {
+              const dx = (dxPct / 100) * W;
+              const dy = (dyPct / 100) * H;
+              const angle = (Math.atan2(dy, dx) * 180) / Math.PI + tr.rotationDeg;
+              const deg = ((angle % 180) + 180) % 180;
+              if (deg < 22.5 || deg >= 157.5) return 'cursor-ew-resize';
+              if (deg < 67.5) return 'cursor-nwse-resize';
+              if (deg < 112.5) return 'cursor-ns-resize';
+              return 'cursor-nesw-resize';
+            };
             // Sudut + titik tengah tiap tepi, semua mengubah skala layer.
-            const corners: {
-              x: number;
-              y: number;
-              cursor: string;
-              axis: 'x' | 'y' | 'both';
-              sx: number;
-              sy: number;
-            }[] = [
-              { x: left, y: top, cursor: 'cursor-nwse-resize', axis: 'both', sx: -1, sy: -1 },
-              { x: right, y: top, cursor: 'cursor-nesw-resize', axis: 'both', sx: 1, sy: -1 },
-              { x: left, y: bottom, cursor: 'cursor-nesw-resize', axis: 'both', sx: -1, sy: 1 },
-              { x: right, y: bottom, cursor: 'cursor-nwse-resize', axis: 'both', sx: 1, sy: 1 },
-              { x: cx, y: top, cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: -1 },
-              { x: cx, y: bottom, cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: 1 },
-              { x: left, y: cy, cursor: 'cursor-ew-resize', axis: 'x', sx: -1, sy: 0 },
-              { x: right, y: cy, cursor: 'cursor-ew-resize', axis: 'x', sx: 1, sy: 0 },
-            ];
+            const corners = (
+              [
+                [-1, -1],
+                [1, -1],
+                [-1, 1],
+                [1, 1],
+                [0, -1],
+                [0, 1],
+                [-1, 0],
+                [1, 0],
+              ] as const
+            ).map(([dx, dy]) => {
+              const offX = dx * half.halfW;
+              const offY = dy * half.halfH;
+              const p = edgePoint(offX, offY);
+              const axis: 'x' | 'y' | 'both' = dx === 0 ? 'y' : dy === 0 ? 'x' : 'both';
+              return {
+                x: p.x,
+                y: p.y,
+                cursor: cursorFor(offX, offY),
+                axis,
+                sx: dx,
+                sy: dy,
+              };
+            });
             const startScale = (
               e: React.PointerEvent<HTMLSpanElement>,
               axis: 'x' | 'y' | 'both',
@@ -2118,6 +2328,7 @@ export function StageViewport({
                 baseScaleY: tr.scaleY,
                 baseHalfW: half.halfW,
                 baseHalfH: half.halfH,
+                baseRotation: tr.rotationDeg,
                 baseX: tr.xPct,
                 baseY: tr.yPct,
                 axis,
@@ -2137,7 +2348,7 @@ export function StageViewport({
                 role="presentation"
                 title="Tarik untuk mengubah skala layer (lebar & tinggi)"
                 onPointerDown={(e) => startScale(e, corner.axis, corner.sx, corner.sy)}
-                className={`absolute z-30 h-4 w-4 -translate-x-1/2 -translate-y-1/2 cursor-nwse-resize rounded-full border-2 border-slate-950 bg-cyan-300 shadow-md ${corner.cursor}`}
+                className={`absolute z-30 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-slate-950 bg-cyan-300 shadow-md ${corner.cursor}`}
                 style={{ left: `${corner.x}%`, top: `${corner.y}%` }}
               />
             ));

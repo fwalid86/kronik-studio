@@ -2,7 +2,8 @@
 
 Panduan ini menjelaskan format JSON **naskah produksi** yang bisa langsung diimpor ke Kronik Studio.
 Satu naskah menghasilkan satu proyek: setiap `scenes[]` menjadi satu adegan, setiap `shots[]`
-menjadi patokan waktu (marker), dan setiap `subtitles[]` menjadi cue subtitle manual.
+menjadi patokan waktu (marker) sekaligus objek gambar placeholder, dan setiap `subtitles[]`
+menjadi cue subtitle manual.
 
 ## Cara memakai
 
@@ -13,8 +14,9 @@ menjadi patokan waktu (marker), dan setiap `subtitles[]` menjadi cue subtitle ma
 
 Contoh siap tempel: [`docs/contoh-naskah.json`](./contoh-naskah.json).
 
-Naskah tidak langsung membuat gambar atau TTS. Setelah impor, gunakan tombol generate yang sudah
-ada per adegan; deskripsi visual tetap tersimpan di data shot.
+Naskah tidak langsung membuat gambar AI atau TTS. Setiap shot hanya dibuatkan **objek gambar
+placeholder** bawaan agar tiap shot punya slot gambar sendiri; ganti isinya lewat panel Layer
+atau tombol generate yang sudah ada per adegan. Deskripsi visual tetap tersimpan di data shot.
 
 ## Skema minimal
 
@@ -101,6 +103,17 @@ lalu 7 detik. Waktu shot selalu dikonversi ke waktu lokal adegan (dikurangi `sta
 | `camera_movement` | tidak | Menentukan preset gerak kamera adegan. |
 | `transition_out` | tidak | Transisi keluar adegan (diambil dari shot terakhir). |
 | `subtitles[]` | tidak | Frasa subtitle; jika kosong, cue dibuat otomatis dari narasi. |
+
+### Placeholder objek gambar
+
+- Satu objek gambar dibuat untuk **setiap shot**, dengan nama `Shot <id> · <jenis visual>`.
+- Objek memakai gambar SVG bawaan (bukan file media) dan ditampilkan `contain` agar tidak menutupi seluruh frame.
+- Rentang tampilnya mengikuti shot: `visibleFromSec` = awal shot, `visibleToSec` = akhir shot
+  (shot terakhir bertahan sampai akhir adegan).
+- Placeholder memuat nomor shot, jenis visual, dan `visual_description`, jadi urutan shot tetap terbaca
+  di kanvas.
+- Ganti gambar lewat panel Layer (ganti media) atau generate AI per adegan. Menghapus placeholder
+  tidak memengaruhi marker maupun subtitle.
 
 ### Patokan waktu (marker)
 

@@ -138,7 +138,7 @@ function roundTime(value: number, step: number): number {
 
 type DragState =
   | { kind: 'scrub' }
-  | { kind: 'marker'; markerId: string }
+  | { kind: 'marker'; markerId: string; grabOffset: number }
   | { kind: 'keyframe'; layerId: string; keyframeId: string }
   | { kind: 'group-keyframe'; groupId: string; time: number; current: number }
   | { kind: 'cue-move'; cueId: string; grabOffset: number; length: number }
@@ -333,7 +333,7 @@ export function TimelinePanel({
     const update = () => {
       // Kurangi lebar kolom label kiri (sticky) agar "Fit" pas dengan area timeline.
       const labelCol = el.firstElementChild as HTMLElement | null;
-      const labelWidth = labelCol ? labelCol.getBoundingClientRect().width : 96;
+      const labelWidth = labelCol ? labelCol.getBoundingClientRect().width : 176;
       setViewportWidth(Math.max(0, el.clientWidth - labelWidth));
     };
     update();
@@ -349,6 +349,9 @@ export function TimelinePanel({
     const container = containerRef.current;
     const scroll = scrollRef.current;
     if (!container || !scroll) return;
+    // Saat menggeser objek/patokan, jangan auto-scroll: posisi konten yang
+    // bergeser membuat waktu hasil hitungan pointer meloncat.
+    if (dragRef.current) return;
     // Posisi kiri konten timeline relatif terhadap container (setelah kolom label).
     // Diukur langsung karena offsetLeft elemen tidak stabil (offsetParent bukan container).
     const baseLeft = scroll.getBoundingClientRect().left - container.getBoundingClientRect().left + container.scrollLeft;
@@ -437,8 +440,10 @@ export function TimelinePanel({
         return;
       }
 
+      // Patokan digeser dari titik tangkapnya, bukan meloncat ke tengah pointer.
+      const dragRaw = drag.kind === 'marker' ? rawTime + drag.grabOffset : rawTime;
       const snapped = clamp(
-        snapDragTime(rawTime, fine, drag.kind === 'marker' ? drag.markerId : undefined),
+        snapDragTime(dragRaw, fine, drag.kind === 'marker' ? drag.markerId : undefined),
         0,
         duration
       );
@@ -1037,9 +1042,9 @@ export function TimelinePanel({
 
         <div ref={containerRef} className="studio-scroll flex min-h-0 flex-1 overflow-auto rounded border border-slate-800 bg-slate-950">
           {/* Track labels */}
-          <div className="sticky left-0 z-10 w-24 shrink-0 border-r border-slate-800 bg-slate-900/60">
+          <div className="sticky left-0 z-40 w-44 shrink-0 border-r border-slate-700 bg-slate-900 shadow-[2px_0_8px_rgba(0,0,0,0.45)]">
             <div
-              className="sticky top-0 z-20 flex items-center border-b border-slate-800 bg-slate-900/80 px-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500"
+              className="sticky top-0 z-30 flex items-center border-b border-slate-800 bg-slate-900 px-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500"
               style={{ height: RULER_HEIGHT }}
             >
               Waktu
@@ -1332,7 +1337,11 @@ export function TimelinePanel({
                       dragStartXRef.current = e.clientX;
                       dragMovedRef.current = false;
                       onScrubLocal(clamp(marker.timeSec, 0, duration));
-                      dragRef.current = { kind: 'marker', markerId: marker.id };
+                      dragRef.current = {
+                        kind: 'marker',
+                        markerId: marker.id,
+                        grabOffset: marker.timeSec - getTimeFromClientX(e.clientX),
+                      };
                     }}
                     onDoubleClick={(e) => {
                       e.preventDefault();
@@ -1345,7 +1354,7 @@ export function TimelinePanel({
                       });
                     }}
                     title={`${marker.label} · ${marker.timeSec.toFixed(2)}s`}
-                    className={`absolute top-1 z-10 flex h-[22px] max-w-[150px] touch-none items-center gap-1 overflow-hidden rounded-r border-l-2 bg-slate-900/90 pl-1.5 pr-1.5 text-left text-[9px] font-semibold hover:bg-slate-800 ${
+                    className={`absolute top-1 z-10 flex h-[22px] max-w-[150px] cursor-ew-resize touch-none items-center gap-1 overflow-hidden rounded-r border-l-2 bg-slate-900/90 pl-1.5 pr-1.5 text-left text-[9px] font-semibold hover:bg-slate-800 ${
                       snapMarkerId === marker.id ? 'ring-1 ring-white/70' : ''
                     }`}
                   >

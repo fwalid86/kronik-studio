@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ComicProject } from '../src/shared/comicTypes.ts';
 import { createLeningradSeedProject } from '../src/shared/defaultProject.ts';
+import { ensureShotPlaceholders } from '../src/shared/storyBlueprint.ts';
 import type { SubtitleConfig, TitleConfig, SceneTextOverlay } from '../src/shared/comicTypes.ts';
 
 export const ROOT_DIR = process.cwd();
@@ -283,7 +284,7 @@ function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number)
 }
 
 function normalizeProject(p: ComicProject): ComicProject {
-  return {
+  const normalized: ComicProject = {
     ...p,
     globalSubtitleEnabled: p.globalSubtitleEnabled ?? false,
     scenes: (p.scenes || []).map((sc: any, sceneIndex: number) => {
@@ -393,6 +394,10 @@ function normalizeProject(p: ComicProject): ComicProject {
                   visualType: typeof s.visualType === 'string' ? s.visualType : undefined,
                   cameraMovement: typeof s.cameraMovement === 'string' ? s.cameraMovement : undefined,
                   transitionOut: typeof s.transitionOut === 'string' ? s.transitionOut : undefined,
+                  placeholderLayerId:
+                    typeof s.placeholderLayerId === 'string' && s.placeholderLayerId.trim()
+                      ? s.placeholderLayerId
+                      : undefined,
                 };
               }),
           }
@@ -423,6 +428,8 @@ function normalizeProject(p: ComicProject): ComicProject {
       }),
     };}),
   };
+  // Proyek hasil impor naskah lama tetap mendapat satu objek gambar placeholder per shot.
+  return ensureShotPlaceholders(normalized);
 }
 
 export function loadAllProjects(): ComicProject[] {

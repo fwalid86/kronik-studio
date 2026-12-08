@@ -5,7 +5,7 @@ import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
 import type { ComicProject, ComicScene } from '../src/shared/comicTypes.ts';
 import { isVideoSrc } from '../src/shared/layerMedia.ts';
-import { coverLayerOverscan, resolveFrameCamera } from '../src/shared/cameraFrame.ts';
+import { resolveFrameCamera } from '../src/shared/cameraFrame.ts';
 import {
   createAtmosphereParticles,
   drawAtmosphere,
@@ -95,6 +95,18 @@ export function cancelRenderJob(jobId: string): RenderJobStatus | null {
     }
   }
   return job;
+}
+
+/** Data URI (placeholder objek) → buffer agar bisa dimuat @napi-rs/canvas. */
+function dataUriToBuffer(src: string): Buffer | null {
+  const match = /^data:([^,]*),/.exec(src);
+  if (!match) return null;
+  const body = src.slice(match[0].length);
+  try {
+    return /;base64/i.test(match[1]) ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'utf8');
+  } catch {
+    return null;
+  }
 }
 
 // Cache for extracted video frames: key = `${localPath}::${seconds}`
@@ -262,10 +274,10 @@ async function executeRenderJob(
           continue;
         }
         if (isVideoSrc(layer.imageSrc)) continue;
-        const localPath = resolveLocalAssetPath(layer.imageSrc);
-        if (localPath) {
+        const source = resolveLocalAssetPath(layer.imageSrc) ?? dataUriToBuffer(layer.imageSrc);
+        if (source) {
           try {
-            const img = await loadImage(localPath);
+            const img = await loadImage(source);
             loadedImages.set(layer.imageSrc, img);
           } catch {
             // Skip unreadable asset gracefully
@@ -558,6 +570,10 @@ async function executeRenderJob(
       // Render layers back-to-front
       for (const layer of scene.layers) {
         if (!layer.visible) continue;
+        // Objek dengan rentang tampil (mis. placeholder shot) hanya digambar pada rentangnya.
+        const visibleFrom = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
+        const visibleTo = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
+        if (localT < visibleFrom || (visibleTo !== null && localT > visibleTo)) continue;
         let img: Image | undefined;
         if (isVideoSrc(layer.imageSrc)) {
           const localPath = resolveLocalAssetPath(layer.imageSrc);
@@ -595,9 +611,10 @@ async function executeRenderJob(
           }
         }
 
-        // Layer cover yang digeser dari tengah tetap harus menutup frame utuh.
+        // Perluasan cover tetap (sama dengan stage preview) supaya menggeser
+        // objek tidak mengubah ukurannya di hasil render.
         if (layer.fitMode === 'cover') {
-          const overscan = coverLayerOverscan(tr.xPct, tr.yPct, tr.scale);
+          const overscan = 1.3;
           drawW *= overscan;
           drawH *= overscan;
           // Sedikit bleed tambahan agar tidak ada celah subpiksel 1 px di tepi
@@ -613,6 +630,8 @@ async function executeRenderJob(
         ctx.translate((tr.xPct / 100) * width, (tr.yPct / 100) * height);
         ctx.rotate((tr.rotationDeg * Math.PI) / 180);
         ctx.scale(tr.scale, tr.scale);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
 
         ctx.restore();

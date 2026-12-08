@@ -3,6 +3,7 @@ import type {
   ComicProject,
   ComicScene,
   LayerMotionPreset,
+  SceneLayer,
   SceneMarker,
   SceneShotPlan,
   SceneTransitionMode,
@@ -162,7 +163,15 @@ export function blueprintToProject(blueprint: StoryBlueprint): ComicProject {
     }
     duration = round2(Math.max(0.5, duration));
 
-    const scene = buildScene(rawScene, index, start, duration, settings, maxWords);
+    const scene = buildScene(
+      rawScene,
+      index,
+      start,
+      duration,
+      settings,
+      maxWords,
+      projectMeta.aspect_ratio === '16:9' ? '16:9' : '9:16'
+    );
     cursor = start + duration;
     return scene;
   });
@@ -202,19 +211,116 @@ export function blueprintToProject(blueprint: StoryBlueprint): ComicProject {
   };
 }
 
+/**
+ * Melengkapi proyek lama yang punya `shots` tetapi belum punya objek gambar:
+ * satu placeholder per shot, ditandai `placeholderLayerId` agar tidak dibuat ulang
+ * setelah pengguna menghapusnya.
+ */
+export function ensureShotPlaceholders(project: ComicProject): ComicProject {
+  if (!project || !Array.isArray(project.scenes)) return project;
+  const aspectRatio: '9:16' | '16:9' = project.aspectRatio === '16:9' ? '16:9' : '9:16';
+  let changed = false;
+
+  const scenes = project.scenes.map((scene, sceneIndex) => {
+    const shots = Array.isArray(scene.shots) ? scene.shots : [];
+    if (shots.length === 0) return scene;
+    const layers = Array.isArray(scene.layers) ? [...scene.layers] : [];
+    const usedIds = new Set(layers.map((layer) => layer?.id));
+    let sceneChanged = false;
+
+    const nextShots = shots.map((shot, i) => {
+      if (!shot || shot.placeholderLayerId) return shot;
+      const id = `layer-shot-${sceneIndex + 1}-${i + 1}`;
+      if (usedIds.has(id)) return shot;
+      const visualLabel = visualTypeLabel(shot.visualType);
+      layers.push(
+        shotPlaceholderLayer({
+          id,
+          shotNo: shot.label || String(i + 1).padStart(2, '0'),
+          visualLabel,
+          description: shot.visualDescription || shot.narration || '',
+          accent: BLUEPRINT_MARKER_COLORS[i % BLUEPRINT_MARKER_COLORS.length],
+          aspectRatio,
+          startSec: shot.startSec,
+          endSec: shot.endSec,
+          sceneDurationSec: scene.durationSec,
+        })
+      );
+      usedIds.add(id);
+      sceneChanged = true;
+      return { ...shot, placeholderLayerId: id };
+    });
+
+    if (!sceneChanged) return scene;
+    changed = true;
+    return { ...scene, layers, shots: nextShots };
+  });
+
+  return changed ? { ...project, scenes } : project;
+}
+
+function shotPlaceholderLayer(opts: {
+  id: string;
+  shotNo: string;
+  visualLabel: string;
+  description: string;
+  accent: string;
+  aspectRatio: '9:16' | '16:9';
+  startSec: number;
+  endSec: number;
+  sceneDurationSec: number;
+}): SceneLayer {
+  const startSec = round2(Math.max(0, opts.startSec));
+  return {
+    id: opts.id,
+    name: `Shot ${opts.shotNo}${opts.visualLabel ? ` · ${opts.visualLabel}` : ''}`.slice(0, 60),
+    imageSrc: shotPlaceholderImage({
+      shotNo: opts.shotNo,
+      label: opts.visualLabel || 'Objek gambar',
+      description: opts.description,
+      accent: opts.accent,
+      aspectRatio: opts.aspectRatio,
+    }),
+    mediaType: 'image',
+    visible: true,
+    layerRole: 'object',
+    fitMode: 'contain',
+    motionPreset: 'none',
+    motionIntensity: 1,
+    blendMode: 'normal',
+    visibleFromSec: startSec,
+    visibleToSec:
+      opts.endSec >= opts.sceneDurationSec - 0.02 ? null : round2(Math.max(startSec, opts.endSec)),
+    keyframes: [
+      {
+        id: `${opts.id}-kf-0`,
+        time: 0,
+        x: 50,
+        y: 50,
+        scale: 1,
+        rotation: 0,
+        opacity: 1,
+        easing: 'easeInOut',
+      },
+    ],
+  };
+}
+
 function buildScene(
   rawScene: BlueprintScene,
   index: number,
   sceneStart: number,
   duration: number,
   settings: BlueprintSubtitleSettings,
-  maxWords: number
+  maxWords: number,
+  aspectRatio: '9:16' | '16:9'
 ): ComicScene {
   const shotsRaw = (Array.isArray(rawScene.shots) ? rawScene.shots : []).filter(
     (shot): shot is BlueprintShot => Boolean(shot) && typeof shot === 'object'
   );
   const markers: SceneMarker[] = [];
   const plans: SceneShotPlan[] = [];
+  const shotLayers: SceneLayer[] = [];
   const draftCues: DraftCue[] = [];
   const defaultSpan = shotsRaw.length > 0 ? Math.max(0.5, duration / shotsRaw.length) : duration;
   let cursor = 0;
@@ -237,6 +343,7 @@ function buildScene(
         ? String(rawShot.shot_id).trim()
         : String(i + 1).padStart(2, '0');
     const visualLabel = visualTypeLabel(rawShot.visual_type);
+    const layerAccent = BLUEPRINT_MARKER_COLORS[i % BLUEPRINT_MARKER_COLORS.length];
 
     plans.push({
       id: `shot-${index + 1}-${i + 1}`,
@@ -248,7 +355,23 @@ function buildScene(
       visualType: cleanText(rawShot.visual_type) || undefined,
       cameraMovement: cleanText(rawShot.camera_movement) || undefined,
       transitionOut: cleanText(rawShot.transition_out) || undefined,
+      placeholderLayerId: `layer-shot-${index + 1}-${i + 1}`,
     });
+
+    // Setiap shot mendapat slot objek gambar sendiri, tampil hanya selama shot itu.
+    shotLayers.push(
+      shotPlaceholderLayer({
+        id: `layer-shot-${index + 1}-${i + 1}`,
+        shotNo,
+        visualLabel,
+        description: cleanText(rawShot.visual_description) || cleanText(rawShot.narration),
+        accent: layerAccent,
+        aspectRatio,
+        startSec: localStart,
+        endSec: localEnd,
+        sceneDurationSec: duration,
+      })
+    );
 
     // Shot pembuka mulai di detik 0, jadi tidak perlu garis patokan.
     if (localStart > 0.02 && localStart < duration - 0.02) {
@@ -318,7 +441,7 @@ function buildScene(
     cameraSweepY: 0,
     cameraMotionPreset: motionPresetFor(firstShot?.camera_movement),
     cameraMotionIntensity: 1,
-    layers: [],
+    layers: shotLayers,
     groups: [],
     markers,
     shots: plans,
@@ -371,6 +494,88 @@ function buildSubtitle(
     borderOpacity: 0,
     borderRadius: 6,
   };
+}
+
+/** Gambar placeholder bawaan (SVG) untuk slot gambar sebuah shot. */
+function shotPlaceholderImage(opts: {
+  shotNo: string;
+  label: string;
+  description: string;
+  accent: string;
+  aspectRatio: '9:16' | '16:9';
+}): string {
+  const portrait = opts.aspectRatio !== '16:9';
+  const width = portrait ? 900 : 1600;
+  const height = portrait ? 1600 : 900;
+  const lines = wrapText(
+    opts.description || 'Deskripsi visual belum diisi.',
+    portrait ? 34 : 62,
+    portrait ? 7 : 4
+  );
+  const shotY = portrait ? 660 : 400;
+  const labelY = shotY + (portrait ? 86 : 76);
+  const descStartY = labelY + (portrait ? 96 : 88);
+  const descLineHeight = portrait ? 54 : 48;
+  const descSize = portrait ? 34 : 32;
+
+  const descriptionSvg = lines
+    .map(
+      (line, i) =>
+        `<text x="${width / 2}" y="${descStartY + i * descLineHeight}" fill="#94A3B8" font-size="${descSize}">${escapeXml(line)}</text>`
+    )
+    .join('');
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Helvetica, Arial, sans-serif" text-anchor="middle">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0F172A"/><stop offset="1" stop-color="#1E293B"/></linearGradient></defs>
+<rect width="${width}" height="${height}" fill="url(#bg)"/>
+<rect x="36" y="36" width="${width - 72}" height="${height - 72}" rx="28" fill="none" stroke="${opts.accent}" stroke-opacity="0.8" stroke-width="4" stroke-dasharray="20 14"/>
+<text x="${width / 2}" y="${portrait ? 150 : 120}" fill="${opts.accent}" font-size="${portrait ? 26 : 24}" letter-spacing="6">PLACEHOLDER OBJEK GAMBAR</text>
+<text x="${width / 2}" y="${shotY}" fill="#F8FAFC" font-size="${portrait ? 170 : 130}" font-weight="700">SHOT ${escapeXml(opts.shotNo)}</text>
+<text x="${width / 2}" y="${labelY}" fill="#CBD5E1" font-size="${portrait ? 44 : 40}">${escapeXml(opts.label)}</text>
+${descriptionSvg}
+<text x="${width / 2}" y="${height - (portrait ? 110 : 80)}" fill="#64748B" font-size="${portrait ? 28 : 26}">Placeholder · ganti lewat panel Layer</text>
+</svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/** Bungkus teks panjang jadi beberapa baris; baris terakhir diberi elipsis bila terpotong. */
+function wrapText(text: string, maxChars: number, maxLines: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+  let consumed = 0;
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxChars || !current) {
+      current = candidate;
+      consumed += 1;
+      continue;
+    }
+    lines.push(current);
+    current = word;
+    consumed += 1;
+    if (lines.length === maxLines) break;
+  }
+  if (lines.length < maxLines && current) {
+    lines.push(current);
+    consumed = words.length;
+  }
+  if (consumed < words.length && lines.length > 0) {
+    const last = lines[lines.length - 1];
+    const shorter = last.length > maxChars - 1 ? last.slice(0, maxChars - 1) : last;
+    lines[lines.length - 1] = `${shorter.trimEnd()}…`;
+  }
+  return lines.slice(0, maxLines);
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 function pushDraftCue(cues: DraftCue[], startSec: number, endSec: number, text: string, duration: number) {

@@ -174,6 +174,8 @@ export interface SceneShotPlan {
   visualType?: string;
   cameraMovement?: string;
   transitionOut?: string;
+  /** ID objek gambar placeholder milik shot ini (dibuat sekali, tidak dibuat ulang bila dihapus). */
+  placeholderLayerId?: string;
 }
 
 export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
