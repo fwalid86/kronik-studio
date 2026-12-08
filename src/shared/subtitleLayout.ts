@@ -25,6 +25,13 @@ export interface StageSize {
   height: number;
 }
 
+export const DEFAULT_SUBTITLE_ACTIVE_WORD_COLOR = '#FACC15';
+
+export interface SubtitleWordToken {
+  text: string;
+  isActive: boolean;
+}
+
 export interface SubtitleLayout {
   fontPx: number;
   lineHeightPx: number;
@@ -51,6 +58,9 @@ export interface SubtitleLayout {
   tagText: string;
   hasTag: boolean;
   lines: string[];
+  lineTokens?: SubtitleWordToken[][];
+  activeWordColor?: string;
+  wordByWordActive?: boolean;
 }
 
 export interface SubtitleWordChunk {
@@ -97,6 +107,34 @@ export function getSubtitleDisplayDurationSec(
   return Math.max(0.2, sceneDurationSec);
 }
 
+/**
+ * Menentukan waktu mulai suara voiceover dalam detik lokal adegan:
+ * - Memprioritaskan waktu kata pertama pada `wordTimings` (jika tersedia).
+ * - Jika tidak ada `audio.src` adegan namun ada `audioObjects` bertipe `narration`,
+ *   menggunakan `startSec` paling awal dari objek narasi aktif.
+ */
+export function resolveVoiceoverStartSec(scene: {
+  audio?: { src?: string | null; wordTimings?: Array<{ start: number }> };
+  audioObjects?: Array<{ kind?: string; muted?: boolean; startSec?: number }>;
+}): number | undefined {
+  const wt = scene.audio?.wordTimings;
+  const validStarts = Array.isArray(wt)
+    ? wt.map((w) => Number(w?.start)).filter((n) => Number.isFinite(n) && n >= 0)
+    : [];
+  if (validStarts.length > 0) {
+    return Math.min(...validStarts);
+  }
+  if (!scene.audio?.src && Array.isArray(scene.audioObjects)) {
+    const narrationStarts = scene.audioObjects
+      .filter((a) => a && a.kind === 'narration' && !a.muted)
+      .map((a) => Math.max(0, Number(a.startSec) || 0));
+    if (narrationStarts.length > 0) {
+      return Math.min(...narrationStarts);
+    }
+  }
+  return undefined;
+}
+
 function fontFamilyFor(family: SubtitleConfig['fontFamily']): string {
   return SUBTITLE_FONT_FAMILY[family] ?? SUBTITLE_FONT_FAMILY.sans;
 }
@@ -134,6 +172,267 @@ function normalizeTextForMatch(value: string): string {
     .trim();
 }
 
+interface TimedWordSlot {
+  word: string;
+  start: number;
+  end: number;
+}
+
+function extractWordSubTokens(word: string): string[] {
+  return String(word || '')
+    .toLowerCase()
+    .split(/[^a-z0-9\u00c0-\u024f]+/)
+    .filter(Boolean);
+}
+
+function estimateProportionalWordTimings(
+  words: string[],
+  startSec: number,
+  endSec: number
+): TimedWordSlot[] {
+  if (words.length === 0) return [];
+  const safeStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
+  const safeEnd = Math.max(safeStart + 0.08, Number.isFinite(endSec) ? endSec : safeStart + 1);
+  const safeSpan = safeEnd - safeStart;
+  const weights = words.map((w) => {
+    const cleanLen = extractWordSubTokens(w).join('').length || w.length;
+    const punctBonus = /[.!?…]$/.test(w) ? 3.2 : /[,;:]$/.test(w) ? 1.6 : 0;
+    return Math.max(2, cleanLen) + punctBonus;
+  });
+  const totalWeight = Math.max(1, weights.reduce((acc, v) => acc + v, 0));
+  let cursor = safeStart;
+  return words.map((word, idx) => {
+    const dur = (weights[idx] / totalWeight) * safeSpan;
+    const wStart = cursor;
+    const wEnd = idx === words.length - 1 ? safeEnd : Math.min(safeEnd, cursor + dur);
+    cursor = wEnd;
+    return { word, start: wStart, end: Math.max(wStart + 0.02, wEnd) };
+  });
+}
+
+function alignWordsToTimings(
+  words: string[],
+  timings: TimedWordSlot[],
+  fallbackStartSec: number,
+  fallbackEndSec: number
+): TimedWordSlot[] | null {
+  if (words.length === 0 || timings.length === 0) return null;
+
+  if (words.length === timings.length) {
+    let matches = 0;
+    for (let i = 0; i < words.length; i++) {
+      const a = extractWordSubTokens(words[i]).join('');
+      const b = extractWordSubTokens(timings[i].word).join('');
+      if ((a && a === b) || (a && b && a[0] === b[0])) {
+        matches += 1;
+      }
+    }
+    if (words.length <= 2 || matches >= Math.ceil(words.length * 0.5)) {
+      return words.map((w, i) => ({
+        word: w,
+        start: Math.max(0, timings[i].start),
+        end: Math.max(Math.max(0, timings[i].start) + 0.04, timings[i].end),
+      }));
+    }
+  }
+
+  const aligned: Array<TimedWordSlot | null> = new Array(words.length).fill(null);
+  let ti = 0;
+  let matchedCount = 0;
+
+  for (let wi = 0; wi < words.length && ti < timings.length; wi++) {
+    const subs = extractWordSubTokens(words[wi]);
+    if (subs.length === 0) continue;
+    let foundAt = -1;
+    const limit = Math.min(timings.length, ti + 4);
+    for (let k = ti; k < limit; k++) {
+      const tSubs = extractWordSubTokens(timings[k].word);
+      if (
+        tSubs.length > 0 &&
+        (tSubs[0] === subs[0] || timings[k].word.toLowerCase() === words[wi].toLowerCase())
+      ) {
+        foundAt = k;
+        break;
+      }
+    }
+    if (foundAt !== -1) {
+      const start = Math.max(0, timings[foundAt].start);
+      let endIdx = foundAt;
+      for (let si = 1; si < subs.length && endIdx + 1 < timings.length; si++) {
+        const nextSubs = extractWordSubTokens(timings[endIdx + 1].word);
+        if (nextSubs[0] === subs[si]) {
+          endIdx += 1;
+        } else {
+          break;
+        }
+      }
+      const end = Math.max(start + 0.04, timings[endIdx].end);
+      aligned[wi] = { word: words[wi], start, end };
+      ti = endIdx + 1;
+      matchedCount += 1;
+    }
+  }
+
+  if (matchedCount < Math.max(1, Math.ceil(words.length * 0.6))) {
+    return null;
+  }
+
+  // Isi celah kata yang tidak terpetakan secara proporsional di antara tetangganya.
+  let idx = 0;
+  while (idx < aligned.length) {
+    if (aligned[idx] !== null) {
+      idx += 1;
+      continue;
+    }
+    let gapEnd = idx;
+    while (gapEnd + 1 < aligned.length && aligned[gapEnd + 1] === null) {
+      gapEnd += 1;
+    }
+    const prevSlot = idx > 0 ? aligned[idx - 1] : null;
+    const nextSlot = gapEnd + 1 < aligned.length ? aligned[gapEnd + 1] : null;
+    const spanStart = prevSlot ? prevSlot.end : fallbackStartSec;
+    const spanEnd = nextSlot ? Math.max(spanStart + 0.04, nextSlot.start) : Math.max(spanStart + 0.1, fallbackEndSec);
+    const gapWords = words.slice(idx, gapEnd + 1);
+    const filled = estimateProportionalWordTimings(gapWords, spanStart, spanEnd);
+    for (let j = 0; j < filled.length; j++) {
+      aligned[idx + j] = filled[j];
+    }
+    idx = gapEnd + 1;
+  }
+
+  return aligned as TimedWordSlot[];
+}
+
+function resolveWordTimingsForWords(
+  words: string[],
+  rawWordTimings: Array<{ word: string; start: number; end: number }> | undefined,
+  fallbackStartSec: number,
+  fallbackEndSec: number,
+  windowBias?: { start: number; end: number }
+): TimedWordSlot[] {
+  if (words.length === 0) return [];
+  const valid: TimedWordSlot[] = (rawWordTimings ?? [])
+    .filter(
+      (w) =>
+        w &&
+        String(w.word || '').trim().length > 0 &&
+        Number.isFinite(w.start) &&
+        Number.isFinite(w.end)
+    )
+    .map((w) => ({
+      word: String(w.word).trim(),
+      start: Math.max(0, Number(w.start)),
+      end: Math.max(Math.max(0, Number(w.start)) + 0.04, Number(w.end)),
+    }));
+
+  if (valid.length === 0) {
+    return estimateProportionalWordTimings(words, fallbackStartSec, fallbackEndSec);
+  }
+
+  if (windowBias) {
+    const strictInWin = valid.filter((w) => {
+      const mid = (w.start + w.end) / 2;
+      return mid >= windowBias.start - 0.08 && mid <= windowBias.end + 0.08;
+    });
+    const alignedStrict = alignWordsToTimings(words, strictInWin, fallbackStartSec, fallbackEndSec);
+    if (alignedStrict) return alignedStrict;
+
+    const looseInWin = valid.filter(
+      (w) => w.end >= windowBias.start - 0.25 && w.start <= windowBias.end + 0.25
+    );
+    const alignedLoose = alignWordsToTimings(words, looseInWin, fallbackStartSec, fallbackEndSec);
+    if (alignedLoose) return alignedLoose;
+
+    return estimateProportionalWordTimings(words, fallbackStartSec, fallbackEndSec);
+  }
+
+  const alignedAll = alignWordsToTimings(words, valid, fallbackStartSec, fallbackEndSec);
+  return alignedAll ?? estimateProportionalWordTimings(words, fallbackStartSec, fallbackEndSec);
+}
+
+const VO_PAUSE_GAP_SEC = 0.22;
+const VO_PAUSE_SETTLE_SEC = 0.08;
+
+function findPauseLastWord(
+  slots: TimedWordSlot[],
+  timeSec: number,
+  windowEndSec: number
+): string | null {
+  if (slots.length === 0) return null;
+  for (let i = 0; i < slots.length; i++) {
+    const cur = slots[i];
+    const next = i < slots.length - 1 ? slots[i + 1] : null;
+    if (next) {
+      const gap = next.start - cur.end;
+      if (
+        gap >= VO_PAUSE_GAP_SEC &&
+        timeSec >= cur.end + VO_PAUSE_SETTLE_SEC &&
+        timeSec < next.start
+      ) {
+        return cur.word;
+      }
+    } else {
+      const trailingGap = windowEndSec - cur.end;
+      if (trailingGap >= VO_PAUSE_GAP_SEC && timeSec >= cur.end + VO_PAUSE_SETTLE_SEC) {
+        return cur.word;
+      }
+    }
+  }
+  return null;
+}
+
+function getLastWordBeforePauseFromCues(
+  prevCueText: string,
+  timeSec: number,
+  rawWordTimings?: Array<{ word: string; start: number; end: number }>
+): string {
+  const cueWords = prevCueText.trim().split(/\s+/).filter(Boolean);
+  if (cueWords.length > 0) {
+    return cueWords[cueWords.length - 1];
+  }
+  if (Array.isArray(rawWordTimings) && rawWordTimings.length > 0) {
+    let latest = '';
+    for (const w of rawWordTimings) {
+      if (w && String(w.word || '').trim() && Number.isFinite(w.end) && w.end <= timeSec + 0.05) {
+        latest = String(w.word).trim();
+      }
+    }
+    return latest;
+  }
+  return '';
+}
+
+function findActiveWordIndex(
+  slots: TimedWordSlot[],
+  timeSec: number,
+  windowStartSec: number,
+  windowEndSec: number
+): number {
+  if (slots.length === 0) return -1;
+  const firstStart = slots[0].start;
+  if (timeSec < firstStart) {
+    if (windowStartSec > 0.05 && firstStart - windowStartSec <= 0.12 && timeSec >= windowStartSec - 0.01) {
+      return 0;
+    }
+    return -1;
+  }
+
+  for (let i = 0; i < slots.length; i++) {
+    const cur = slots[i];
+    const next = i < slots.length - 1 ? slots[i + 1] : null;
+    const activeUntil = next
+      ? Math.min(next.start, cur.end + 0.45)
+      : windowEndSec - cur.end > 1.2
+        ? cur.end + 0.6
+        : windowEndSec + 0.05;
+    if (timeSec >= cur.start && timeSec < activeUntil) {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
 export function getSubtitleChunkIndexFromWordTimings(
   chunks: { start: number; end: number; text: string }[],
   wordTimings: Array<{ word: string; start: number; end: number }>,
@@ -168,24 +467,142 @@ export function layoutSubtitle(
   timeSec = 0,
   sceneDurationSec = 0,
   narrationText?: string,
-  wordTimings?: Array<{ word: string; start: number; end: number }>
+  wordTimings?: Array<{ word: string; start: number; end: number }>,
+  voiceoverStartSec?: number
 ): SubtitleLayout | null {
   if (!sub || !sub.enabled) return null;
   if (!(stage.width > 0) || !(stage.height > 0)) return null;
 
+  const wordByWordActive = Boolean(sub.wordByWord);
+  const validWordTimings = Array.isArray(wordTimings)
+    ? wordTimings
+        .filter(
+          (w) =>
+            w &&
+            String(w.word || '').trim().length > 0 &&
+            Number.isFinite(w.start) &&
+            Number.isFinite(w.end)
+        )
+        .map((w) => ({
+          word: String(w.word).trim(),
+          start: Math.max(0, Number(w.start)),
+          end: Math.max(Math.max(0, Number(w.start)) + 0.04, Number(w.end)),
+        }))
+    : [];
+  const hasWordTimings = validWordTimings.length > 0;
+  const firstWordStart = hasWordTimings
+    ? Math.min(...validWordTimings.map((w) => w.start))
+    : null;
+  const explicitVoStart =
+    typeof voiceoverStartSec === 'number' && Number.isFinite(voiceoverStartSec)
+      ? Math.max(0, voiceoverStartSec)
+      : null;
+  const effectiveVoStart =
+    firstWordStart !== null && explicitVoStart !== null
+      ? Math.max(firstWordStart, explicitVoStart)
+      : firstWordStart ?? explicitVoStart;
+
+  // Jangan tampilkan subtitle sebelum suara voiceover benar-benar mulai berjalan.
+  if (effectiveVoStart !== null && timeSec < effectiveVoStart - 0.005) {
+    return null;
+  }
+
+  const isVoiceoverSynced = wordByWordActive || hasWordTimings;
+  const activeWordColor = sub.activeWordColor || DEFAULT_SUBTITLE_ACTIVE_WORD_COLOR;
+  const effectiveDuration = Math.max(0.2, Number.isFinite(sceneDurationSec) ? sceneDurationSec : 0);
+
   let text = (sub.text ?? '').trim();
+  let activeWordIndex = -1;
+
   if (sub.timelineMode === 'manual' && Array.isArray(sub.cues) && sub.cues.length > 0) {
-    // Hormati waktu mulai & selesai setiap cue: hanya tampilkan cue yang
-    // cakupan waktunya memuat timeSec. Di luar semua cue (termasuk celah
-    // antar cue dan setelah cue terakhir) tidak ditampilkan.
     const sorted = [...sub.cues].sort((a, b) => a.start - b.start);
     const activeCue = sorted.find(
       (c) => timeSec >= c.start && timeSec < c.end
     );
     if (activeCue) {
-      text = activeCue.text;
+      text = activeCue.text.trim();
+      if (isVoiceoverSynced && text) {
+        const cueWords = text.split(/\s+/).filter(Boolean);
+        const cueStart = Math.max(0, activeCue.start);
+        const cueEnd = Math.max(cueStart + 0.05, activeCue.end);
+        const slots = resolveWordTimingsForWords(cueWords, validWordTimings, cueStart, cueEnd, {
+          start: cueStart,
+          end: cueEnd,
+        });
+        if (activeCue === sorted[0] && slots.length > 0 && timeSec < slots[0].start - 0.005) {
+          return null;
+        }
+        const pausedWord = findPauseLastWord(slots, timeSec, cueEnd);
+        if (pausedWord) {
+          text = pausedWord;
+          activeWordIndex = wordByWordActive ? 0 : -1;
+        } else if (wordByWordActive) {
+          activeWordIndex = findActiveWordIndex(slots, timeSec, cueStart, cueEnd);
+        }
+      }
+    } else if (isVoiceoverSynced) {
+      // Saat voiceover jeda (celah antar cue atau setelah cue terakhir), tampilkan hanya
+      // kata terakhir yang diucapkan sebelum jeda.
+      let prevCue: (typeof sorted)[number] | null = null;
+      for (const c of sorted) {
+        if (c.end <= timeSec) prevCue = c;
+      }
+      if (prevCue) {
+        text = getLastWordBeforePauseFromCues(prevCue.text, timeSec, wordTimings);
+        activeWordIndex = wordByWordActive && text ? 0 : -1;
+      } else {
+        text = '';
+      }
     } else {
       text = '';
+    }
+  } else {
+    const baseText = text || (isVoiceoverSynced ? (narrationText ?? '').trim() : '');
+    if (isVoiceoverSynced && baseText) {
+      const allWords = baseText.split(/\s+/).filter(Boolean);
+      const allSlots = resolveWordTimingsForWords(allWords, wordTimings, 0, effectiveDuration);
+      const pausedWord = findPauseLastWord(allSlots, timeSec, effectiveDuration);
+      if (pausedWord) {
+        text = pausedWord;
+        activeWordIndex = wordByWordActive ? 0 : -1;
+      } else if (wordByWordActive) {
+        const maxChunkWords =
+          sub.maxWordsPerLine && sub.maxWordsPerLine > 0
+            ? Math.max(1, Math.min(16, Math.floor(sub.maxWordsPerLine)))
+            : 0;
+
+        if (maxChunkWords > 0 && allWords.length > maxChunkWords) {
+          const chunks = buildSubtitleWordChunks(baseText, maxChunkWords);
+          let activeChunkIdx = chunks.length - 1;
+          for (let ci = 0; ci < chunks.length; ci++) {
+            const nextStart =
+              ci < chunks.length - 1
+                ? allSlots[chunks[ci + 1].start]?.start ?? effectiveDuration
+                : effectiveDuration + 1;
+            if (timeSec < nextStart) {
+              activeChunkIdx = ci;
+              break;
+            }
+          }
+          const activeChunk = chunks[activeChunkIdx];
+          const chunkWords = allWords.slice(activeChunk.start, activeChunk.end);
+          const chunkSlots = allSlots.slice(activeChunk.start, activeChunk.end);
+          const chunkWinStart = activeChunkIdx === 0 ? 0 : chunkSlots[0]?.start ?? 0;
+          const chunkWinEnd =
+            activeChunkIdx < chunks.length - 1
+              ? allSlots[chunks[activeChunkIdx + 1].start]?.start ?? effectiveDuration
+              : effectiveDuration;
+          text = chunkWords.join(' ');
+          activeWordIndex = findActiveWordIndex(chunkSlots, timeSec, chunkWinStart, chunkWinEnd);
+        } else {
+          text = baseText;
+          activeWordIndex = findActiveWordIndex(allSlots, timeSec, 0, effectiveDuration);
+        }
+      } else {
+        text = baseText;
+      }
+    } else {
+      text = baseText;
     }
   }
   // Fitur tag judul dihapus: subtitle hanya menampilkan teks dialognya.
@@ -276,6 +693,19 @@ export function layoutSubtitle(
         ? boxX + boxWidth - padX
         : boxX + padX;
 
+  let lineTokens: SubtitleWordToken[][] | undefined;
+  if (wordByWordActive && lines.length > 0) {
+    let globalWordCursor = 0;
+    lineTokens = lines.map((line) => {
+      const lineWords = line.trim().split(/\s+/).filter(Boolean);
+      return lineWords.map((w) => {
+        const isActive = globalWordCursor === activeWordIndex;
+        globalWordCursor += 1;
+        return { text: w, isActive };
+      });
+    });
+  }
+
   return {
     fontPx,
     lineHeightPx,
@@ -302,6 +732,9 @@ export function layoutSubtitle(
     tagText,
     hasTag,
     lines,
+    lineTokens,
+    activeWordColor,
+    wordByWordActive,
   };
 }
 
@@ -385,13 +818,14 @@ export function drawSubtitleCanvas(
   timeSec = 0,
   sceneDurationSec = 0,
   narrationText?: string,
-  wordTimings?: Array<{ word: string; start: number; end: number }>
+  wordTimings?: Array<{ word: string; start: number; end: number }>,
+  voiceoverStartSec?: number
 ): void {
   const ctx = rawCtx as SubtitleCanvasContext;
   const layout = layoutSubtitle(sub, stage, (text, fontCss) => {
     ctx.font = fontCss;
     return ctx.measureText(text).width;
-  }, timeSec, sceneDurationSec, narrationText, wordTimings);
+  }, timeSec, sceneDurationSec, narrationText, wordTimings, voiceoverStartSec);
   if (!layout || !sub) return;
 
   ctx.save();
@@ -435,9 +869,37 @@ export function drawSubtitleCanvas(
   }
 
   ctx.font = layout.fontCss;
-  ctx.fillStyle = sub.textColor || '#F1F5F9';
+  const baseColor = sub.textColor || '#F1F5F9';
+  const highlightColor = layout.activeWordColor || DEFAULT_SUBTITLE_ACTIVE_WORD_COLOR;
   layout.lines.forEach((line, index) => {
-    ctx.fillText(line, layout.textAnchorX, contentTop + layout.lineHeightPx * (index + 0.5));
+    const y = contentTop + layout.lineHeightPx * (index + 0.5);
+    const tokens = layout.wordByWordActive ? layout.lineTokens?.[index] : undefined;
+    if (!tokens || tokens.length === 0) {
+      ctx.fillStyle = baseColor;
+      ctx.fillText(line, layout.textAnchorX, y);
+      return;
+    }
+
+    const totalWidth = ctx.measureText(line).width;
+    const startX =
+      layout.textAlign === 'center'
+        ? layout.textAnchorX - totalWidth / 2
+        : layout.textAlign === 'right'
+          ? layout.textAnchorX - totalWidth
+          : layout.textAnchorX;
+
+    const prevAlign = ctx.textAlign;
+    ctx.textAlign = 'left';
+    let spokenPrefix = '';
+    for (let ti = 0; ti < tokens.length; ti++) {
+      const tok = tokens[ti];
+      const prefixWithSpace = ti > 0 ? `${spokenPrefix} ` : '';
+      const wordX = startX + (prefixWithSpace ? ctx.measureText(prefixWithSpace).width : 0);
+      ctx.fillStyle = tok.isActive ? highlightColor : baseColor;
+      ctx.fillText(tok.text, wordX, y);
+      spokenPrefix = prefixWithSpace + tok.text;
+    }
+    ctx.textAlign = prevAlign;
   });
 
   ctx.restore();

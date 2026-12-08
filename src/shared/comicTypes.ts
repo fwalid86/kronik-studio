@@ -110,6 +110,8 @@ export interface SceneLayer {
   imageSrc: string;
   /** Grup objek adegan tempat layer ini bergabung (opsional). */
   groupId?: string | null;
+  /** ID pecahan subtitle yang menjadi jangkar waktu tampil objek ini (opsional). */
+  cueId?: string | null;
   mediaType?: LayerMediaType;
   visible: boolean;
   /** Waktu tampil (detik) dalam adegan. Default 0. */
@@ -136,6 +138,8 @@ export interface TitleConfig {
   keyframes?: LayerKeyframe[];
   /** Waktu tampil (detik) dalam adegan. Default 0. */
   visibleFromSec?: number;
+  /** ID pecahan subtitle yang menjadi jangkar waktu tampil teks ini (opsional). */
+  cueId?: string | null;
   /** Waktu akhir tampil (detik). null/undefined = sampai akhir adegan. */
   visibleToSec?: number | null;
   /** Transisi masuk & keluar saat teks mulai/selesai tampil. */
@@ -181,6 +185,8 @@ export interface SceneGroup {
   id: string;
   name: string;
   collapsed?: boolean;
+  /** ID pecahan subtitle yang menjadi jangkar waktu grup template ini (opsional). */
+  cueId?: string | null;
 }
 
 /** Patokan waktu di dalam satu adegan (penanda momentum/shot atau potongan subtitle). */
@@ -209,6 +215,8 @@ export interface SceneShotPlan {
   transitionOut?: string;
   /** ID objek gambar placeholder milik shot ini (dibuat sekali, tidak dibuat ulang bila dihapus). */
   placeholderLayerId?: string;
+  /** Daftar ID pecahan subtitle/narasi yang tercakup dalam shot ini (1 shot bisa >= 1 pecahan). */
+  cueIds?: string[];
 }
 
 export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
@@ -243,6 +251,8 @@ export interface SceneShapeOverlay {
   keyframes?: LayerKeyframe[];
   visibleFromSec?: number;
   visibleToSec?: number | null;
+  /** ID pecahan subtitle yang menjadi jangkar waktu tampil bentuk ini (opsional). */
+  cueId?: string | null;
   transitionIn?: ObjectTransitionConfig;
   transitionOut?: ObjectTransitionConfig;
 }
@@ -261,6 +271,7 @@ export interface SubtitleConfig {
   titleFontFamily?: 'serif' | 'sans' | 'mono';
   wordByWord?: boolean;
   maxWordsPerLine?: number;
+  activeWordColor?: string;
   timelineMode?: 'auto' | 'manual';
   cues?: Array<{ id: string; start: number; end: number; text: string }>;
   fontFamily: 'serif' | 'sans' | 'mono';
@@ -310,6 +321,8 @@ export interface SceneAudioObject {
   fadeOutSec: number;
   loop: boolean;
   muted: boolean;
+  /** ID pecahan subtitle tempat suara ini disematkan (opsional). */
+  cueId?: string | null;
 }
 
 export interface ComicScene {

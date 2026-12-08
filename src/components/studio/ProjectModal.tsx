@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, Copy, FileText, FolderOpen, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Bookmark, Copy, FileText, FolderOpen, Loader2, Plus, Save, Search, Sparkles, Trash2, X } from 'lucide-react';
 import type { AspectRatioMode, ComicProject, ProviderStatus } from '../../shared/comicTypes';
 import {
   deleteTemplateOnServer,
@@ -24,7 +24,7 @@ interface ProjectModalProps {
   /** Bagian yang langsung disorot saat dialog dibuka. */
   initialSection?: 'list' | 'create';
   onClose: () => void;
-  onSelectProject: (id: string) => void;
+  onSelectProject: (id: string) => Promise<void> | void;
   onCreateBlankProject: (title: string, aspectRatio: AspectRatioMode) => Promise<void>;
   onCreateTemplateProject: (
     templateId: string,
@@ -73,8 +73,10 @@ export function ProjectModal({
   const [narrationText, setNarrationText] = useState('');
   const [narrationAutoTts, setNarrationAutoTts] = useState(true);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [busyPercent, setBusyPercent] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [templates, setTemplates] = useState<SavedTemplate[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [templateBusy, setTemplateBusy] = useState(false);
 
@@ -84,10 +86,13 @@ export function ProjectModal({
   }, [isOpen]);
 
   const refreshTemplates = async () => {
+    setTemplatesLoading(true);
     try {
       setTemplates(await fetchTemplates());
     } catch {
       // daftar template bersifat opsional
+    } finally {
+      setTemplatesLoading(false);
     }
   };
 
@@ -98,6 +103,8 @@ export function ProjectModal({
   const handleSaveTemplate = async () => {
     if (!activeProject) return;
     setTemplateBusy(true);
+    setBusyMsg('Menyimpan proyek aktif sebagai template...');
+    setBusyPercent(40);
     setErrorMsg(null);
     try {
       await saveProjectAsTemplate(
@@ -105,31 +112,42 @@ export function ProjectModal({
         activeProject
       );
       setTemplateName('');
+      setBusyPercent(85);
       await refreshTemplates();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan template.');
     } finally {
       setTemplateBusy(false);
+      setBusyMsg(null);
+      setBusyPercent(null);
     }
   };
 
   const handleUseTemplate = async (templateId: string) => {
     if (!onApplyTemplateProject) return;
     setTemplateBusy(true);
+    setBusyMsg('Memuat & menerapkan template proyek...');
+    setBusyPercent(40);
     setErrorMsg(null);
     try {
       const project = await fetchTemplateProject(templateId);
+      setBusyPercent(75);
       await onApplyTemplateProject(project);
+      setBusyPercent(100);
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal memakai template.');
     } finally {
       setTemplateBusy(false);
+      setBusyMsg(null);
+      setBusyPercent(null);
     }
   };
 
   const handleDeleteTemplate = async (templateId: string) => {
     setTemplateBusy(true);
+    setBusyMsg('Menghapus template...');
+    setBusyPercent(null);
     setErrorMsg(null);
     try {
       await deleteTemplateOnServer(templateId);
@@ -138,6 +156,7 @@ export function ProjectModal({
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus template.');
     } finally {
       setTemplateBusy(false);
+      setBusyMsg(null);
     }
   };
 
@@ -246,8 +265,28 @@ export function ProjectModal({
         </div>
 
         {busyMsg && (
-          <div className="mb-4 rounded border border-indigo-700/50 bg-indigo-950/60 px-4 py-2.5 text-xs text-indigo-200">
-            {busyMsg}
+          <div className="mb-4 rounded-md border border-indigo-700/50 bg-indigo-950/60 px-4 py-2.5 text-xs text-indigo-200">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-300" />
+                <span className="truncate">{busyMsg}</span>
+              </div>
+              {typeof busyPercent === 'number' && (
+                <span className="shrink-0 font-mono text-[11px] text-indigo-300 tabular-nums">
+                  {Math.round(busyPercent)}%
+                </span>
+              )}
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-950/90">
+              {typeof busyPercent === 'number' ? (
+                <div
+                  className="h-full rounded-full bg-[#6366F1] transition-all duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+                />
+              ) : (
+                <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
+              )}
+            </div>
           </div>
         )}
         {errorMsg && (
@@ -304,11 +343,25 @@ export function ProjectModal({
                     <div className="flex items-start justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          onSelectProject(p.id);
-                          onClose();
+                        disabled={Boolean(busyMsg)}
+                        onClick={async () => {
+                          setErrorMsg(null);
+                          setBusyMsg(`Memuat proyek "${p.title}"...`);
+                          setBusyPercent(45);
+                          try {
+                            await onSelectProject(p.id);
+                            setBusyPercent(100);
+                            onClose();
+                          } catch (err) {
+                            setErrorMsg(
+                              err instanceof Error ? err.message : 'Gagal memuat proyek.'
+                            );
+                          } finally {
+                            setBusyMsg(null);
+                            setBusyPercent(null);
+                          }
                         }}
-                        className="min-w-0 flex-1 text-left"
+                        className="min-w-0 flex-1 text-left disabled:opacity-60"
                       >
                         <p className="truncate font-serif text-lg font-semibold text-slate-100">
                           {p.title}
@@ -321,34 +374,68 @@ export function ProjectModal({
                       <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => {
-                            onSelectProject(p.id);
-                            onClose();
+                          disabled={Boolean(busyMsg)}
+                          onClick={async () => {
+                            setErrorMsg(null);
+                            setBusyMsg(`Memuat proyek "${p.title}"...`);
+                            setBusyPercent(45);
+                            try {
+                              await onSelectProject(p.id);
+                              setBusyPercent(100);
+                              onClose();
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error ? err.message : 'Gagal memuat proyek.'
+                              );
+                            } finally {
+                              setBusyMsg(null);
+                              setBusyPercent(null);
+                            }
                           }}
                           title="Buka proyek"
-                          className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-700"
+                          className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-700 disabled:opacity-40"
                         >
                           <FolderOpen className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => void onDuplicateProject(p)}
+                          disabled={Boolean(busyMsg)}
+                          onClick={async () => {
+                            setErrorMsg(null);
+                            setBusyMsg(`Menggandakan proyek "${p.title}"...`);
+                            setBusyPercent(50);
+                            try {
+                              await onDuplicateProject(p);
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error ? err.message : 'Gagal menggandakan proyek.'
+                              );
+                            } finally {
+                              setBusyMsg(null);
+                              setBusyPercent(null);
+                            }
+                          }}
                           title="Duplikat proyek"
-                          className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-700"
+                          className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-700 disabled:opacity-40"
                         >
                           <Copy className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
-                          disabled={projects.length <= 1}
+                          disabled={projects.length <= 1 || Boolean(busyMsg)}
                           onClick={async () => {
                             setErrorMsg(null);
+                            setBusyMsg(`Menghapus proyek "${p.title}"...`);
+                            setBusyPercent(50);
                             try {
                               await onDeleteProject(p.id);
                             } catch (err) {
                               setErrorMsg(
                                 err instanceof Error ? err.message : 'Gagal menghapus proyek.'
                               );
+                            } finally {
+                              setBusyMsg(null);
+                              setBusyPercent(null);
                             }
                           }}
                           title="Hapus proyek"
@@ -485,7 +572,12 @@ export function ProjectModal({
               <p className="text-[10px] text-slate-500">
                 Menyimpan struktur adegan, grading, transisi, dan gaya subtitle proyek aktif.
               </p>
-              {templates.length === 0 ? (
+              {templatesLoading ? (
+                <div className="flex items-center justify-center gap-2 rounded border border-slate-800 bg-slate-900/40 px-3 py-3 text-[11px] text-slate-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                  <span>Memuat daftar template...</span>
+                </div>
+              ) : templates.length === 0 ? (
                 <p className="rounded border border-dashed border-slate-800 px-3 py-3 text-center text-[11px] text-slate-500">
                   Belum ada template pribadi.
                 </p>

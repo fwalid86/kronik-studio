@@ -166,6 +166,9 @@ function normalizeSubtitle(raw: any, sceneIndex: number): SubtitleConfig {
     borderEnabled: typeof s.borderEnabled === 'boolean' ? s.borderEnabled : undefined,
     borderOpacity: asNum(s.borderOpacity, 0.16),
     borderRadius: asNum(s.borderRadius, 6),
+    wordByWord: typeof s.wordByWord === 'boolean' ? s.wordByWord : false,
+    maxWordsPerLine: asNum(s.maxWordsPerLine, 0),
+    activeWordColor: typeof s.activeWordColor === 'string' ? s.activeWordColor : '#FACC15',
   };
 }
 

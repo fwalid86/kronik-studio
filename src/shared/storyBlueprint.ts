@@ -35,6 +35,7 @@ export interface BlueprintShot {
   camera_movement?: string;
   transition_out?: string;
   subtitles?: BlueprintSubtitleLine[];
+  cue_indexes?: number[];
 }
 
 export interface BlueprintScene {
@@ -46,6 +47,7 @@ export interface BlueprintScene {
   purpose?: string;
   atmosphere?: string;
   transition?: string;
+  subtitle_cues?: BlueprintSubtitleLine[];
   shots?: BlueprintShot[];
 }
 
@@ -77,6 +79,7 @@ interface DraftCue {
   start: number;
   end: number;
   text: string;
+  shotIdx: number;
 }
 
 const VISUAL_TYPE_LABELS: Record<string, string> = {
@@ -542,6 +545,7 @@ function buildScene(
       cameraMovement: cleanText(rawShot.camera_movement) || undefined,
       transitionOut: cleanText(rawShot.transition_out) || undefined,
       placeholderLayerId: `layer-shot-${index + 1}-${i + 1}`,
+      cueIds: [],
     });
 
     const isFirstShot = i === 0;
@@ -578,40 +582,75 @@ function buildScene(
     }
 
     const lines = Array.isArray(rawShot.subtitles) ? rawShot.subtitles : [];
+    let pushedForShot = 0;
     for (const line of lines) {
       const text = cleanText(line?.text);
       const lineStart = parseTimecode(line?.start);
       const lineEnd = parseTimecode(line?.end);
       if (!text || lineStart === null || lineEnd === null) continue;
-      pushDraftCue(draftCues, lineStart - sceneStart, lineEnd - sceneStart, text, duration);
+      if (pushDraftCue(draftCues, lineStart - sceneStart, lineEnd - sceneStart, text, duration, i)) {
+        pushedForShot += 1;
+      }
+    }
+
+    // Jika shot tidak mencantumkan subtitles[] dan scene tidak punya subtitle_cues tingkat adegan,
+    // pecah narasi shot menjadi cue pendek otomatis agar tetap terhubung 1 shot -> 1/N pecahan.
+    if (pushedForShot === 0 && !Array.isArray(rawScene.subtitle_cues)) {
+      const shotNar = cleanText(rawShot.narration);
+      if (shotNar) {
+        const words = shotNar.split(/\s+/).filter(Boolean);
+        const chunks = chunkWords(words, maxWords);
+        const span = Math.max(MIN_CUE_DURATION_SEC, round2(localEnd) - round2(localStart));
+        let time = round2(localStart);
+        for (const chunk of chunks) {
+          const share = chunk.length / Math.max(1, words.length);
+          const cueSpan = Math.max(MIN_CUE_DURATION_SEC, span * share);
+          pushDraftCue(draftCues, time, time + cueSpan, chunk.join(' '), duration, i);
+          time += cueSpan;
+        }
+      }
     }
   });
 
-  // Tanpa frasa subtitle eksplisit: potong narasi jadi cue pendek per shot.
-  if (draftCues.length === 0) {
-    for (const plan of plans) {
-      if (!plan.narration) continue;
-      const words = plan.narration.split(/\s+/).filter(Boolean);
-      if (words.length === 0) continue;
-      const chunks = chunkWords(words, maxWords);
-      const span = Math.max(MIN_CUE_DURATION_SEC, plan.endSec - plan.startSec);
-      let time = plan.startSec;
-      for (const chunk of chunks) {
-        const share = chunk.length / words.length;
-        const cueSpan = Math.max(MIN_CUE_DURATION_SEC, span * share);
-        pushDraftCue(draftCues, time, time + cueSpan, chunk.join(' '), duration);
-        time += cueSpan;
+  // Dukungan opsional bila AI memberi subtitle_cues di tingkat adegan + cue_indexes pada shot
+  if (draftCues.length === 0 && Array.isArray(rawScene.subtitle_cues)) {
+    rawScene.subtitle_cues.forEach((line, li) => {
+      const text = cleanText(line?.text);
+      const lineStart = parseTimecode(line?.start);
+      const lineEnd = parseTimecode(line?.end);
+      if (!text || lineStart === null || lineEnd === null) return;
+      const localMid = (lineStart - sceneStart + (lineEnd - sceneStart)) / 2;
+      let ownerShotIdx = shotsRaw.findIndex(
+        (rs) => Array.isArray(rs.cue_indexes) && rs.cue_indexes.includes(li)
+      );
+      if (ownerShotIdx < 0) {
+        ownerShotIdx = plans.findIndex((p) => localMid >= p.startSec - 0.04 && localMid <= p.endSec + 0.04);
       }
-    }
+      pushDraftCue(
+        draftCues,
+        lineStart - sceneStart,
+        lineEnd - sceneStart,
+        text,
+        duration,
+        Math.max(0, ownerShotIdx)
+      );
+    });
   }
 
   draftCues.sort((a, b) => a.start - b.start);
-  const cues = draftCues.map((cue, i) => ({
-    id: `cue-${index + 1}-${i + 1}`,
-    start: round2(cue.start),
-    end: round2(cue.end),
-    text: cue.text,
-  }));
+  const cues = draftCues.map((cue, i) => {
+    const cueId = `cue-${index + 1}-${i + 1}`;
+    const targetPlan = plans[cue.shotIdx];
+    if (targetPlan) {
+      targetPlan.cueIds = [...(targetPlan.cueIds || []), cueId];
+    }
+    return {
+      id: cueId,
+      start: round2(cue.start),
+      end: round2(cue.end),
+      text: cue.text,
+    };
+  });
 
   // Tambahkan patokan subtitle di titik mulai cue ke-2 dan seterusnya agar mode subtitle langsung siap diedit.
   cues.forEach((cue, ci) => {
@@ -687,6 +726,7 @@ function buildSubtitle(
     titleFontFamily: 'sans',
     wordByWord: false,
     maxWordsPerLine: maxWords,
+    activeWordColor: '#FACC15',
     timelineMode: 'manual',
     cues,
     fontFamily: fontStyle.includes('serif') ? 'serif' : fontStyle.includes('mono') ? 'mono' : 'sans',
@@ -790,7 +830,14 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function pushDraftCue(cues: DraftCue[], startSec: number, endSec: number, text: string, duration: number) {
+function pushDraftCue(
+  cues: DraftCue[],
+  startSec: number,
+  endSec: number,
+  text: string,
+  duration: number,
+  shotIdx: number
+): boolean {
   let start = clamp(startSec, 0, duration);
   let end = clamp(Math.max(endSec, startSec + MIN_CUE_DURATION_SEC), 0, duration);
   if (end - start < MIN_CUE_DURATION_SEC) {
@@ -801,8 +848,9 @@ function pushDraftCue(cues: DraftCue[], startSec: number, endSec: number, text: 
       end = duration;
     }
   }
-  if (end <= start) return;
-  cues.push({ start, end, text });
+  if (end <= start) return false;
+  cues.push({ start, end, text, shotIdx });
+  return true;
 }
 
 function visualTypeLabel(type: unknown): string {

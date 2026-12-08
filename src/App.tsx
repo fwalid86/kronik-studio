@@ -17,6 +17,7 @@ import {
   Frame,
   Grid3X3,
   HelpCircle,
+  Loader2,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -49,10 +50,12 @@ import type {
   LayerKeyframe,
   ObjectTransitionConfig,
   ProviderStatus,
+  SceneAudioObject,
   SceneGroup,
   SceneLayer,
   SceneMarker,
   SceneShapeOverlay,
+  SceneTextOverlay,
   SubtitleConfig,
   TitleConfig,
 } from './shared/comicTypes';
@@ -61,6 +64,7 @@ import { MASTER_AI_PROMPT } from './shared/masterPrompt';
 import {
   blueprintToProject,
   buildCameraKeyframesFromShots,
+  chunkWords,
   isShotPlaceholderSrc,
   isStoryBlueprint,
   normalizeAtmosphere,
@@ -114,6 +118,13 @@ import { ReviewExportPane } from './components/studio/ReviewExportPane';
 import { SubtitleWorkspacePane } from './components/studio/SubtitleWorkspacePane';
 import { PrepWorkspacePane } from './components/studio/PrepWorkspacePane';
 import { applyVisualToScene } from './utils/prepChecklist';
+import {
+  buildCuesFromTextByWords,
+  buildSentenceCuesFromText,
+  rebuildShotsFromCueGroups,
+  rebuildSubtitleMarkers,
+  type SubtitleCueItem,
+} from './utils/subtitleWorkspaceHelpers';
 
 const PANEL_STORAGE_KEY = 'kronik-studio:panels';
 const PANE_WIDTHS_STORAGE_KEY = 'kronik-studio:pane-widths';
@@ -286,7 +297,28 @@ export default function App() {
   playbackRateRef.current = playbackRate;
   const [globalTimeSec, setGlobalTimeSec] = useState(0);
 
-  const [busyMessage, setBusyMessage] = useState<string | null>(null);
+  const [busyState, setBusyState] = useState<{
+    message: string;
+    percent?: number | null;
+    current?: number;
+    total?: number;
+  } | null>(null);
+  const busyMessage = busyState?.message ?? null;
+  const busyPercent = busyState?.percent ?? null;
+  const setBusyMessage = useCallback(
+    (msg: string | null) => setBusyState(msg ? { message: msg } : null),
+    []
+  );
+  const [initialLoadState, setInitialLoadState] = useState<{
+    loading: boolean;
+    percent: number;
+    message: string;
+  }>({
+    loading: true,
+    percent: 15,
+    message: 'Menghubungkan ke server studio...',
+  });
+  const [importBusy, setImportBusy] = useState(false);
   const [batchRunning, setBatchRunning] = useState(false);
   const batchCancelRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -314,6 +346,10 @@ export default function App() {
     sceneId: string;
     layerId?: string;
     shotId?: string;
+    cueId?: string;
+    cueStartSec?: number;
+    cueEndSec?: number;
+    audioOnly?: boolean;
   } | null>(null);
   const [stageZoom, setStageZoom] = useState<StageZoomOption>('fit');
   const [showGuides, setShowGuides] = useState(false);
@@ -351,6 +387,8 @@ export default function App() {
   const [timelineFullscreen, setTimelineFullscreen] = useState(false);
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [layoutMode, setLayoutMode] = useState<StudioLayoutMode>(readLayoutMode);
+  const layoutModeRef = useRef(layoutMode);
+  layoutModeRef.current = layoutMode;
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspacePresetId>(() =>
     readInitialWorkspace(readLayoutMode())
   );
@@ -423,12 +461,31 @@ export default function App() {
   // Load projects and provider status from Node.js server
   useEffect(() => {
     void (async () => {
+      setInitialLoadState({
+        loading: true,
+        percent: 20,
+        message: 'Memuat katalog AI, suara & proyek tersimpan...',
+      });
       try {
-        const [loadedProjects, catalog] = await Promise.all([
-          fetchAllProjects(),
-          fetchProviderCatalog(),
-        ]);
-        setProviders(catalog);
+        const catalogPromise = fetchProviderCatalog().then((catalog) => {
+          setProviders(catalog);
+          setInitialLoadState((prev) => ({
+            ...prev,
+            percent: Math.max(prev.percent, 55),
+            message: 'Memuat daftar proyek dari server...',
+          }));
+          return catalog;
+        });
+        const projectsPromise = fetchAllProjects().then((loaded) => {
+          setInitialLoadState((prev) => ({
+            ...prev,
+            percent: Math.max(prev.percent, 85),
+            message: 'Menyiapkan workspace & adegan proyek...',
+          }));
+          return loaded;
+        });
+
+        const [loadedProjects] = await Promise.all([projectsPromise, catalogPromise]);
         if (loadedProjects.length > 0) {
           // Proyek lama bisa belum punya ttsProvider/ttsVoice; isi default agar
           // pilihan karakter suara tidak kosong di panel Narasi.
@@ -440,10 +497,19 @@ export default function App() {
           setProjects(normalizedProjects);
           setActiveProjectId(normalizedProjects[0].id);
         }
+        setInitialLoadState({
+          loading: true,
+          percent: 100,
+          message: 'Studio siap',
+        });
       } catch (err) {
         setErrorMessage(
           err instanceof Error ? err.message : 'Gagal memuat proyek dari server.'
         );
+      } finally {
+        window.setTimeout(() => {
+          setInitialLoadState((prev) => ({ ...prev, loading: false }));
+        }, 160);
       }
     })();
   }, []);
@@ -685,6 +751,8 @@ export default function App() {
 
   const importProjectFromText = useCallback(
     async (text: string) => {
+      setImportBusy(true);
+      setBusyState({ message: 'Memproses & mengimpor proyek JSON...', percent: 25 });
       try {
         const parsed = JSON.parse(text);
         // Naskah produksi (scenes[].shots) diubah dulu jadi proyek Kronik Studio.
@@ -760,6 +828,8 @@ export default function App() {
                 timelineMode: sub.timelineMode === 'manual' ? 'manual' : 'auto',
                 wordByWord: typeof sub.wordByWord === 'boolean' ? sub.wordByWord : false,
                 maxWordsPerLine: asNum(sub.maxWordsPerLine, 0),
+                activeWordColor:
+                  typeof sub.activeWordColor === 'string' ? sub.activeWordColor : '#FACC15',
               },
               titleCard: {
                 enabled: false,
@@ -889,8 +959,10 @@ export default function App() {
           setImportModalOpen(false);
           setImportText('');
           // Proyek impor harus langsung tersimpan, bukan hanya ada di state lokal.
+          setBusyState({ message: 'Menyimpan proyek impor ke server...', percent: 75 });
           try {
             await saveProjectOnServer(imported);
+            setBusyState({ message: 'Proyek berhasil diimpor', percent: 100 });
             setErrorMessage(null);
           } catch (saveErr) {
             setErrorMessage(
@@ -904,6 +976,9 @@ export default function App() {
         setErrorMessage('Format JSON tidak dikenali. Gunakan export proyek atau actions.');
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Gagal membaca JSON.');
+      } finally {
+        setImportBusy(false);
+        setBusyState(null);
       }
     },
     []
@@ -1318,6 +1393,9 @@ export default function App() {
       return;
     }
 
+    const isPrepWorkspaceActive = () =>
+      activeWorkspaceRef.current === 'prep' && layoutModeRef.current === 'default';
+
     const curSpan = activeSpanRef.current;
     let startPos = globalTimeRef.current;
     if (loopModeRef.current === 'scene' && curSpan) {
@@ -1330,14 +1408,12 @@ export default function App() {
       startPos = 0;
       globalTimeRef.current = 0;
       setGlobalTimeSec(0);
-      setActiveSceneIndex(0);
+      if (!isPrepWorkspaceActive()) {
+        setActiveSceneIndex(0);
+      }
     }
 
-    void gaplessAudio.startFromTimelinePosition(
-      activeProject,
-      startPos,
-      playbackRateRef.current
-    );
+    let cancelled = false;
     lastTickRef.current = performance.now();
     lastUiSyncRef.current = 0;
 
@@ -1349,6 +1425,7 @@ export default function App() {
     };
 
     const tick = (now: number) => {
+      if (cancelled) return;
       const dt = Math.min(0.1, (now - lastTickRef.current) / 1000);
       lastTickRef.current = now;
       const nextT = globalTimeRef.current + dt * playbackRateRef.current;
@@ -1376,7 +1453,9 @@ export default function App() {
         if (loopModeRef.current === 'all') {
           globalTimeRef.current = 0;
           syncUi(0, true);
-          setActiveSceneIndex(0);
+          if (!isPrepWorkspaceActive()) {
+            setActiveSceneIndex(0);
+          }
           void gaplessAudio.startFromTimelinePosition(
             activeProject,
             0,
@@ -1395,7 +1474,11 @@ export default function App() {
       globalTimeRef.current = nextT;
       syncUi(nextT);
       const foundSpan = spans.find((sp) => nextT >= sp.startSec && nextT < sp.endSec);
-      if (foundSpan && foundSpan.sceneIndex !== activeSceneIndexRef.current) {
+      if (
+        !isPrepWorkspaceActive() &&
+        foundSpan &&
+        foundSpan.sceneIndex !== activeSceneIndexRef.current
+      ) {
         setActiveSceneIndex(foundSpan.sceneIndex);
         syncUi(nextT, true);
       }
@@ -1403,9 +1486,23 @@ export default function App() {
       playLoopRef.current = requestAnimationFrame(tick);
     };
 
-    playLoopRef.current = requestAnimationFrame(tick);
+    const startClock = () => {
+      if (cancelled) return;
+      lastTickRef.current = performance.now();
+      playLoopRef.current = requestAnimationFrame(tick);
+    };
+
+    gaplessAudio
+      .startFromTimelinePosition(
+        activeProject,
+        startPos,
+        playbackRateRef.current
+      )
+      .then(startClock)
+      .catch(startClock);
 
     return () => {
+      cancelled = true;
       cancelAnimationFrame(playLoopRef.current);
     };
   }, [isPlaying, activeProject, spans, totalDurationSec]);
@@ -1692,9 +1789,11 @@ export default function App() {
   const handleUploadBackgroundImage = async (file: File) => {
     if (!activeScene) return;
     setErrorMessage(null);
-    setBusyMessage('Mengunggah media latar adegan...');
+    setBusyState({ message: `Mengunggah media latar (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(activeProject.id, file);
+      const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah media latar (${file.name})...`, percent: pct });
+      });
       const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Latar Komik';
       const existingBg = activeScene.layers.find(
         (l) =>
@@ -1741,33 +1840,50 @@ export default function App() {
         err instanceof Error ? err.message : 'Gagal mengunggah media latar adegan.'
       );
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
   const handleReplaceLayerImage = async (layerId: string, file: File) => {
     if (!activeScene) return;
     setErrorMessage(null);
-    setBusyMessage('Mengganti media layer...');
+    setBusyState({ message: `Mengganti media layer (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(activeProject.id, file);
+      const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+        setBusyState({ message: `Mengganti media layer (${file.name})...`, percent: pct });
+      });
       const mediaType = isVideoSrc(res.url) || file.type.startsWith('video/') ? 'video' : 'image';
       handleUpdateLayer(layerId, { imageSrc: res.url, mediaType, visible: true });
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengganti media layer.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
   const handleUploadLayerImages = async (files: FileList) => {
     if (!activeScene) return;
+    const list = Array.from(files);
+    if (list.length === 0) return;
     setErrorMessage(null);
-    setBusyMessage(`Mengunggah ${files.length} objek gambar...`);
+    setBusyState({
+      message: `Mengunggah ${list.length} objek gambar...`,
+      percent: 0,
+      current: 0,
+      total: list.length,
+    });
     try {
       const uploadedLayers: SceneLayer[] = [];
-      for (const file of Array.from(files)) {
-        const res = await uploadProjectMedia(activeProject.id, file);
+      for (let i = 0; i < list.length; i++) {
+        const file = list[i];
+        const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+          setBusyState({
+            message: `Mengunggah objek (${i + 1}/${list.length}): ${file.name}`,
+            percent: Math.round((i * 100 + pct) / list.length),
+            current: i + 1,
+            total: list.length,
+          });
+        });
         const layerId = `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const isVid = isVideoSrc(res.url) || file.type.startsWith('video/');
         // Uploaded files default to object layers; main comic backgrounds stay cover
@@ -1791,7 +1907,7 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah gambar.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -1859,11 +1975,82 @@ export default function App() {
     const targetSceneId = assetPickerTarget?.sceneId ?? activeScene?.id;
     const targetLayerId = assetPickerTarget?.layerId;
     const targetShotId = assetPickerTarget?.shotId;
+    const targetCueId = assetPickerTarget?.cueId;
+    const cueStartSec = assetPickerTarget?.cueStartSec;
+    const cueEndSec = assetPickerTarget?.cueEndSec;
+    const audioOnly = Boolean(assetPickerTarget?.audioOnly);
     if (!targetSceneId) return;
 
     const lower = asset.filename.toLowerCase();
     const isAudio = /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(lower);
     const isVid = isVideoSrc(asset.url) || /\.(mp4|webm|mov|m4v)$/i.test(lower);
+    const cleanName = asset.filename.replace(/\.[^.]+$/, '') || 'Aset';
+
+    if (targetCueId && typeof cueStartSec === 'number' && typeof cueEndSec === 'number') {
+      if (audioOnly && !isAudio) {
+        setErrorMessage('Slot suara pecahan subtitle membutuhkan file audio.');
+        setAssetPickerTarget(null);
+        setAssetLibraryOpen(false);
+        return;
+      }
+      if (!audioOnly && isAudio) {
+        setErrorMessage('Slot visual pecahan subtitle membutuhkan file gambar atau video.');
+        setAssetPickerTarget(null);
+        setAssetLibraryOpen(false);
+        return;
+      }
+
+      const startSec = Math.round(Math.max(0, cueStartSec) * 100) / 100;
+      const endSec = Math.round(Math.max(startSec + 0.1, cueEndSec) * 100) / 100;
+
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) => {
+          if (sc.id !== targetSceneId) return sc;
+          if (audioOnly) {
+            const audioObj: SceneAudioObject = {
+              id: `audio-cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: cleanName,
+              src: asset.url,
+              kind: 'sfx',
+              volume: 1,
+              startSec,
+              durationSec: null,
+              fadeInSec: 0,
+              fadeOutSec: 0,
+              loop: false,
+              muted: false,
+              cueId: targetCueId,
+            };
+            return {
+              ...sc,
+              audioObjects: [...(sc.audioObjects || []), audioObj],
+            };
+          }
+          const layerId = `layer-cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const newLayer = createDefaultLayer(
+            layerId,
+            cleanName,
+            asset.url,
+            'contain',
+            'none',
+            'object'
+          );
+          newLayer.mediaType = isVid ? 'video' : 'image';
+          newLayer.visibleFromSec = startSec;
+          newLayer.visibleToSec = endSec;
+          newLayer.cueId = targetCueId;
+          return {
+            ...sc,
+            layers: [...sc.layers, newLayer],
+          };
+        }),
+      }));
+
+      setAssetPickerTarget(null);
+      setAssetLibraryOpen(false);
+      return;
+    }
 
     if (isAudio && (targetShotId || targetLayerId)) {
       setErrorMessage('Slot visual shot membutuhkan file gambar atau video, bukan audio.');
@@ -3778,9 +3965,11 @@ export default function App() {
   const handleAddAudioObject = async (file: File, kind: 'narration' | 'sfx' | 'music' | 'ambience' = 'sfx') => {
     if (!activeScene) return;
     setErrorMessage(null);
-    setBusyMessage('Mengunggah audio...');
+    setBusyState({ message: `Mengunggah audio (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(activeProject.id, file);
+      const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah audio (${file.name})...`, percent: pct });
+      });
       const obj = {
         id: `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         name: file.name.replace(/\.[^.]+$/, '') || 'Audio',
@@ -3803,7 +3992,7 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah audio.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -4122,6 +4311,7 @@ export default function App() {
       titleFontSize: src.titleFontSize,
       wordByWord: src.wordByWord,
       maxWordsPerLine: src.maxWordsPerLine,
+      activeWordColor: src.activeWordColor,
       fontFamily: src.fontFamily,
       textAlign: src.textAlign,
       textColor: src.textColor,
@@ -4528,7 +4718,12 @@ export default function App() {
       for (let i = 0; i < targets.length; i++) {
         if (batchCancelRef.current) break;
         const target = targets[i];
-        setBusyMessage(`Membuat suara TTS (${i + 1}/${targets.length}): ${target.title}...`);
+        setBusyState({
+          message: `Membuat suara TTS (${i + 1}/${targets.length}): ${target.title}...`,
+          percent: Math.round((i / targets.length) * 100),
+          current: i + 1,
+          total: targets.length,
+        });
         try {
           const latestProj = activeProjectRef.current ?? projNow;
           const res = await generateTtsOnServer({
@@ -4568,6 +4763,12 @@ export default function App() {
         } catch {
           failCount += 1;
         }
+        setBusyState({
+          message: `Membuat suara TTS (${i + 1}/${targets.length}): ${target.title}...`,
+          percent: Math.round(((i + 1) / targets.length) * 100),
+          current: i + 1,
+          total: targets.length,
+        });
       }
       if (failCount > 0) {
         setErrorMessage(
@@ -4576,7 +4777,7 @@ export default function App() {
       }
     } finally {
       setBatchRunning(false);
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -4634,11 +4835,15 @@ export default function App() {
       for (let i = 0; i < tasks.length; i++) {
         if (batchCancelRef.current) break;
         const task = tasks[i];
-        setBusyMessage(
-          mode === 'free-stock'
-            ? `Mencari foto gratis (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
-            : `Membuat visual AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
-        );
+        setBusyState({
+          message:
+            mode === 'free-stock'
+              ? `Mencari foto gratis (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
+              : `Membuat visual AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
+          percent: Math.round((i / tasks.length) * 100),
+          current: i + 1,
+          total: tasks.length,
+        });
         const latestProj = activeProjectRef.current ?? projNow;
         let imageUrl = '';
         if (mode === 'free-stock') {
@@ -4719,6 +4924,15 @@ export default function App() {
           }),
         }));
         doneCount += 1;
+        setBusyState({
+          message:
+            mode === 'free-stock'
+              ? `Mencari foto gratis (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
+              : `Membuat visual AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
+          percent: Math.round(((i + 1) / tasks.length) * 100),
+          current: i + 1,
+          total: tasks.length,
+        });
 
         if (mode === 'ai' && i < tasks.length - 1 && !batchCancelRef.current) {
           await new Promise((r) => setTimeout(r, 900));
@@ -4732,7 +4946,7 @@ export default function App() {
       }
     } finally {
       setBatchRunning(false);
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -4746,9 +4960,11 @@ export default function App() {
     const targetScene = projNow?.scenes.find((s) => s.id === sceneId);
     if (!projNow || !targetScene) return;
     setErrorMessage(null);
-    setBusyMessage('Mengunggah voice over adegan...');
+    setBusyState({ message: `Mengunggah voice over (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(projNow.id, file);
+      const res = await uploadProjectMedia(projNow.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah voice over (${file.name})...`, percent: pct });
+      });
       const nextDuration = projNow.audioSettings.autoFitSceneDuration
         ? Math.max(targetScene.durationSec, Math.ceil((res.durationSec + 0.45) * 10) / 10)
         : targetScene.durationSec;
@@ -4777,7 +4993,7 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah VO.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -4800,9 +5016,11 @@ export default function App() {
     const targetScene = projNow?.scenes.find((s) => s.id === sceneId);
     if (!projNow || !targetScene) return;
     setErrorMessage(null);
-    setBusyMessage('Mengunggah media visual adegan...');
+    setBusyState({ message: `Mengunggah media visual (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(projNow.id, file);
+      const res = await uploadProjectMedia(projNow.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah media visual (${file.name})...`, percent: pct });
+      });
       const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Visual Adegan';
       const mediaType =
         isVideoSrc(res.url) ||
@@ -4828,9 +5046,185 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah visual.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
+
+  const handleUploadCueVisualObject = async (
+    sceneId: string,
+    file: File,
+    cueId: string,
+    cueStartSec: number,
+    cueEndSec: number
+  ) => {
+    const projNow = activeProjectRef.current;
+    const targetScene = projNow?.scenes.find((s) => s.id === sceneId);
+    if (!projNow || !targetScene) return;
+    setErrorMessage(null);
+    setBusyState({ message: `Mengunggah objek pecahan subtitle (${file.name})...`, percent: 0 });
+    try {
+      const res = await uploadProjectMedia(projNow.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah objek pecahan subtitle (${file.name})...`, percent: pct });
+      });
+      const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Objek Subtitle';
+      const mediaType =
+        isVideoSrc(res.url) ||
+        file.type.startsWith('video/') ||
+        /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name)
+          ? 'video'
+          : 'image';
+      const startSec = Math.round(Math.max(0, cueStartSec) * 100) / 100;
+      const endSec = Math.round(Math.max(startSec + 0.1, cueEndSec) * 100) / 100;
+      const layerId = `layer-cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const layer = createDefaultLayer(layerId, cleanName, res.url, 'contain', 'none', 'object');
+      layer.mediaType = mediaType;
+      layer.visibleFromSec = startSec;
+      layer.visibleToSec = endSec;
+      layer.cueId = cueId;
+
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) =>
+          sc.id === sceneId ? { ...sc, layers: [...sc.layers, layer] } : sc
+        ),
+      }));
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah objek visual.');
+    } finally {
+      setBusyState(null);
+    }
+  };
+
+  const handleUploadCueAudioObject = async (
+    sceneId: string,
+    file: File,
+    cueId: string,
+    cueStartSec: number
+  ) => {
+    const projNow = activeProjectRef.current;
+    const targetScene = projNow?.scenes.find((s) => s.id === sceneId);
+    if (!projNow || !targetScene) return;
+    setErrorMessage(null);
+    setBusyState({ message: `Mengunggah suara pecahan subtitle (${file.name})...`, percent: 0 });
+    try {
+      const res = await uploadProjectMedia(projNow.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah suara pecahan subtitle (${file.name})...`, percent: pct });
+      });
+      const startSec = Math.round(Math.max(0, cueStartSec) * 100) / 100;
+      const obj: SceneAudioObject = {
+        id: `audio-cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name.replace(/\.[^.]+$/, '') || 'Suara',
+        src: res.url,
+        kind: 'sfx',
+        volume: 1,
+        startSec,
+        durationSec: res.durationSec && res.durationSec > 0 ? Math.round(res.durationSec * 100) / 100 : null,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        loop: false,
+        muted: false,
+        cueId,
+      };
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) =>
+          sc.id === sceneId ? { ...sc, audioObjects: [...(sc.audioObjects || []), obj] } : sc
+        ),
+      }));
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah suara.');
+    } finally {
+      setBusyState(null);
+    }
+  };
+
+  const handleInsertObjectTemplateForCue = useCallback(
+    (sceneId: string, templateId: string, cueId: string, cueStartSec: number, cueEndSec: number) => {
+      const template = objectTemplates.find((t) => t.id === templateId);
+      if (!template) return;
+      const payload = template.payload;
+      const stamp = Date.now();
+      const rand = Math.random().toString(36).slice(2, 6);
+      const startSec = Math.round(Math.max(0, cueStartSec) * 100) / 100;
+      const endSec = Math.round(Math.max(startSec + 0.1, cueEndSec) * 100) / 100;
+
+      const usedGroupIds = new Set(
+        payload.objects.map((o) => o.data.groupId).filter((x): x is string => Boolean(x))
+      );
+      const groupMap = new Map<string, string>();
+      const newGroups = payload.groups
+        .filter((g) => usedGroupIds.has(g.id))
+        .map((g, i) => {
+          const id = `group-cue-${stamp}-${i}-${rand}`;
+          groupMap.set(g.id, id);
+          return { ...g, id, cueId };
+        });
+
+      const addedLayers: SceneLayer[] = [];
+      const addedTexts: SceneTextOverlay[] = [];
+      const addedShapes: SceneShapeOverlay[] = [];
+
+      payload.objects.forEach((obj, i) => {
+        const id = `${obj.kind}-cue-${stamp}-${i}-${rand}`;
+        const groupId = obj.data.groupId ? groupMap.get(obj.data.groupId) ?? null : null;
+        const clone = {
+          ...structuredClone(obj.data),
+          id,
+          groupId,
+          visibleFromSec: startSec,
+          visibleToSec: endSec,
+          cueId,
+        };
+        if (obj.kind === 'layer') addedLayers.push(clone);
+        else if (obj.kind === 'text') addedTexts.push(clone);
+        else addedShapes.push(clone);
+      });
+
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) =>
+          sc.id === sceneId
+            ? {
+                ...sc,
+                groups: [...(sc.groups || []), ...newGroups],
+                layers: [...sc.layers, ...addedLayers],
+                textOverlays: [...(sc.textOverlays || []), ...addedTexts],
+                shapes: [...(sc.shapes || []), ...addedShapes],
+              }
+            : sc
+        ),
+      }));
+    },
+    [objectTemplates, updateActiveProject]
+  );
+
+  const handleRemoveCueAttachment = useCallback(
+    (sceneId: string, kind: 'layer' | 'audio' | 'group', itemId: string) => {
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) => {
+          if (sc.id !== sceneId) return sc;
+          if (kind === 'layer') {
+            return { ...sc, layers: sc.layers.filter((l) => l.id !== itemId) };
+          }
+          if (kind === 'audio') {
+            return {
+              ...sc,
+              audioObjects: (sc.audioObjects || []).filter((a) => a.id !== itemId),
+            };
+          }
+          return {
+            ...sc,
+            groups: (sc.groups || []).filter((g) => g.id !== itemId),
+            layers: sc.layers.filter((l) => l.groupId !== itemId),
+            textOverlays: (sc.textOverlays || []).filter((t) => t.groupId !== itemId),
+            shapes: (sc.shapes || []).filter((sh) => sh.groupId !== itemId),
+          };
+        }),
+      }));
+    },
+    [updateActiveProject]
+  );
 
   const handleGenerateSceneVisualForScene = async (
     sceneId: string,
@@ -5019,9 +5413,11 @@ export default function App() {
 
   const handleUploadBgm = async (file: File) => {
     setErrorMessage(null);
-    setBusyMessage('Mengunggah musik latar...');
+    setBusyState({ message: `Mengunggah musik latar (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(activeProject.id, file);
+      const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah musik latar (${file.name})...`, percent: pct });
+      });
       updateActiveProject((proj) => ({
         ...proj,
         audioSettings: {
@@ -5035,15 +5431,17 @@ export default function App() {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah BGM.');
       return '';
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
   const handleUploadMasterVo = async (file: File) => {
     setErrorMessage(null);
-    setBusyMessage('Mengunggah master voice over...');
+    setBusyState({ message: `Mengunggah master voice over (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(activeProject.id, file);
+      const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah master voice over (${file.name})...`, percent: pct });
+      });
       updateActiveProject((proj) => ({
         ...proj,
         audioSettings: {
@@ -5057,7 +5455,7 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah VO master.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -5181,18 +5579,32 @@ export default function App() {
 
   const handleAddObjectInScene = async (sceneIdx: number, files: FileList) => {
     const target = activeProject.scenes[sceneIdx];
-    if (!target) return;
+    const list = Array.from(files);
+    if (!target || list.length === 0) return;
     setErrorMessage(null);
-    setBusyMessage(`Mengunggah ${files.length} objek gambar...`);
+    setBusyState({
+      message: `Mengunggah ${list.length} objek gambar...`,
+      percent: 0,
+      current: 0,
+      total: list.length,
+    });
     try {
       const uploadedLayers: SceneLayer[] = [];
-      for (const file of Array.from(files)) {
-        const res = await uploadProjectMedia(activeProject.id, file);
+      for (let i = 0; i < list.length; i++) {
+        const file = list[i];
+        const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+          setBusyState({
+            message: `Mengunggah objek (${i + 1}/${list.length}): ${file.name}`,
+            percent: Math.round((i * 100 + pct) / list.length),
+            current: i + 1,
+            total: list.length,
+          });
+        });
         const layerId = `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const isVid = isVideoSrc(res.url) || file.type.startsWith('video/');
         const layer = createDefaultLayer(
           layerId,
-          file.name.replace(/\\.[^.]+$/, ''),
+          file.name.replace(/\.[^.]+$/, ''),
           res.url,
           'contain',
           isVid ? 'none' : 'float',
@@ -5214,7 +5626,7 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah gambar.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -5222,9 +5634,11 @@ export default function App() {
     const target = activeProject.scenes[sceneIdx];
     if (!target) return;
     setErrorMessage(null);
-    setBusyMessage('Mengunggah audio...');
+    setBusyState({ message: `Mengunggah audio (${file.name})...`, percent: 0 });
     try {
-      const res = await uploadProjectMedia(activeProject.id, file);
+      const res = await uploadProjectMedia(activeProject.id, file, (pct) => {
+        setBusyState({ message: `Mengunggah audio (${file.name})...`, percent: pct });
+      });
       const obj = {
         id: `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         name: file.name.replace(/\.[^.]+$/, '') || 'Audio',
@@ -5253,7 +5667,7 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Gagal mengunggah audio.');
     } finally {
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -5284,12 +5698,17 @@ export default function App() {
 
   // Multi-project handlers
   const handleCreateBlankProject = async (title: string, ratio: AspectRatioMode) => {
-    await flushPendingSave();
-    const created = await createProjectOnServer(title, ratio);
-    setProjects((prev) => [created, ...prev]);
-    setActiveProjectId(created.id);
-    setActiveSceneIndex(0);
-    setGlobalTimeSec(0);
+    setBusyState({ message: 'Membuat proyek baru...', percent: 35 });
+    try {
+      await flushPendingSave();
+      const created = await createProjectOnServer(title, ratio);
+      setProjects((prev) => [created, ...prev]);
+      setActiveProjectId(created.id);
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+    } finally {
+      setBusyState(null);
+    }
   };
 
   const handleCreateTemplateProject = async (
@@ -5297,77 +5716,88 @@ export default function App() {
     title: string,
     ratio: AspectRatioMode
   ) => {
-    await flushPendingSave();
-    const proj = createBlankProject(title, ratio);
-    const templates: Record<string, { title: string; location: string; narration: string }[]> = {
-      short: [
-        { title: 'Pembukaan', location: 'Babak 1', narration: 'Perkenalkan topik dan tarik perhatian penonton.' },
-        { title: 'Inti Cerita', location: 'Babak 2', narration: 'Sampaikan inti peristiwa dengan detail penting.' },
-        { title: 'Penutup', location: 'Babak 3', narration: 'Ringkas pesan dan ajakan untuk menonton lagi.' },
-      ],
-      mystery: [
-        { title: 'Misteri Dimulai', location: 'Lokasi Awal', narration: 'Perkenalkan misteri yang belum terpecahkan.' },
-        { title: 'Petunjuk', location: 'Tempat Kejadian', narration: 'Tunjukkan petunjuk-petunjuk penting.' },
-        { title: 'Plot Twist', location: 'Titik Balik', narration: 'Ungkap fakta mengejutkan yang mengubah cerita.' },
-        { title: 'Kesimpulan', location: 'Epilog', narration: 'Simpulkan apa yang diketahui dan yang masih misterius.' },
-      ],
-      docu: [
-        { title: 'Konteks', location: 'Latar Belakang', narration: 'Berikan konteks sejarah atau latar masalah.' },
-        { title: 'Peristiwa Utama', location: 'Momen Kunci', narration: 'Jelaskan peristiwa utama secara kronologis.' },
-        { title: 'Dampak', location: 'Akibat', narration: 'Tunjukkan dampak dan perubahan yang terjadi.' },
-        { title: 'Refleksi', location: 'Penutup', narration: 'Ajak penonton merefleksikan makna peristiwa.' },
-      ],
-      history: [
-        { title: 'Latar Zaman', location: 'Masa Lalu', narration: 'Gambarkan situasi dan latar zaman sebelum peristiwa terjadi.' },
-        { title: 'Pemicu Peristiwa', location: 'Titik Awal', narration: 'Jelaskan pemicu utama yang mengubah jalannya sejarah.' },
-        { title: 'Puncak Konflik', location: 'Momen Kritis', narration: 'Tunjukkan puncak peristiwa dan keputusan penting yang diambil.' },
-        { title: 'Warisan Sejarah', location: 'Dampak', narration: 'Ringkas dampak jangka panjang dan pelajaran dari peristiwa ini.' },
-      ],
-    };
-    const items = templates[templateId] ?? templates.short;
-    proj.scenes = items.map((item, idx) => {
-      const sc = createBlankScene(idx, item.title);
-      sc.yearLocation = item.location;
-      sc.narrationText = item.narration;
-      sc.subtitle.text = item.narration;
-      sc.subtitle.titleTag = `ADEGAN ${String(idx + 1).padStart(2, '0')} · ${item.location.toUpperCase()}`;
-      if (templateId === 'history') {
-        sc.colorGrading = { brightness: 0.9, contrast: 1.38, saturation: 0.62, temperature: 0.18, tint: 0.03 };
-        sc.vignetteIntensity = 0.55;
-        sc.atmosphere = idx % 2 === 0 ? 'dust' : 'embers';
-        sc.transition = { mode: 'dissolve', durationSec: 0.8 };
-      }
-      return sc;
-    });
-    const saved = await createProjectOnServer(proj.title, ratio, proj);
-    setProjects((prev) => [saved, ...prev]);
-    setActiveProjectId(saved.id);
-    setActiveSceneIndex(0);
-    setGlobalTimeSec(0);
+    setBusyState({ message: 'Membuat proyek dari template...', percent: 35 });
+    try {
+      await flushPendingSave();
+      const proj = createBlankProject(title, ratio);
+      const templates: Record<string, { title: string; location: string; narration: string }[]> = {
+        short: [
+          { title: 'Pembukaan', location: 'Babak 1', narration: 'Perkenalkan topik dan tarik perhatian penonton.' },
+          { title: 'Inti Cerita', location: 'Babak 2', narration: 'Sampaikan inti peristiwa dengan detail penting.' },
+          { title: 'Penutup', location: 'Babak 3', narration: 'Ringkas pesan dan ajakan untuk menonton lagi.' },
+        ],
+        mystery: [
+          { title: 'Misteri Dimulai', location: 'Lokasi Awal', narration: 'Perkenalkan misteri yang belum terpecahkan.' },
+          { title: 'Petunjuk', location: 'Tempat Kejadian', narration: 'Tunjukkan petunjuk-petunjuk penting.' },
+          { title: 'Plot Twist', location: 'Titik Balik', narration: 'Ungkap fakta mengejutkan yang mengubah cerita.' },
+          { title: 'Kesimpulan', location: 'Epilog', narration: 'Simpulkan apa yang diketahui dan yang masih misterius.' },
+        ],
+        docu: [
+          { title: 'Konteks', location: 'Latar Belakang', narration: 'Berikan konteks sejarah atau latar masalah.' },
+          { title: 'Peristiwa Utama', location: 'Momen Kunci', narration: 'Jelaskan peristiwa utama secara kronologis.' },
+          { title: 'Dampak', location: 'Akibat', narration: 'Tunjukkan dampak dan perubahan yang terjadi.' },
+          { title: 'Refleksi', location: 'Penutup', narration: 'Ajak penonton merefleksikan makna peristiwa.' },
+        ],
+        history: [
+          { title: 'Latar Zaman', location: 'Masa Lalu', narration: 'Gambarkan situasi dan latar zaman sebelum peristiwa terjadi.' },
+          { title: 'Pemicu Peristiwa', location: 'Titik Awal', narration: 'Jelaskan pemicu utama yang mengubah jalannya sejarah.' },
+          { title: 'Puncak Konflik', location: 'Momen Kritis', narration: 'Tunjukkan puncak peristiwa dan keputusan penting yang diambil.' },
+          { title: 'Warisan Sejarah', location: 'Dampak', narration: 'Ringkas dampak jangka panjang dan pelajaran dari peristiwa ini.' },
+        ],
+      };
+      const items = templates[templateId] ?? templates.short;
+      proj.scenes = items.map((item, idx) => {
+        const sc = createBlankScene(idx, item.title);
+        sc.yearLocation = item.location;
+        sc.narrationText = item.narration;
+        sc.subtitle.text = item.narration;
+        sc.subtitle.titleTag = `ADEGAN ${String(idx + 1).padStart(2, '0')} · ${item.location.toUpperCase()}`;
+        if (templateId === 'history') {
+          sc.colorGrading = { brightness: 0.9, contrast: 1.38, saturation: 0.62, temperature: 0.18, tint: 0.03 };
+          sc.vignetteIntensity = 0.55;
+          sc.atmosphere = idx % 2 === 0 ? 'dust' : 'embers';
+          sc.transition = { mode: 'dissolve', durationSec: 0.8 };
+        }
+        return sc;
+      });
+      setBusyState({ message: 'Menyimpan proyek template ke server...', percent: 75 });
+      const saved = await createProjectOnServer(proj.title, ratio, proj);
+      setProjects((prev) => [saved, ...prev]);
+      setActiveProjectId(saved.id);
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+    } finally {
+      setBusyState(null);
+    }
   };
 
   // Terapkan template pribadi yang tersimpan di server sebagai project baru.
   const handleApplyTemplateProject = async (templateProject: ComicProject) => {
-    await flushPendingSave();
-    const draft = createBlankProject(templateProject.title, templateProject.aspectRatio);
-    const stamp = Date.now();
-    const scenes = (templateProject.scenes || []).map((sc, idx) => ({
-      ...sc,
-      id: `${sc.id}-tpl-${stamp}-${idx}`,
-    }));
-    const proj: ComicProject = {
-      ...draft,
-      ...templateProject,
-      id: draft.id,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      scenes,
-    };
-    const saved = await createProjectOnServer(proj.title, proj.aspectRatio, proj);
-    setProjects((prev) => [saved, ...prev]);
-    setActiveProjectId(saved.id);
-    setActiveSceneIndex(0);
-    setGlobalTimeSec(0);
+    setBusyState({ message: 'Menerapkan template proyek...', percent: 40 });
+    try {
+      await flushPendingSave();
+      const draft = createBlankProject(templateProject.title, templateProject.aspectRatio);
+      const stamp = Date.now();
+      const scenes = (templateProject.scenes || []).map((sc, idx) => ({
+        ...sc,
+        id: `${sc.id}-tpl-${stamp}-${idx}`,
+      }));
+      const proj: ComicProject = {
+        ...draft,
+        ...templateProject,
+        id: draft.id,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        scenes,
+      };
+      const saved = await createProjectOnServer(proj.title, proj.aspectRatio, proj);
+      setProjects((prev) => [saved, ...prev]);
+      setActiveProjectId(saved.id);
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+    } finally {
+      setBusyState(null);
+    }
   };
 
   const handleCreateFromPlainNarration = async (opts: {
@@ -5378,63 +5808,74 @@ export default function App() {
     narrationGender?: 'male' | 'female';
     autoGenerateTts?: boolean;
   }) => {
-    await flushPendingSave();
-    const draft = plainNarrationToProject({
-      title: opts.title,
-      rawText: opts.rawText,
-      aspectRatio: opts.aspectRatio,
-      visualStyle: opts.visualStyle,
-      narrationGender: opts.narrationGender,
-      globalSubtitleEnabled: true,
-    });
-    const saved = await createProjectOnServer(draft.title, draft.aspectRatio, draft);
-    setProjects((prev) => [saved, ...prev]);
-    setActiveProjectId(saved.id);
-    setActiveSceneIndex(0);
-    setGlobalTimeSec(0);
-
-    if (!opts.autoGenerateTts) return;
-
-    batchCancelRef.current = false;
-    setBatchRunning(true);
-    const working = structuredClone(saved);
+    setBusyState({ message: 'Menyusun adegan, shot & subtitle dari narasi...', percent: 12 });
     try {
-      for (let i = 0; i < working.scenes.length; i++) {
-        if (batchCancelRef.current) break;
-        const sc = working.scenes[i];
-        setBusyMessage(`Membuat suara narasi (${i + 1}/${working.scenes.length})...`);
-        try {
-          const tts = await generateTtsOnServer({
-            projectId: saved.id,
-            sceneId: sc.id,
-            text: sc.narrationText,
-            provider: working.ttsProvider,
-            voice: working.ttsVoice,
+      await flushPendingSave();
+      const draft = plainNarrationToProject({
+        title: opts.title,
+        rawText: opts.rawText,
+        aspectRatio: opts.aspectRatio,
+        visualStyle: opts.visualStyle,
+        narrationGender: opts.narrationGender,
+        globalSubtitleEnabled: true,
+      });
+      setBusyState({ message: 'Menyimpan struktur proyek ke server...', percent: 25 });
+      const saved = await createProjectOnServer(draft.title, draft.aspectRatio, draft);
+      setProjects((prev) => [saved, ...prev]);
+      setActiveProjectId(saved.id);
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+
+      if (!opts.autoGenerateTts) return;
+
+      batchCancelRef.current = false;
+      setBatchRunning(true);
+      const working = structuredClone(saved);
+      try {
+        for (let i = 0; i < working.scenes.length; i++) {
+          if (batchCancelRef.current) break;
+          const sc = working.scenes[i];
+          setBusyState({
+            message: `Membuat suara narasi (${i + 1}/${working.scenes.length})...`,
+            percent: Math.round(25 + (i / Math.max(1, working.scenes.length)) * 68),
+            current: i + 1,
+            total: working.scenes.length,
           });
-          gaplessAudio.invalidateUrl(tts.audioUrl);
-          sc.audio = {
-            src: tts.audioUrl,
-            durationSec: tts.durationSec,
-            volume: 1,
-            sourceType: 'tts',
-            provider: tts.provider,
-            voice: tts.voice,
-            wordTimings: tts.wordTimings,
-          };
-          working.scenes[i] = syncSceneFromWordTimings(sc, {
-            fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
-          });
-        } catch {
-          // Lanjutkan adegan berikutnya bila TTS gagal sebagian
+          try {
+            const tts = await generateTtsOnServer({
+              projectId: saved.id,
+              sceneId: sc.id,
+              text: sc.narrationText,
+              provider: working.ttsProvider,
+              voice: working.ttsVoice,
+            });
+            gaplessAudio.invalidateUrl(tts.audioUrl);
+            sc.audio = {
+              src: tts.audioUrl,
+              durationSec: tts.durationSec,
+              volume: 1,
+              sourceType: 'tts',
+              provider: tts.provider,
+              voice: tts.voice,
+              wordTimings: tts.wordTimings,
+            };
+            working.scenes[i] = syncSceneFromWordTimings(sc, {
+              fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+            });
+          } catch {
+            // Lanjutkan adegan berikutnya bila TTS gagal sebagian
+          }
         }
+        setBusyState({ message: 'Menyimpan proyek akhir...', percent: 96 });
+        const finalized = await saveProjectOnServer(working);
+        setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+      } catch {
+        setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+      } finally {
+        setBatchRunning(false);
       }
-      const finalized = await saveProjectOnServer(working);
-      setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
-    } catch {
-      setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
     } finally {
-      setBatchRunning(false);
-      setBusyMessage(null);
+      setBusyState(null);
     }
   };
 
@@ -5443,8 +5884,11 @@ export default function App() {
     sceneCount: number,
     ratio: AspectRatioMode
   ) => {
-    await flushPendingSave();
-    const draft = await generateStoryboardOnServer({ topic, sceneCount });
+    setBusyState({ message: 'Menulis naskah multi-adegan dengan AI...', percent: 10 });
+    try {
+      await flushPendingSave();
+      const draft = await generateStoryboardOnServer({ topic, sceneCount });
+      setBusyState({ message: 'Menyusun adegan, shot, kamera & subtitle...', percent: 24 });
     const proj = createBlankProject(draft.projectTitle, ratio);
     proj.globalSubtitleEnabled = true;
     proj.scenes = draft.scenes.map((s: any, idx: number) => {
@@ -5469,7 +5913,7 @@ export default function App() {
       if (typeof s.cameraSweepY === 'number') sc.cameraSweepY = Math.max(-8, Math.min(8, s.cameraSweepY));
       if (typeof s.vignetteIntensity === 'number') sc.vignetteIntensity = Math.max(0, Math.min(1, s.vignetteIntensity));
 
-      // Bangun shots + placeholder layers + cameraKeyframes bila AI mengembalikan shots[]
+      // Bangun pecahan subtitle -> shots + placeholder layers + cameraKeyframes bila AI mengembalikan shots[]
       if (Array.isArray(s.shots) && s.shots.length > 0) {
         const wordCount = Math.max(1, (sc.narrationText || '').split(/\s+/).filter(Boolean).length);
         sc.durationSec = Math.max(4, Math.round((wordCount / 2.4 + 0.6) * 10) / 10);
@@ -5481,6 +5925,8 @@ export default function App() {
         const plans: any[] = [];
         const layers: SceneLayer[] = [];
         const markers: SceneMarker[] = [];
+        const generatedCues: SubtitleCueItem[] = [];
+        const cueStamp = Date.now();
 
         s.shots.forEach((rawShot: any, si: number) => {
           const isLast = si === s.shots.length - 1;
@@ -5491,6 +5937,44 @@ export default function App() {
           const shotNo = String(si + 1).padStart(2, '0');
           const layerId = `layer-shot-${idx + 1}-${si + 1}`;
           const accent = BLUEPRINT_MARKER_COLORS[si % BLUEPRINT_MARKER_COLORS.length];
+
+          // Pecahan subtitle untuk shot ini: pakai subtitlePhrases[] bila tersedia, atau pecah narasi shot <=6 kata
+          const rawPhrases = Array.isArray(rawShot?.subtitlePhrases)
+            ? rawShot.subtitlePhrases.map((p: unknown) => String(p || '').trim()).filter(Boolean)
+            : [];
+          const phrases =
+            rawPhrases.length > 0
+              ? rawPhrases
+              : (() => {
+                  const shotWords = String(rawShot?.narration || '').trim().split(/\s+/).filter(Boolean);
+                  return shotWords.length > 0 ? chunkWords(shotWords, 6).map((g) => g.join(' ')) : [];
+                })();
+
+          const shotCueIds: string[] = [];
+          if (phrases.length > 0) {
+            const totalWeight = phrases.reduce((sum: number, ph: string) => sum + Math.max(4, ph.length), 0);
+            let subCursor = cursor;
+            phrases.forEach((phText: string, pi: number) => {
+              const isLastPhrase = pi === phrases.length - 1;
+              const slice = isLastPhrase
+                ? Math.max(0.2, endSec - subCursor)
+                : Math.max(0.3, (Math.max(4, phText.length) / totalWeight) * Math.max(0.4, endSec - cursor));
+              const cStart = Math.round(subCursor * 100) / 100;
+              const cEnd = isLastPhrase
+                ? Math.round(endSec * 100) / 100
+                : Math.round(Math.min(endSec, subCursor + slice) * 100) / 100;
+              const cueId = `cue-ai-${idx}-${si}-${pi}-${cueStamp}`;
+              generatedCues.push({
+                id: cueId,
+                start: cStart,
+                end: Math.max(cStart + 0.1, cEnd),
+                text: phText,
+              });
+              shotCueIds.push(cueId);
+              subCursor = cEnd;
+            });
+          }
+
           plans.push({
             id: `shot-${idx + 1}-${si + 1}`,
             label: shotNo,
@@ -5502,6 +5986,7 @@ export default function App() {
             cameraMovement: rawShot?.cameraMovement,
             transitionOut: rawShot?.transitionOut,
             placeholderLayerId: layerId,
+            ...(shotCueIds.length > 0 ? { cueIds: shotCueIds } : {}),
           });
           layers.push(
             shotPlaceholderLayer({
@@ -5533,6 +6018,11 @@ export default function App() {
         sc.shots = plans;
         sc.layers = layers;
         sc.markers = markers;
+        if (generatedCues.length > 0) {
+          sc.subtitle.timelineMode = 'manual';
+          sc.subtitle.cues = generatedCues;
+          sc.markers = rebuildSubtitleMarkers(sc, generatedCues, sc.durationSec);
+        }
         const kfs = buildCameraKeyframesFromShots(plans, sc.durationSec);
         if (kfs.length > 0) {
           sc.cameraKeyframes = kfs;
@@ -5571,7 +6061,11 @@ export default function App() {
         ];
       }
 
-      if (Array.isArray(s.subtitleCues) && s.subtitleCues.length > 0) {
+      if (
+        (!sc.subtitle.cues || sc.subtitle.cues.length === 0) &&
+        Array.isArray(s.subtitleCues) &&
+        s.subtitleCues.length > 0
+      ) {
         const validCues = s.subtitleCues
           .filter((c: any) => c && typeof c.start === 'number' && typeof c.end === 'number' && typeof c.text === 'string')
           .map((c: any, ci: number) => ({
@@ -5585,6 +6079,18 @@ export default function App() {
         if (validCues.length > 0) {
           sc.subtitle.timelineMode = 'manual';
           sc.subtitle.cues = validCues;
+          if (sc.shots && sc.shots.length > 0) {
+            sc.shots = sc.shots.map((sh) => ({
+              ...sh,
+              cueIds: validCues
+                .filter((c: SubtitleCueItem) => {
+                  const mid = (c.start + c.end) / 2;
+                  return mid >= sh.startSec - 0.04 && mid <= sh.endSec + 0.04;
+                })
+                .map((c: SubtitleCueItem) => c.id),
+            }));
+          }
+          sc.markers = rebuildSubtitleMarkers(sc, validCues, sc.durationSec);
         }
       }
       return sc;
@@ -5597,10 +6103,26 @@ export default function App() {
 
     // Perkaya proyek: generate TTS, sinkronisasi word timings, & isi gambar per shot
     const working = structuredClone(saved);
+    const totalSteps =
+      working.scenes.length +
+      working.scenes.reduce((acc, sc) => {
+        const count = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc)).length;
+        return acc + (count > 0 ? count : 1);
+      }, 0);
+    let completedSteps = 0;
+    const updateAiProgress = (msg: string) => {
+      setBusyState({
+        message: msg,
+        percent: Math.min(96, Math.round(28 + (completedSteps / Math.max(1, totalSteps)) * 68)),
+        current: completedSteps + 1,
+        total: totalSteps,
+      });
+    };
+
     for (let i = 0; i < working.scenes.length; i++) {
       let sc = working.scenes[i];
       const draftScene: any = draft.scenes[i] ?? {};
-      setBusyMessage(`Menghasilkan narasi suara adegan ${i + 1}/${working.scenes.length}...`);
+      updateAiProgress(`Menghasilkan narasi suara adegan ${i + 1}/${working.scenes.length}...`);
       try {
         const tts = await generateTtsOnServer({
           projectId: saved.id,
@@ -5625,6 +6147,7 @@ export default function App() {
       } catch {
         // Abaikan kegagalan TTS; pengguna dapat membuatnya manual.
       }
+      completedSteps += 1;
 
       const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
       if (phLayers.length > 0) {
@@ -5632,7 +6155,7 @@ export default function App() {
           const ph = phLayers[pi];
           const shot = (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id);
           const promptText = shot?.visualDescription || draftScene.visualPrompt || sc.narrationText;
-          setBusyMessage(`Membuat ilustrasi adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`);
+          updateAiProgress(`Membuat ilustrasi adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`);
           let imgUrl = '';
           try {
             const img = await generateComicImageOnServer({
@@ -5662,9 +6185,10 @@ export default function App() {
               l.id === ph.id ? { ...l, imageSrc: imgUrl, mediaType: 'image', visible: true, fitMode: 'cover' } : l
             );
           }
+          completedSteps += 1;
         }
       } else {
-        setBusyMessage(`Membuat ilustrasi adegan ${i + 1}/${working.scenes.length}...`);
+        updateAiProgress(`Membuat ilustrasi adegan ${i + 1}/${working.scenes.length}...`);
         try {
           const img = await generateComicImageOnServer({
             projectId: saved.id,
@@ -5688,46 +6212,61 @@ export default function App() {
         } catch {
           // Abaikan kegagalan gambar; pengguna dapat membuatnya manual.
         }
+        completedSteps += 1;
       }
     }
 
+    setBusyState({ message: 'Menyimpan proyek AI ke server...', percent: 98 });
     try {
       const finalized = await saveProjectOnServer(working);
       setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
     } catch {
       setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
     }
-    setBusyMessage(null);
+    } finally {
+      setBusyState(null);
+    }
   };
 
   const handleDuplicateProject = async (proj: ComicProject) => {
-    await flushPendingSave();
-    const clone: ComicProject = {
-      ...structuredClone(proj),
-      id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title: `${proj.title} (Salinan)`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    const saved = await createProjectOnServer(clone.title, clone.aspectRatio, clone);
-    setProjects((prev) => [saved, ...prev]);
-    setActiveProjectId(saved.id);
-    setActiveSceneIndex(0);
-    setGlobalTimeSec(0);
+    setBusyState({ message: `Menggandakan proyek "${proj.title}"...`, percent: 35 });
+    try {
+      await flushPendingSave();
+      const clone: ComicProject = {
+        ...structuredClone(proj),
+        id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: `${proj.title} (Salinan)`,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setBusyState({ message: `Menyimpan salinan "${clone.title}"...`, percent: 75 });
+      const saved = await createProjectOnServer(clone.title, clone.aspectRatio, clone);
+      setProjects((prev) => [saved, ...prev]);
+      setActiveProjectId(saved.id);
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+    } finally {
+      setBusyState(null);
+    }
   };
 
   const handleDeleteProject = async (id: string) => {
-    await flushPendingSave();
-    await deleteProjectOnServer(id);
-    setProjects((prev) => {
-      const filtered = prev.filter((p) => p.id !== id);
-      if (id === activeProjectId && filtered.length > 0) {
-        setActiveProjectId(filtered[0].id);
-        setActiveSceneIndex(0);
-        setGlobalTimeSec(0);
-      }
-      return filtered;
-    });
+    setBusyState({ message: 'Menghapus proyek dari server...', percent: 40 });
+    try {
+      await flushPendingSave();
+      await deleteProjectOnServer(id);
+      setProjects((prev) => {
+        const filtered = prev.filter((p) => p.id !== id);
+        if (id === activeProjectId && filtered.length > 0) {
+          setActiveProjectId(filtered[0].id);
+          setActiveSceneIndex(0);
+          setGlobalTimeSec(0);
+        }
+        return filtered;
+      });
+    } finally {
+      setBusyState(null);
+    }
   };
 
   const handleAssistantSend = async (
@@ -5766,6 +6305,8 @@ export default function App() {
       if (normalizedShots.length === 0) return sc;
 
       const dur = Math.max(2, sc.durationSec || 5);
+      const sceneCues = Array.isArray(sc.subtitle?.cues) ? sc.subtitle.cues : [];
+      const sceneCueMap = new Map(sceneCues.map((c) => [c.id, c]));
       const totalWords = Math.max(
         1,
         normalizedShots.reduce(
@@ -5783,10 +6324,48 @@ export default function App() {
 
       normalizedShots.forEach((rawShot, si) => {
         const isLast = si === normalizedShots.length - 1;
+        const explicitCueIds = [
+          ...(Array.isArray(rawShot?.cueIds)
+            ? rawShot.cueIds.filter((id) => sceneCueMap.has(id))
+            : []),
+          ...(Array.isArray(rawShot?.cueIndices)
+            ? rawShot.cueIndices
+                .map((ci) => sceneCues[ci]?.id)
+                .filter((id): id is string => Boolean(id))
+            : []),
+        ];
+        const uniqueExplicitCueIds = Array.from(new Set(explicitCueIds));
+        const resolvedExplicitCues = uniqueExplicitCueIds
+          .map((id) => sceneCueMap.get(id))
+          .filter((c): c is SubtitleCueItem => Boolean(c))
+          .sort((a, b) => a.start - b.start);
+
         const sw = Math.max(1, String(rawShot?.narration || '').split(/\s+/).filter(Boolean).length);
-        const endSec = isLast
-          ? dur
-          : Math.round(Math.min(dur - 0.3, cursor + Math.max(1.2, (dur * sw) / totalWords)) * 100) / 100;
+        const startSec =
+          resolvedExplicitCues.length > 0
+            ? si === 0
+              ? Math.min(0, resolvedExplicitCues[0].start)
+              : resolvedExplicitCues[0].start
+            : cursor;
+        const endSec =
+          resolvedExplicitCues.length > 0
+            ? isLast
+              ? Math.max(dur, resolvedExplicitCues[resolvedExplicitCues.length - 1].end)
+              : Math.max(startSec + 0.15, resolvedExplicitCues[resolvedExplicitCues.length - 1].end)
+            : isLast
+              ? dur
+              : Math.round(Math.min(dur - 0.3, cursor + Math.max(1.2, (dur * sw) / totalWords)) * 100) / 100;
+
+        const matchedCueIds =
+          uniqueExplicitCueIds.length > 0
+            ? resolvedExplicitCues.map((c) => c.id)
+            : sceneCues
+                .filter((c) => {
+                  const mid = (c.start + c.end) / 2;
+                  return mid >= startSec - 0.04 && mid <= endSec + 0.04;
+                })
+                .map((c) => c.id);
+
         const shotNo = rawShot?.label?.trim() || String(si + 1).padStart(2, '0');
         const prevShot = sc.shots?.[si];
         const prevLayer =
@@ -5800,26 +6379,30 @@ export default function App() {
         const desc = String(
           rawShot?.visualDescription || rawShot?.visualPrompt || fallbackVisualDesc || ''
         ).trim();
+        const narrationText =
+          String(rawShot?.narration || '').trim() ||
+          resolvedExplicitCues.map((c) => c.text.trim()).filter(Boolean).join(' ');
         const accent = BLUEPRINT_MARKER_COLORS[si % BLUEPRINT_MARKER_COLORS.length];
 
         plans.push({
           id: prevShot?.id || `shot-ai-${Date.now()}-${si + 1}`,
           label: shotNo,
-          startSec: cursor,
+          startSec,
           endSec,
-          narration: String(rawShot?.narration || ''),
+          narration: narrationText,
           visualDescription: desc,
           visualType: rawShot?.visualType,
           cameraMovement: rawShot?.cameraMovement,
           transitionOut: rawShot?.transitionOut,
           placeholderLayerId: layerId,
+          ...(matchedCueIds.length > 0 ? { cueIds: matchedCueIds } : {}),
         });
 
         if (hasRealPrevMedia && prevLayer) {
           existingShotLayerIds.add(prevLayer.id);
           nextShotLayers.push({
             ...prevLayer,
-            visibleFromSec: cursor,
+            visibleFromSec: startSec,
             visibleToSec: isLast ? null : endSec,
           });
         } else {
@@ -5829,10 +6412,10 @@ export default function App() {
               id: layerId,
               shotNo,
               visualLabel: 'Visual AI',
-              description: desc || String(rawShot?.narration || ''),
+              description: desc || narrationText,
               accent,
               aspectRatio: ratio,
-              startSec: cursor,
+              startSec,
               endSec,
               sceneDurationSec: dur,
               transitionIn:
@@ -5844,10 +6427,10 @@ export default function App() {
           );
         }
 
-        if (cursor > 0.05 && cursor < dur - 0.05) {
+        if (startSec > 0.05 && startSec < dur - 0.05) {
           nextShotMarkers.push({
             id: `marker-shot-ai-${Date.now()}-${si + 1}`,
-            timeSec: cursor,
+            timeSec: startSec,
             label: `Shot ${shotNo}`,
             color: accent,
             kind: 'shot',
@@ -5867,6 +6450,24 @@ export default function App() {
         markers: [...nextShotMarkers, ...preservedSubMarkers].sort((a, b) => a.timeSec - b.timeSec),
         ...(kfs.length > 0 ? { cameraKeyframes: kfs, cameraMotionPreset: 'none' as const } : {}),
       };
+    };
+
+    const resolveCueTargetForAction = (
+      sc: ComicScene | undefined,
+      action: AssistantAction
+    ): { cueId: string; startSec: number; endSec: number } | null => {
+      if (!sc) return null;
+      const cues = Array.isArray(sc.subtitle?.cues) ? sc.subtitle.cues : [];
+      if (cues.length === 0) return null;
+      if (typeof action.cueId === 'string' && action.cueId.trim()) {
+        const found = cues.find((c) => c.id === action.cueId);
+        if (found) return { cueId: found.id, startSec: found.start, endSec: found.end };
+      }
+      if (typeof action.cueIndex === 'number' && action.cueIndex >= 0 && action.cueIndex < cues.length) {
+        const found = cues[action.cueIndex];
+        if (found) return { cueId: found.id, startSec: found.start, endSec: found.end };
+      }
+      return null;
     };
 
     const actionErrors: string[] = [];
@@ -6192,10 +6793,23 @@ export default function App() {
                 motionPreset,
                 layerRole
               );
+              const cueTarget = resolveCueTargetForAction(sc, action);
               if (typeof (action as any).visible === 'boolean') newLayer.visible = (action as any).visible;
               if (typeof (action as any).blendMode === 'string') newLayer.blendMode = (action as any).blendMode as any;
-              if (typeof action.visibleFromSec === 'number') newLayer.visibleFromSec = Math.max(0, action.visibleFromSec);
-              if (action.visibleToSec !== undefined) newLayer.visibleToSec = action.visibleToSec;
+              if (cueTarget) {
+                newLayer.cueId = cueTarget.cueId;
+                newLayer.visibleFromSec =
+                  typeof action.visibleFromSec === 'number'
+                    ? Math.max(0, action.visibleFromSec)
+                    : cueTarget.startSec;
+                newLayer.visibleToSec =
+                  action.visibleToSec !== undefined ? action.visibleToSec : cueTarget.endSec;
+              } else {
+                if (typeof action.visibleFromSec === 'number') {
+                  newLayer.visibleFromSec = Math.max(0, action.visibleFromSec);
+                }
+                if (action.visibleToSec !== undefined) newLayer.visibleToSec = action.visibleToSec;
+              }
               if (action.transitionIn?.mode) {
                 newLayer.transitionIn = {
                   mode: action.transitionIn.mode as any,
@@ -6569,12 +7183,23 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const cueTarget = resolveCueTargetForAction(sc, action);
               const ov = createDefaultTextOverlay(action.title || 'Teks', action.text || 'Teks Baru');
               if (typeof action.xPct === 'number') ov.xPct = action.xPct;
               if (typeof action.yPct === 'number') ov.yPct = action.yPct;
               if (typeof action.fontSize === 'number') ov.fontSize = action.fontSize;
-              if (typeof action.visibleFromSec === 'number') ov.visibleFromSec = action.visibleFromSec;
-              if (action.visibleToSec !== undefined) ov.visibleToSec = action.visibleToSec;
+              if (cueTarget) {
+                ov.cueId = cueTarget.cueId;
+                ov.visibleFromSec =
+                  typeof action.visibleFromSec === 'number'
+                    ? action.visibleFromSec
+                    : cueTarget.startSec;
+                ov.visibleToSec =
+                  action.visibleToSec !== undefined ? action.visibleToSec : cueTarget.endSec;
+              } else {
+                if (typeof action.visibleFromSec === 'number') ov.visibleFromSec = action.visibleFromSec;
+                if (action.visibleToSec !== undefined) ov.visibleToSec = action.visibleToSec;
+              }
               sc.textOverlays = [...(sc.textOverlays || []), ov];
               scenes[idx] = sc;
               return { ...proj, scenes };
@@ -6617,6 +7242,15 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const cueTarget = resolveCueTargetForAction(sc, action);
+              const fromSec =
+                typeof action.visibleFromSec === 'number'
+                  ? action.visibleFromSec
+                  : cueTarget?.startSec;
+              const toSec =
+                action.visibleToSec !== undefined
+                  ? action.visibleToSec
+                  : cueTarget?.endSec;
               const shape: SceneShapeOverlay = {
                 id: `shape-ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
                 name: action.label || 'Bentuk AI',
@@ -6633,8 +7267,9 @@ export default function App() {
                 strokeWidth: typeof action.strokeWidth === 'number' ? action.strokeWidth : 0,
                 strokeOpacity: typeof action.strokeOpacity === 'number' ? action.strokeOpacity : 1,
                 borderRadius: typeof action.borderRadius === 'number' ? action.borderRadius : 16,
-                ...(typeof action.visibleFromSec === 'number' ? { visibleFromSec: action.visibleFromSec } : {}),
-                ...(action.visibleToSec !== undefined ? { visibleToSec: action.visibleToSec } : {}),
+                ...(cueTarget ? { cueId: cueTarget.cueId } : {}),
+                ...(typeof fromSec === 'number' ? { visibleFromSec: fromSec } : {}),
+                ...(toSec !== undefined ? { visibleToSec: toSec } : {}),
               };
               sc.shapes = [...(sc.shapes || []), shape];
               scenes[idx] = sc;
@@ -6715,6 +7350,320 @@ export default function App() {
             }
             break;
           }
+          case 'split_subtitles': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              const dur = Math.max(
+                0.5,
+                getEffectiveSceneDuration(sc, proj.audioSettings.autoFitSceneDuration)
+              );
+              const sourceText =
+                (typeof action.text === 'string' && action.text.trim()) ||
+                (typeof action.narrationText === 'string' && action.narrationText.trim()) ||
+                sc.narrationText ||
+                sc.subtitle?.text ||
+                '';
+              let nextCues: SubtitleCueItem[] = [];
+              const rawCues = Array.isArray(action.cues)
+                ? action.cues.filter((c) => c && typeof c.text === 'string' && c.text.trim())
+                : [];
+              if (rawCues.length > 0) {
+                const allTimed = rawCues.every(
+                  (c) =>
+                    typeof c.start === 'number' &&
+                    typeof c.end === 'number' &&
+                    c.end > c.start
+                );
+                const stamp = Date.now();
+                if (allTimed) {
+                  nextCues = rawCues
+                    .map((c, ci) => ({
+                      id: `cue-ai-${stamp}-${ci}`,
+                      start: Math.max(0, Math.round((c.start as number) * 100) / 100),
+                      end: Math.max(0.1, Math.round((c.end as number) * 100) / 100),
+                      text: c.text.trim(),
+                    }))
+                    .sort((a, b) => a.start - b.start);
+                } else {
+                  const totalWeight = rawCues.reduce(
+                    (sum, c) => sum + Math.max(4, c.text.trim().length),
+                    0
+                  );
+                  let cur = 0;
+                  nextCues = rawCues.map((c, ci) => {
+                    const isLast = ci === rawCues.length - 1;
+                    const txt = c.text.trim();
+                    const slice = isLast
+                      ? Math.max(0.2, dur - cur)
+                      : Math.max(0.3, (Math.max(4, txt.length) / totalWeight) * dur);
+                    const start = Math.round(cur * 100) / 100;
+                    const end = isLast
+                      ? Math.round(dur * 100) / 100
+                      : Math.round(Math.min(dur, cur + slice) * 100) / 100;
+                    cur = end;
+                    return {
+                      id: `cue-ai-${stamp}-${ci}`,
+                      start,
+                      end: Math.max(start + 0.1, end),
+                      text: txt,
+                    };
+                  });
+                }
+              } else if (action.splitMode === 'words' || typeof action.maxWords === 'number') {
+                nextCues = buildCuesFromTextByWords(
+                  sourceText,
+                  dur,
+                  action.maxWords ?? 6,
+                  sc.audio?.wordTimings
+                );
+              } else {
+                nextCues = buildSentenceCuesFromText(sourceText, dur);
+              }
+              if (nextCues.length === 0) return proj;
+
+              let nextScene: ComicScene = {
+                ...sc,
+                subtitle: {
+                  ...sc.subtitle,
+                  enabled: true,
+                  timelineMode: 'manual',
+                  cues: nextCues,
+                },
+                markers: rebuildSubtitleMarkers(sc, nextCues, dur),
+              };
+              if (action.createShots) {
+                const shotPatch = rebuildShotsFromCueGroups(
+                  nextScene,
+                  nextCues,
+                  nextCues.map((c) => [c.id]),
+                  proj.aspectRatio,
+                  dur
+                );
+                nextScene = { ...nextScene, ...shotPatch };
+              } else if (nextScene.shots && nextScene.shots.length > 0) {
+                nextScene.shots = nextScene.shots.map((sh) => ({
+                  ...sh,
+                  cueIds: nextCues
+                    .filter((c) => {
+                      const mid = (c.start + c.end) / 2;
+                      return mid >= sh.startSec - 0.04 && mid <= sh.endSec + 0.04;
+                    })
+                    .map((c) => c.id),
+                }));
+              }
+              scenes[idx] = nextScene;
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'set_shots_from_cues': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            updateActiveProject((proj) => {
+              const scenes = [...proj.scenes];
+              const sc = scenes[idx];
+              if (!sc) return proj;
+              const dur = Math.max(
+                0.5,
+                getEffectiveSceneDuration(sc, proj.audioSettings.autoFitSceneDuration)
+              );
+              const cues =
+                sc.subtitle?.cues && sc.subtitle.cues.length > 0
+                  ? sc.subtitle.cues
+                  : buildSentenceCuesFromText(
+                      sc.narrationText || sc.subtitle?.text || '',
+                      dur
+                    );
+              if (cues.length === 0) return proj;
+
+              const baseScene: ComicScene =
+                sc.subtitle?.cues && sc.subtitle.cues.length > 0
+                  ? sc
+                  : {
+                      ...sc,
+                      subtitle: {
+                        ...sc.subtitle,
+                        enabled: true,
+                        timelineMode: 'manual',
+                        cues,
+                      },
+                      markers: rebuildSubtitleMarkers(sc, cues, dur),
+                    };
+
+              let cueGroups: string[][] = [];
+              const rawGroups = Array.isArray(action.cueGroups) ? action.cueGroups : [];
+              if (rawGroups.length > 0) {
+                const usedIndices = new Set<number>();
+                rawGroups.forEach((g) => {
+                  const ids = (Array.isArray(g?.cueIndices) ? g.cueIndices : [])
+                    .filter(
+                      (ci) =>
+                        typeof ci === 'number' &&
+                        ci >= 0 &&
+                        ci < cues.length &&
+                        !usedIndices.has(ci)
+                    )
+                    .map((ci) => {
+                      usedIndices.add(ci);
+                      return cues[ci].id;
+                    });
+                  if (ids.length > 0) cueGroups.push(ids);
+                });
+                cues.forEach((c, ci) => {
+                  if (!usedIndices.has(ci)) cueGroups.push([c.id]);
+                });
+              } else {
+                cueGroups = cues.map((c) => [c.id]);
+              }
+
+              const patch = rebuildShotsFromCueGroups(
+                baseScene,
+                cues,
+                cueGroups,
+                proj.aspectRatio,
+                dur
+              );
+              if (rawGroups.length > 0 && Array.isArray(patch.shots)) {
+                patch.shots = patch.shots.map((sh, gi) => {
+                  const g = rawGroups[gi];
+                  if (!g) return sh;
+                  return {
+                    ...sh,
+                    ...(typeof g.visualDescription === 'string' && g.visualDescription.trim()
+                      ? { visualDescription: g.visualDescription.trim() }
+                      : {}),
+                    ...(typeof g.visualType === 'string' ? { visualType: g.visualType } : {}),
+                    ...(typeof g.cameraMovement === 'string'
+                      ? { cameraMovement: g.cameraMovement }
+                      : {}),
+                    ...(typeof g.transitionOut === 'string' ? { transitionOut: g.transitionOut } : {}),
+                  };
+                });
+                if (Array.isArray(patch.layers)) {
+                  const phOverrideMap = new Map(
+                    patch.shots
+                      .filter((s) => s.placeholderLayerId && s.visualDescription)
+                      .map((s) => [s.placeholderLayerId as string, s.visualDescription])
+                  );
+                  patch.layers = patch.layers.map((l) => {
+                    const descOverride = phOverrideMap.get(l.id);
+                    if (!descOverride || !isShotPlaceholderSrc(l.imageSrc)) return l;
+                    const shotObj = patch.shots?.find((s) => s.placeholderLayerId === l.id);
+                    if (!shotObj) return l;
+                    const idxShot = patch.shots?.indexOf(shotObj) ?? 0;
+                    return shotPlaceholderLayer({
+                      id: l.id,
+                      shotNo: shotObj.label,
+                      visualLabel: 'Shot Narasi',
+                      description: descOverride,
+                      accent: BLUEPRINT_MARKER_COLORS[idxShot % BLUEPRINT_MARKER_COLORS.length],
+                      aspectRatio: proj.aspectRatio,
+                      startSec: shotObj.startSec,
+                      endSec: shotObj.endSec,
+                      sceneDurationSec: dur,
+                      transitionIn: l.transitionIn,
+                      transitionOut: l.transitionOut,
+                      motionPreset: l.motionPreset,
+                    });
+                  });
+                }
+              }
+
+              scenes[idx] = { ...baseScene, ...patch };
+              return { ...proj, scenes };
+            });
+            break;
+          }
+          case 'insert_template': {
+            const idx =
+              typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            const nameNeedle = String(
+              action.templateName || action.title || action.label || ''
+            )
+              .trim()
+              .toLowerCase();
+            const matchedTpl =
+              (action.templateId
+                ? objectTemplates.find((t) => t.id === action.templateId)
+                : undefined) ??
+              (nameNeedle
+                ? objectTemplates.find((t) => t.name.toLowerCase() === nameNeedle) ??
+                  objectTemplates.find((t) => t.name.toLowerCase().includes(nameNeedle))
+                : undefined);
+            if (!matchedTpl) {
+              actionErrors.push(
+                `Template objek "${action.templateName || action.templateId || 'tanpa nama'}" tidak ditemukan.`
+              );
+              break;
+            }
+            const projNow = activeProjectRef.current;
+            const targetScene = projNow?.scenes[idx];
+            if (!projNow || !targetScene) break;
+            const cueTarget = resolveCueTargetForAction(targetScene, action);
+            const dur = Math.max(
+              0.5,
+              getEffectiveSceneDuration(targetScene, projNow.audioSettings.autoFitSceneDuration)
+            );
+            const startSec =
+              typeof action.visibleFromSec === 'number'
+                ? Math.max(0, action.visibleFromSec)
+                : cueTarget?.startSec ?? 0;
+            const endSec =
+              typeof action.visibleToSec === 'number'
+                ? Math.max(startSec + 0.1, action.visibleToSec)
+                : cueTarget?.endSec ?? dur;
+            const payload = matchedTpl.payload;
+            const stamp = Date.now();
+            const rand = Math.random().toString(36).slice(2, 6);
+            const usedGroupIds = new Set(
+              payload.objects.map((o) => o.data.groupId).filter((x): x is string => Boolean(x))
+            );
+            const groupMap = new Map<string, string>();
+            const newGroups = payload.groups
+              .filter((g) => usedGroupIds.has(g.id))
+              .map((g, gi) => {
+                const gid = `group-ai-tpl-${stamp}-${gi}-${rand}`;
+                groupMap.set(g.id, gid);
+                return { ...g, id: gid, ...(cueTarget ? { cueId: cueTarget.cueId } : {}) };
+              });
+            const addedLayers: SceneLayer[] = [];
+            const addedTexts: SceneTextOverlay[] = [];
+            const addedShapes: SceneShapeOverlay[] = [];
+            payload.objects.forEach((obj, oi) => {
+              const oid = `${obj.kind}-ai-tpl-${stamp}-${oi}-${rand}`;
+              const gid = obj.data.groupId ? groupMap.get(obj.data.groupId) ?? null : null;
+              const clone = {
+                ...structuredClone(obj.data),
+                id: oid,
+                groupId: gid,
+                visibleFromSec: Math.round(startSec * 100) / 100,
+                visibleToSec: Math.round(endSec * 100) / 100,
+                ...(cueTarget ? { cueId: cueTarget.cueId } : {}),
+              };
+              if (obj.kind === 'layer') addedLayers.push(clone);
+              else if (obj.kind === 'text') addedTexts.push(clone);
+              else addedShapes.push(clone);
+            });
+            updateActiveProject((proj) => ({
+              ...proj,
+              scenes: proj.scenes.map((sc, si) =>
+                si === idx
+                  ? {
+                      ...sc,
+                      groups: [...(sc.groups || []), ...newGroups],
+                      layers: [...sc.layers, ...addedLayers],
+                      textOverlays: [...(sc.textOverlays || []), ...addedTexts],
+                      shapes: [...(sc.shapes || []), ...addedShapes],
+                    }
+                  : sc
+              ),
+            }));
+            break;
+          }
           case 'batch_generate_tts': {
             await handleBatchGenerateAllTts(action.onlyMissing ?? true);
             break;
@@ -6773,6 +7722,7 @@ export default function App() {
               aspectRatio={activeProject.aspectRatio}
               autoFitDuration={activeProject.audioSettings.autoFitSceneDuration}
               busyMessage={busyMessage}
+              busyPercent={busyPercent}
               onSelectScene={handleSelectScene}
               onSelectSceneDetail={handleSelectSceneDetail}
               onSelectLayerInScene={handleSelectLayerInScene}
@@ -6844,7 +7794,8 @@ export default function App() {
               isPlaying={isPlaying}
               timeRef={globalTimeRef}
               busyMessage={busyMessage}
-                             errorMessage={errorMessage}
+              busyPercent={busyPercent}
+              errorMessage={errorMessage}
                onClearError={() => setErrorMessage(null)}
               onChangeTab={setActiveTab}
               focusAnimationNonce={openAnimationNonce}
@@ -6865,6 +7816,9 @@ export default function App() {
                       fontSize: src.fontSize,
                       fontFamily: src.fontFamily,
                       titleFontFamily: src.titleFontFamily,
+                      wordByWord: src.wordByWord,
+                      maxWordsPerLine: src.maxWordsPerLine,
+                      activeWordColor: src.activeWordColor,
                       textAlign: src.textAlign,
                       textColor: src.textColor,
                       bgColor: src.bgColor,
@@ -7197,6 +8151,9 @@ export default function App() {
               fontSize: src.fontSize,
               fontFamily: src.fontFamily,
               titleFontFamily: src.titleFontFamily,
+              wordByWord: src.wordByWord,
+              maxWordsPerLine: src.maxWordsPerLine,
+              activeWordColor: src.activeWordColor,
               textAlign: src.textAlign,
               textColor: src.textColor,
               bgColor: src.bgColor,
@@ -7987,7 +8944,7 @@ export default function App() {
             </button>
             {(saveLabel === 'Menyimpan...' || saveLabel === 'Gagal simpan' || saveFlash) && (
               <span
-                className={`hidden text-[11px] xl:inline whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 text-[11px] whitespace-nowrap ${
                   saveLabel === 'Gagal simpan'
                     ? 'text-rose-400'
                     : saveFlash
@@ -7995,6 +8952,9 @@ export default function App() {
                       : 'text-slate-400'
                 }`}
               >
+                {saveLabel === 'Menyimpan...' && (
+                  <Loader2 className="h-3 w-3 animate-spin text-indigo-400" />
+                )}
                 {saveLabel === 'Menyimpan...'
                   ? 'Menyimpan…'
                   : saveFlash
@@ -8217,7 +9177,7 @@ export default function App() {
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      if (activeWorkspace === 'export') setActiveWorkspace('studio');
+                      if (activeWorkspace === 'export' || activeWorkspace === 'prep') setActiveWorkspace('studio');
                       setLayoutMode((m) => (m === 'canvas-left' ? 'default' : 'canvas-left'));
                       setOpenTopMenu(null);
                     }}
@@ -8328,6 +9288,49 @@ export default function App() {
         </select>
       </div>
 
+      {/* Global Progress Bar & Status HUD (terlihat di semua workspace) */}
+      {busyState && (
+        <div className="relative z-30 border-b border-indigo-700/40 bg-[#141824] px-4 py-1.5 text-xs text-indigo-200">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+              <span className="truncate font-medium">{busyState.message}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2.5">
+              {typeof busyState.current === 'number' && typeof busyState.total === 'number' && (
+                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                  {busyState.current}/{busyState.total}
+                </span>
+              )}
+              {typeof busyState.percent === 'number' && (
+                <span className="font-mono text-[11px] font-semibold text-indigo-300 tabular-nums">
+                  {Math.round(busyState.percent)}%
+                </span>
+              )}
+              {batchRunning && (
+                <button
+                  type="button"
+                  onClick={() => { batchCancelRef.current = true; }}
+                  className="rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/70"
+                >
+                  Batalkan
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#090B10]">
+            {typeof busyState.percent === 'number' ? (
+              <div
+                className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
+                style={{ width: `${Math.max(4, Math.min(100, busyState.percent))}%` }}
+              />
+            ) : (
+              <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Docked NLE Workstation */}
       <main
         className={
@@ -8342,6 +9345,7 @@ export default function App() {
             activeSceneIndex={activeSceneIndex}
             batchRunning={batchRunning}
             busyMessage={busyMessage}
+            busyPercent={busyPercent}
             errorMessage={errorMessage}
             onClearError={() => setErrorMessage(null)}
             onSelectScene={handleSelectScene}
@@ -8353,10 +9357,31 @@ export default function App() {
             onUpdateSceneById={handleUpdateSceneById}
             onUploadSceneVisual={handleUploadSceneVisualForScene}
             onGenerateSceneVisual={handleGenerateSceneVisualForScene}
-            onOpenAssetLibraryForScene={(sceneId, layerId, shotId) => {
-              setAssetPickerTarget({ sceneId, layerId, shotId });
+            onOpenAssetLibraryForScene={(sceneId, layerId, shotId, cueOpts) => {
+              setAssetPickerTarget({
+                sceneId,
+                layerId,
+                shotId,
+                ...(cueOpts
+                  ? {
+                      cueId: cueOpts.cueId,
+                      cueStartSec: cueOpts.cueStartSec,
+                      cueEndSec: cueOpts.cueEndSec,
+                      audioOnly: cueOpts.audioOnly,
+                    }
+                  : {}),
+              });
               setAssetLibraryOpen(true);
             }}
+            objectTemplates={objectTemplates.map((t) => ({
+              id: t.id,
+              name: t.name,
+              objectCount: t.payload.objects.length,
+            }))}
+            onUploadCueVisualObject={handleUploadCueVisualObject}
+            onUploadCueAudioObject={handleUploadCueAudioObject}
+            onInsertObjectTemplateForCue={handleInsertObjectTemplateForCue}
+            onRemoveCueAttachment={handleRemoveCueAttachment}
             onUploadSceneVo={handleUploadVoForScene}
             onGenerateSceneTts={handleGenerateTtsForScene}
             onSyncSceneSubtitle={handleSyncSceneWithTts}
@@ -8500,6 +9525,11 @@ export default function App() {
       <AiChatBox
         project={activeProject}
         activeSceneIndex={activeSceneIndex}
+        objectTemplates={objectTemplates.map((t) => ({
+          id: t.id,
+          name: t.name,
+          objectCount: t.payload.objects.length,
+        }))}
         onSend={handleAssistantSend}
         open={chatOpen}
         onOpenChange={setChatOpen}
@@ -8515,11 +9545,29 @@ export default function App() {
         initialSection={projectModalSection}
         onClose={() => setProjectModalOpen(false)}
         onSelectProject={async (id) => {
+          const targetProj = projects.find((p) => p.id === id);
           setIsPlaying(false);
-          await flushPendingSave();
-          setActiveProjectId(id);
-          setActiveSceneIndex(0);
-          setGlobalTimeSec(0);
+          setBusyState({
+            message: targetProj
+              ? `Memuat proyek "${targetProj.title}"...`
+              : 'Memuat proyek...',
+            percent: 35,
+          });
+          try {
+            await flushPendingSave();
+            setBusyState({
+              message: targetProj
+                ? `Menyiapkan adegan "${targetProj.title}"...`
+                : 'Menyiapkan adegan proyek...',
+              percent: 80,
+            });
+            setActiveProjectId(id);
+            setActiveSceneIndex(0);
+            setGlobalTimeSec(0);
+            await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+          } finally {
+            setBusyState(null);
+          }
         }}
         onCreateBlankProject={handleCreateBlankProject}
         onCreateTemplateProject={handleCreateTemplateProject}
@@ -8667,7 +9715,8 @@ export default function App() {
                     ref={importFileRef}
                     type="file"
                     accept="application/json,.json"
-                    className="text-xs text-slate-300"
+                    disabled={importBusy}
+                    className="text-xs text-slate-300 disabled:opacity-50"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (file) void handleImportProjectJson(file);
@@ -8676,10 +9725,12 @@ export default function App() {
                   />
                   <button
                     type="button"
+                    disabled={importBusy || !importText.trim()}
                     onClick={() => void importProjectFromText(importText)}
-                    className="rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5]"
+                    className="inline-flex items-center gap-1.5 rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-50"
                   >
-                    Import dari Teks
+                    {importBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{importBusy ? 'Mengimpor...' : 'Import dari Teks'}</span>
                   </button>
                 </div>
               </>
@@ -8759,13 +9810,21 @@ export default function App() {
           setAssetLibraryOpen(false);
         }}
         onInsert={handleInsertAsset}
-        visualOnly={Boolean(assetPickerTarget)}
+        visualOnly={Boolean(assetPickerTarget && !assetPickerTarget.audioOnly)}
+        audioOnly={Boolean(assetPickerTarget?.audioOnly)}
         targetLabel={(() => {
           if (!assetPickerTarget) return null;
           const scIdx = activeProject.scenes.findIndex((s) => s.id === assetPickerTarget.sceneId);
           const sc = scIdx >= 0 ? activeProject.scenes[scIdx] : undefined;
           if (!sc) return null;
           const scenePrefix = `Adegan ${String(scIdx + 1).padStart(2, '0')} (${sc.title})`;
+          if (
+            assetPickerTarget.cueId &&
+            typeof assetPickerTarget.cueStartSec === 'number' &&
+            typeof assetPickerTarget.cueEndSec === 'number'
+          ) {
+            return `${scenePrefix} · Pecahan Sub (${assetPickerTarget.cueStartSec.toFixed(1)}d–${assetPickerTarget.cueEndSec.toFixed(1)}d)`;
+          }
           if (assetPickerTarget.shotId) {
             const sh = (sc.shots || []).find((s) => s.id === assetPickerTarget.shotId);
             if (sh) return `${scenePrefix} · Shot ${sh.label}`;
@@ -8773,6 +9832,35 @@ export default function App() {
           return scenePrefix;
         })()}
       />
+
+      {initialLoadState.loading && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090B10]/95 p-6 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[#242938] bg-[#11141C] p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-[#6366F1]/40 bg-[#6366F1]/15">
+              <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+            </div>
+            <h2 className="font-serif text-lg font-semibold text-slate-100">
+              Kronik Studio
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              {initialLoadState.message}
+            </p>
+            <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[#090B10]">
+              <div
+                className="h-full rounded-full bg-[#6366F1] transition-all duration-300"
+                style={{ width: `${Math.max(8, Math.min(100, initialLoadState.percent))}%` }}
+              />
+            </div>
+            <p className="mt-2 font-mono text-[11px] text-indigo-300 tabular-nums">
+              {Math.round(initialLoadState.percent)}%
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

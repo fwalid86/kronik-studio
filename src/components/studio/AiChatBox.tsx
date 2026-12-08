@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, MessageCircle, Plus, Send, Trash2, X } from 'lucide-react';
+import { Bot, Loader2, MessageCircle, Plus, Send, Trash2, X } from 'lucide-react';
 import type { ComicProject } from '../../shared/comicTypes';
 
 interface ChatMessage {
@@ -44,6 +44,7 @@ function createSession(index: number): ChatSession {
 interface Props {
   project: ComicProject;
   activeSceneIndex: number;
+  objectTemplates?: Array<{ id: string; name: string; objectCount: number }>;
   onSend: (
     message: string,
     context: unknown,
@@ -53,7 +54,7 @@ interface Props {
   onOpenChange?: (open: boolean) => void;
 }
 
-export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, onOpenChange }: Props) {
+export function AiChatBox({ project, activeSceneIndex, objectTemplates = [], onSend, open: openProp, onOpenChange }: Props) {
   const [openInternal, setOpenInternal] = useState(false);
   const open = openProp ?? openInternal;
   const setOpen = (next: boolean) => {
@@ -134,6 +135,8 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
             'update scene (title, yearLocation, narrationText, durationSec, atmosphere, transition, cameraMotionPreset, vignetteIntensity)',
             'animate camera via set_camera (camera rig + cameraKeyframes + cameraMotionPreset)',
             'update subtitle text/style/position & sync subtitle cues + markers to TTS wordTimings',
+            'split subtitle cues (split_subtitles) & build/group shots from subtitle cues (set_shots_from_cues)',
+            'attach layer/text/shape/object template to a specific subtitle cue (cueIndex/cueId or insert_template)',
             'add/update/delete textOverlays, shapes, and timeline markers (shot/subtitle)',
             'add/update/delete/move layer (keyframes, visibleFromSec/visibleToSec, transitionIn/transitionOut, fitMode, motionPreset)',
             'generate TTS per scene or batch_generate_tts across all scenes',
@@ -156,6 +159,7 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
           aspectRatio: project.aspectRatio,
           globalSubtitleEnabled: project.globalSubtitleEnabled,
           audioSettings: project.audioSettings,
+          objectTemplates,
           activeSceneIndex,
           sceneCount: project.scenes.length,
           scenes: project.scenes.map((s, i) => ({
@@ -168,6 +172,18 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
             titleCard: s.titleCard,
             textOverlays: s.textOverlays,
             shapes: s.shapes,
+            groups: (s.groups || []).map((g) => ({
+              id: g.id,
+              name: g.name,
+              cueId: g.cueId,
+            })),
+            audioObjects: (s.audioObjects || []).map((a) => ({
+              id: a.id,
+              name: a.name,
+              startSec: a.startSec,
+              durationSec: a.durationSec,
+              cueId: a.cueId,
+            })),
             markers: s.markers,
             shots: s.shots,
             durationSec: s.durationSec,
@@ -183,6 +199,8 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
               id: l.id,
               name: l.name,
               layerRole: l.layerRole,
+              cueId: l.cueId,
+              groupId: l.groupId,
               visible: l.visible,
               visibleFromSec: l.visibleFromSec,
               visibleToSec: l.visibleToSec,
@@ -359,8 +377,14 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
               </div>
             ))}
             {busy && (
-              <div className="max-w-[85%] rounded bg-slate-900 px-2.5 py-1.5 text-slate-400">
-                Memproses...
+              <div className="max-w-[85%] rounded border border-indigo-700/40 bg-slate-900 px-3 py-2 text-slate-300">
+                <div className="flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+                  <span>Memproses perintah AI...</span>
+                </div>
+                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
+                </div>
               </div>
             )}
           </div>

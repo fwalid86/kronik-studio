@@ -224,12 +224,15 @@ export function plainNarrationToProject(opts: PlainNarrationProjectOptions): Com
       const chunks = chunkWords(words, maxWords);
       const span = Math.max(0.4, shotEnd - cursor);
       let cueTime = cursor;
+      const shotCueIds: string[] = [];
       chunks.forEach((chunk, ci) => {
         const cueSpan = Math.max(0.25, span * (chunk.length / words.length));
         const cueEnd =
           ci === chunks.length - 1 ? shotEnd : Math.min(shotEnd, cueTime + cueSpan);
+        const cueId = `cue-nar-${sceneIdx + 1}-${cues.length + 1}`;
+        shotCueIds.push(cueId);
         cues.push({
-          id: `cue-nar-${sceneIdx + 1}-${cues.length + 1}`,
+          id: cueId,
           start: round2(cueTime),
           end: round2(Math.max(cueTime + 0.15, cueEnd)),
           text: chunk.join(' '),
@@ -237,6 +240,7 @@ export function plainNarrationToProject(opts: PlainNarrationProjectOptions): Com
         cueTime = cueEnd;
       });
 
+      plans[plans.length - 1].cueIds = shotCueIds;
       cursor = shotEnd;
     });
 
@@ -294,6 +298,7 @@ export function plainNarrationToProject(opts: PlainNarrationProjectOptions): Com
         titleFontFamily: 'sans',
         wordByWord: false,
         maxWordsPerLine: maxWords,
+        activeWordColor: '#FACC15',
         timelineMode: 'manual',
         cues,
         fontFamily: 'sans',
@@ -489,6 +494,53 @@ export function syncSceneFromWordTimings(
         endSec,
       };
     });
+
+    // Petakan cueIds pada tiap shot dan rapatkan batas shot ke pecahan cue terdekat agar tidak memotong tengah frasa
+    if (nextCues.length > 0) {
+      const assignedByShot: string[][] = nextShots.map(() => []);
+      nextCues.forEach((cue) => {
+        const mid = (cue.start + cue.end) / 2;
+        let ownerIdx = nextShots!.findIndex(
+          (sh) => mid >= sh.startSec - 0.04 && mid <= sh.endSec + 0.04
+        );
+        if (ownerIdx < 0) {
+          let bestDist = Infinity;
+          nextShots!.forEach((sh, si) => {
+            const d = Math.abs(mid - (sh.startSec + sh.endSec) / 2);
+            if (d < bestDist) {
+              bestDist = d;
+              ownerIdx = si;
+            }
+          });
+        }
+        if (ownerIdx >= 0) assignedByShot[ownerIdx].push(cue.id);
+      });
+
+      const cueById = new Map(nextCues.map((c) => [c.id, c]));
+      nextShots = nextShots.map((shot, idx) => {
+        const ids = assignedByShot[idx] || [];
+        if (ids.length === 0) return shot;
+        const firstCue = cueById.get(ids[0])!;
+        const lastCue = cueById.get(ids[ids.length - 1])!;
+        const isFirst = idx === 0;
+        const isLast = idx === nextShots!.length - 1;
+        return {
+          ...shot,
+          cueIds: ids,
+          startSec: isFirst ? 0 : round2(firstCue.start),
+          endSec: isLast ? targetDuration : round2(Math.max(firstCue.start + 0.2, lastCue.end)),
+        };
+      });
+
+      // Pastikan berkesinambungan tanpa celah antar-shot
+      for (let i = 1; i < nextShots.length; i++) {
+        nextShots[i] = {
+          ...nextShots[i],
+          startSec: nextShots[i - 1].endSec,
+          endSec: Math.max(nextShots[i - 1].endSec + 0.15, nextShots[i].endSec),
+        };
+      }
+    }
 
     // Sesuaikan visibleFromSec / visibleToSec layer yang terhubung ke tiap shot
     nextLayers = nextLayers.map((layer) => {

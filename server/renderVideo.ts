@@ -15,6 +15,7 @@ import {
   drawSubtitleCanvas,
   getSubtitleDisplayDurationSec,
   hexToRgba,
+  resolveVoiceoverStartSec,
   roundedRectPath,
 } from '../src/shared/subtitleLayout.ts';
 import { drawTitleCanvas } from '../src/shared/titleLayout.ts';
@@ -871,7 +872,8 @@ async function executeRenderJob(
           localT,
           getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec),
           scene.narrationText,
-          scene.audio?.wordTimings
+          scene.audio?.wordTimings,
+          resolveVoiceoverStartSec(scene)
         );
       }
     };

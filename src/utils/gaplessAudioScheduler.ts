@@ -128,7 +128,7 @@ export class GaplessAudioScheduler {
     if (isStale()) return;
 
     const { spans, totalDurationSec } = buildProjectTimeline(project);
-    const baseTime = ctx.currentTime + 0.04;
+    const baseTime = ctx.currentTime + 0.02;
 
     // 1. Continuous Narration (Master VO OR Gapless Per-Scene Audio)
     if (project.audioSettings?.narrationMode === 'master-vo') {

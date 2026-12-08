@@ -15,6 +15,43 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+function uploadFormDataWithProgress<T>(
+  url: string,
+  body: FormData,
+  onProgress?: (percent: number) => void
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    if (onProgress) {
+      onProgress(5);
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          const pct = Math.min(95, Math.max(5, Math.round((ev.loaded / ev.total) * 95)));
+          onProgress(pct);
+        }
+      };
+    }
+    xhr.onload = () => {
+      let data = {} as T & { error?: string };
+      try {
+        data = JSON.parse(xhr.responseText || '{}') as T & { error?: string };
+      } catch {
+        // biarkan kosong
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve(data);
+      } else {
+        reject(new Error(data.error || `Permintaan gagal (${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Koneksi terputus saat mengunggah berkas.'));
+    xhr.onabort = () => reject(new Error('Unggahan dibatalkan.'));
+    xhr.send(body);
+  });
+}
+
 export async function fetchProviderCatalog(): Promise<ProviderStatus> {
   return apiJson<ProviderStatus>('/api/providers');
 }
@@ -65,13 +102,17 @@ export async function fetchAssetLibrary(): Promise<AssetLibraryItem[]> {
   return res.assets;
 }
 
-export async function uploadAssetToLibrary(file: File): Promise<AssetLibraryItem> {
+export async function uploadAssetToLibrary(
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<AssetLibraryItem> {
   const fd = new FormData();
   fd.append('file', file);
-  const res = await apiJson<{ filename: string; url: string; mimeType: string }>(
-    '/api/assets',
-    { method: 'POST', body: fd }
-  );
+  const res = await uploadFormDataWithProgress<{
+    filename: string;
+    url: string;
+    mimeType: string;
+  }>('/api/assets', fd, onProgress);
   return { filename: res.filename, url: res.url, size: 0, updatedAt: new Date().toISOString() };
 }
 
@@ -100,7 +141,8 @@ export async function deleteProjectOnServer(projectId: string): Promise<void> {
 
 export async function uploadProjectMedia(
   projectId: string,
-  file: File
+  file: File,
+  onProgress?: (percent: number) => void
 ): Promise<{
   url: string;
   filename: string;
@@ -109,10 +151,11 @@ export async function uploadProjectMedia(
 }> {
   const fd = new FormData();
   fd.append('file', file);
-  return apiJson(`/api/upload/${encodeURIComponent(projectId)}`, {
-    method: 'POST',
-    body: fd,
-  });
+  return uploadFormDataWithProgress(
+    `/api/upload/${encodeURIComponent(projectId)}`,
+    fd,
+    onProgress
+  );
 }
 
 export async function generateTtsOnServer(params: {
@@ -370,7 +413,24 @@ export interface AssistantAction {
     visualType?: string;
     cameraMovement?: string;
     transitionOut?: string;
+    cueIndices?: number[];
+    cueIds?: string[];
   }>;
+  splitMode?: 'sentence' | 'words' | 'manual';
+  maxWords?: number;
+  createShots?: boolean;
+  cues?: Array<{ start?: number; end?: number; text: string }>;
+  cueGroups?: Array<{
+    cueIndices: number[];
+    visualDescription?: string;
+    visualType?: string;
+    cameraMovement?: string;
+    transitionOut?: string;
+  }>;
+  cueIndex?: number;
+  cueId?: string;
+  templateId?: string;
+  templateName?: string;
   aspectRatio?: '9:16' | '16:9';
   sceneCount?: number;
   sceneIndex?: number;

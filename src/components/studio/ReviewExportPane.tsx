@@ -7,6 +7,7 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Loader2,
   Maximize2,
   Play,
   SlidersHorizontal,
@@ -293,7 +294,11 @@ export function ReviewExportPane({
               title={`Ekspor frame adegan #${activeSceneIndex + 1} ke PNG`}
               className="inline-flex h-8 items-center justify-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2.5 text-[11px] font-medium text-slate-200 transition-colors hover:border-slate-600 hover:text-indigo-300 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              <ImageIcon className="h-3.5 w-3.5" />
+              {pngBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+              ) : (
+                <ImageIcon className="h-3.5 w-3.5" />
+              )}
               <span>{pngBusy ? 'Menyimpan…' : 'Frame PNG'}</span>
             </button>
             <button

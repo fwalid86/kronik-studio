@@ -11,8 +11,10 @@ import {
   type TransitionFrameStyle,
 } from '../../shared/sceneTransitions';
 import {
+  DEFAULT_SUBTITLE_ACTIVE_WORD_COLOR,
   layoutSubtitle,
   getSubtitleDisplayDurationSec,
+  resolveVoiceoverStartSec,
   SUBTITLE_TITLE_TAG_COLOR,
   type SubtitleLayout,
 } from '../../shared/subtitleLayout';
@@ -666,7 +668,10 @@ export function StageViewport({
         transitionWasAnimating = false;
         setDisplayLocalTime(local);
         lastUiSync = now;
-      } else if (now - lastUiSync >= 100) {
+      } else if (
+        now - lastUiSync >=
+        (scene.subtitle?.wordByWord || (scene.audio?.wordTimings?.length ?? 0) > 0 ? 40 : 100)
+      ) {
         // Subtitle/cue dirender oleh React dan mengikuti waktu lokal, jadi
         // state waktu tetap disinkronkan berkala saat play (tanpa memengaruhi
         // animasi layer yang sudah digerakkan langsung oleh rAF).
@@ -927,7 +932,8 @@ export function StageViewport({
         localTimeSec,
         getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec),
         scene.narrationText,
-        scene.audio?.wordTimings
+        scene.audio?.wordTimings,
+        resolveVoiceoverStartSec(scene)
       );
       if (layout) {
         pushBox(
@@ -1760,19 +1766,38 @@ export function StageViewport({
               {layout.tagText}
             </p>
           )}
-          {layout.lines.map((line, index) => (
-            <p
-              key={`${index}-${line}`}
-              style={{
-                margin: 0,
-                fontSize: `${layout.fontPx}px`,
-                lineHeight: `${layout.lineHeightPx}px`,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {line}
-            </p>
-          ))}
+          {layout.lines.map((line, index) => {
+            const tokens = layout.wordByWordActive ? layout.lineTokens?.[index] : undefined;
+            const highlightColor =
+              layout.activeWordColor || DEFAULT_SUBTITLE_ACTIVE_WORD_COLOR;
+            return (
+              <p
+                key={`${index}-${line}`}
+                style={{
+                  margin: 0,
+                  fontSize: `${layout.fontPx}px`,
+                  lineHeight: `${layout.lineHeightPx}px`,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {tokens && tokens.length > 0
+                  ? tokens.map((tok, ti) => (
+                      <span key={`${ti}-${tok.text}`}>
+                        {ti > 0 ? ' ' : ''}
+                        <span
+                          style={{
+                            color: tok.isActive ? highlightColor : sub.textColor,
+                            transition: 'color 80ms ease',
+                          }}
+                        >
+                          {tok.text}
+                        </span>
+                      </span>
+                    ))
+                  : line}
+              </p>
+            );
+          })}
         </div>
 
         {interactive && (
@@ -2345,7 +2370,8 @@ export function StageViewport({
       tSec,
       getSubtitleDisplayDurationSec(sc.durationSec, sc.audio?.durationSec),
       sc.narrationText,
-      sc.audio?.wordTimings
+      sc.audio?.wordTimings,
+      resolveVoiceoverStartSec(sc)
     );
     const textOverlays = (sc.textOverlays || []).map((t) => {
       const from = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
@@ -2971,7 +2997,8 @@ export function StageViewport({
               localTimeSec,
               getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec),
               scene.narrationText,
-              scene.audio?.wordTimings
+              scene.audio?.wordTimings,
+              resolveVoiceoverStartSec(scene)
             );
             if (subLayout) {
               const sub = scene.subtitle;

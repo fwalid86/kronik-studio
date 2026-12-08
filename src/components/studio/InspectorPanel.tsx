@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   Italic,
   Layers,
+  Loader2,
   Mic,
   Music,
   Palette,
@@ -241,6 +242,7 @@ interface InspectorPanelProps {
   isPlaying?: boolean;
   timeRef?: { current: number };
   busyMessage: string | null;
+  busyPercent?: number | null;
   errorMessage: string | null;
   onClearError?: () => void;
   onChangeTab: (tab: 'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group') => void;
@@ -371,6 +373,7 @@ export function InspectorPanel({
   project,
   scene,
   busyMessage,
+  busyPercent,
   errorMessage,
   onClearError,
   providers,
@@ -882,8 +885,28 @@ export function InspectorPanel({
 
         {/* Feedback Banners */}
         {busyMessage && (
-          <div className="border-b border-indigo-700/40 bg-indigo-950/50 px-3 py-1.5 text-xs text-indigo-200">
-            {busyMessage}
+          <div className="border-b border-indigo-700/40 bg-indigo-950/50 px-3 py-2 text-xs text-indigo-200">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-300" />
+                <span className="truncate">{busyMessage}</span>
+              </span>
+              {typeof busyPercent === 'number' && (
+                <span className="shrink-0 font-mono text-[10px] text-indigo-300 tabular-nums">
+                  {Math.round(busyPercent)}%
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-indigo-950">
+              {typeof busyPercent === 'number' ? (
+                <div
+                  className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
+                  style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+                />
+              ) : (
+                <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
+              )}
+            </div>
           </div>
         )}
         {errorMessage && (
@@ -3818,6 +3841,112 @@ export function InspectorPanel({
                       </button>
                     </div>
 
+                    <div className="space-y-2 rounded border border-[#242938] bg-[#090B10] p-2">
+                      <label className="flex cursor-pointer items-start justify-between gap-2">
+                        <div>
+                          <span className="block text-[11px] font-semibold text-slate-200">
+                            Ikuti Kata per Kata (Otomatis)
+                          </span>
+                          <span className="block text-[10px] text-slate-400">
+                            {scene.audio?.wordTimings?.length
+                              ? 'Sinkron waktu kata TTS'
+                              : 'Estimasi durasi narasi / cue'}
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(scene.subtitle.wordByWord)}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            const isManual = scene.subtitle.timelineMode === 'manual';
+                            const autoText =
+                              !scene.subtitle.text?.trim() && scene.narrationText?.trim()
+                                ? scene.narrationText.trim()
+                                : undefined;
+                            const wordCount = (
+                              autoText ??
+                              scene.subtitle.text ??
+                              scene.narrationText ??
+                              ''
+                            )
+                              .trim()
+                              .split(/\s+/)
+                              .filter(Boolean).length;
+                            const needAutoChunk =
+                              next &&
+                              !isManual &&
+                              (!scene.subtitle.maxWordsPerLine ||
+                                scene.subtitle.maxWordsPerLine <= 0) &&
+                              wordCount > 8;
+                            onUpdateSubtitle({
+                              wordByWord: next,
+                              ...(next ? { enabled: true } : {}),
+                              ...(next && !scene.subtitle.activeWordColor
+                                ? { activeWordColor: '#FACC15' }
+                                : {}),
+                              ...(autoText ? { text: autoText } : {}),
+                              ...(needAutoChunk ? { maxWordsPerLine: 6 } : {}),
+                            });
+                          }}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[#6366F1]"
+                        />
+                      </label>
+
+                      {scene.subtitle.wordByWord && (
+                        <div className="space-y-2 border-t border-[#242938] pt-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-300">Warna Kata Aktif</span>
+                            <div className="flex items-center gap-1">
+                              {(['#FACC15', '#38BDF8', '#4ADE80', '#FB7185'] as const).map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  onClick={() => onUpdateSubtitle({ activeWordColor: hex })}
+                                  className={`h-4 w-4 rounded border ${
+                                    (scene.subtitle.activeWordColor ?? '#FACC15').toLowerCase() ===
+                                    hex.toLowerCase()
+                                      ? 'border-white'
+                                      : 'border-[#242938]'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                              <input
+                                type="color"
+                                aria-label="Warna kata aktif"
+                                value={scene.subtitle.activeWordColor ?? '#FACC15'}
+                                onChange={(e) =>
+                                  onUpdateSubtitle({ activeWordColor: e.target.value })
+                                }
+                                className="h-6 w-7 cursor-pointer rounded border border-[#242938] bg-[#11141C]"
+                              />
+                            </div>
+                          </div>
+
+                          {scene.subtitle.timelineMode !== 'manual' && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-slate-300">Kata / Tampilan</span>
+                              <select
+                                value={scene.subtitle.maxWordsPerLine ?? 0}
+                                onChange={(e) =>
+                                  onUpdateSubtitle({
+                                    maxWordsPerLine: parseInt(e.target.value, 10) || 0,
+                                  })
+                                }
+                                className="rounded border border-[#242938] bg-[#11141C] px-2 py-1 text-[11px] text-slate-100"
+                              >
+                                <option value={4}>4 kata</option>
+                                <option value={6}>6 kata</option>
+                                <option value={8}>8 kata</option>
+                                <option value={10}>10 kata</option>
+                                <option value={0}>Semua teks</option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     {scene.subtitle.timelineMode !== 'manual' ? (
                       <div>
                         <label className="mb-1 block text-[11px] text-slate-400">
@@ -4253,6 +4382,37 @@ export function InspectorPanel({
                       </div>
                     </div>
 
+                    <div className="flex items-center justify-between gap-2 rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5">
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(scene.subtitle.wordByWord)}
+                          onChange={(e) =>
+                            onUpdateSubtitle({
+                              wordByWord: e.target.checked,
+                              ...(e.target.checked && !scene.subtitle.activeWordColor
+                                ? { activeWordColor: '#FACC15' }
+                                : {}),
+                            })
+                          }
+                          className="accent-[#6366F1]"
+                        />
+                        <span>Warna Kata Aktif</span>
+                      </label>
+                      <input
+                        type="color"
+                        aria-label="Warna kata aktif"
+                        value={scene.subtitle.activeWordColor ?? '#FACC15'}
+                        onChange={(e) =>
+                          onUpdateSubtitle({
+                            activeWordColor: e.target.value,
+                            wordByWord: true,
+                          })
+                        }
+                        className="h-6 w-9 cursor-pointer rounded border border-[#242938] bg-[#11141C]"
+                      />
+                    </div>
+
                     <PropertySliderField
                       label="Opasitas Latar"
                       value={Math.round(scene.subtitle.bgOpacity * 100)}
@@ -4348,6 +4508,9 @@ export function InspectorPanel({
                               borderWidth: style.borderWidth,
                               borderOpacity: style.borderOpacity,
                               borderRadius: style.borderRadius,
+                              wordByWord: style.wordByWord,
+                              maxWordsPerLine: style.maxWordsPerLine,
+                              activeWordColor: style.activeWordColor,
                             },
                           })),
                         });

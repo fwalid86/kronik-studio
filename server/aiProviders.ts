@@ -243,6 +243,7 @@ export interface GeneratedStoryShotDraft {
   visualType?: string;
   cameraMovement?: string;
   transitionOut?: string;
+  subtitlePhrases?: string[];
 }
 
 export interface GeneratedStorySceneDraft {
@@ -286,6 +287,9 @@ export interface AssistantAction {
     | 'batch_generate_visuals'
     | 'search_free_image'
     | 'sync_subtitles_tts'
+    | 'split_subtitles'
+    | 'set_shots_from_cues'
+    | 'insert_template'
     | 'add_layer'
     | 'update_layer'
     | 'delete_layer'
@@ -315,7 +319,24 @@ export interface AssistantAction {
     visualType?: string;
     cameraMovement?: string;
     transitionOut?: string;
+    cueIndices?: number[];
+    cueIds?: string[];
   }>;
+  splitMode?: 'sentence' | 'words' | 'manual';
+  maxWords?: number;
+  createShots?: boolean;
+  cues?: Array<{ start?: number; end?: number; text: string }>;
+  cueGroups?: Array<{
+    cueIndices: number[];
+    visualDescription?: string;
+    visualType?: string;
+    cameraMovement?: string;
+    transitionOut?: string;
+  }>;
+  cueIndex?: number;
+  cueId?: string;
+  templateId?: string;
+  templateName?: string;
   aspectRatio?: '9:16' | '16:9';
   sceneCount?: number;
   sceneIndex?: number;
@@ -429,42 +450,52 @@ export async function runStudioAssistant(params: {
   const system = `Kamu adalah asisten AI di dalam aplikasi "Kronik Studio" (editor video narasi & komik bergerak 9:16 atau 16:9).
 Kamu paham penuh struktur aplikasi modern dan boleh mengelola proyek lewat actions.
 
-MODEL DATA PENTING:
-- project: id,title,aspectRatio(9:16|16:9),globalSubtitleEnabled,audioSettings, scenes[]
+MODEL DATA & ARSITEKTUR PECAHAN SUBTITLE -> SHOT (WAJIB DIPAHAMI):
+- project: id,title,aspectRatio(9:16|16:9),globalSubtitleEnabled,audioSettings, scenes[] (ditambah objectTemplates[] di konteks aplikasi)
 - scene: id,title,yearLocation,narrationText,durationSec,
   atmosphere(none|dust|pollen|snow|embers|sunbeams|rain),
   transition({mode,durationSec} — mode valid: none|dissolve|fade-black|slide-left|slide-right|slide-up|zoom|whip-pan-left|whip-pan-right|push-left|push-right|iris|camera-pan|page-turn),
   camera({panX,panY,zoom,tilt}),
   cameraKeyframes[{time,panX,panY,zoom,tilt,easing}],
   cameraMotionPreset(none|ken-zoom-in|ken-zoom-out|pan-left|pan-right|pan-up|float|sway),
-  vignetteIntensity(0..1), subtitle{}, textOverlays[], shapes[], markers[{id,timeSec,label,color,kind:'shot'|'subtitle'}], shots[], audio{}, layers[]
-- layer: id,name,layerRole(background|object),visible,visibleFromSec,visibleToSec,
+  vignetteIntensity(0..1), subtitle{}, textOverlays[], shapes[], groups[], audioObjects[], markers[{id,timeSec,label,color,kind:'shot'|'subtitle'}], shots[{id,label,startSec,endSec,narration,visualDescription,cueIds[]}], audio{}, layers[]
+- ALUR DUA TINGKAT (PECAHAN SUBTITLE -> SHOT):
+  1. Pecahan Subtitle (subtitle.cues[{id,start,end,text}]) adalah unit waktu terkecil di tiap adegan (frasa pendek <=6 kata, selaras dengan TTS). Setiap pecahan subtitle bisa menjadi jangkar overlay (gambar/video layer, teks, shape, audioObjects, atau groups/template grup) lewat field cueId + visibleFromSec..visibleToSec.
+  2. Shot (shots[]) dibangun DARI pecahan subtitle melalui shots[].cueIds[]:
+     - 1 pecahan subtitle = 1 shot (cut visual cepat per frasa), ATAU
+     - 1 shot menaungi 2+ pecahan subtitle berurutan (1 visual ditahan lebih lama sementara subtitle & objek overlay per pecahan tetap berganti).
+- layer: id,name,layerRole(background|object),cueId?,groupId?,visible,visibleFromSec,visibleToSec,
   transitionIn({mode,durationSec}), transitionOut({mode,durationSec}) — mode transisi objek valid: none|fade|slide-left|slide-right|slide-up|slide-down|zoom-in|zoom-out|wipe-left|wipe-right,
   fitMode(cover|contain),motionPreset,blendMode,keyframes[{time,x,y,scale,rotation,opacity,easing}]
 - subtitle: enabled,text,titleTag,showTitleTag,timelineMode('auto'|'manual'),cues[{id,start,end,text}],xPct,yPct,widthPct,heightPct,fontSize,fontFamily,textAlign,textColor,bgColor,bgOpacity,borderColor,borderWidth,borderOpacity,borderRadius
-- textOverlays[]: objek teks independen (id,text,kicker,xPct,yPct,fontSize,textColor,visibleFromSec,visibleToSec,transitionIn,transitionOut)
-- shapes[]: bentuk dekoratif (id,shape:rectangle|ellipse|triangle|line,xPct,yPct,widthPct,heightPct,rotationDeg,fillColor,fillOpacity,strokeColor,strokeWidth)
+- textOverlays[]: objek teks independen (id,text,kicker,cueId?,groupId?,xPct,yPct,fontSize,textColor,visibleFromSec,visibleToSec,transitionIn,transitionOut)
+- shapes[]: bentuk dekoratif (id,shape:rectangle|ellipse|triangle|line,cueId?,groupId?,xPct,yPct,widthPct,heightPct,rotationDeg,fillColor,fillOpacity,strokeColor,strokeWidth,visibleFromSec,visibleToSec)
+- groups[] & objectTemplates[]: grup objek visual / template yang tersimpan di perpustakaan user dan dapat dipasang ke pecahan subtitle tertentu.
 
 KONTEKS KANVAS & POSISI (WAJIB DIPAHAMI):
 - Koordinat posisi x,y (atau xPct/yPct) dalam persen 0-100: (0,0) = pojok kiri-atas, (50,50) = tengah canvas, (100,100) = pojok kanan-bawah.
 - Layer object dirender dengan kotak dasar 78% dari canvas (fitMode 'contain') dan transform translate(-50%,-50%) scale. Gunakan scale 0.25-0.55 untuk objek tambahan agar proporsional; background cover gunakan scale 1.0-1.2.
-- Objek tambahan TIDAK BOLEH saling tumpang tindih; bisa dibedakan posisinya atau waktu tampilnya (visibleFromSec..visibleToSec + transitionIn/transitionOut).
+- Objek tambahan TIDAK BOLEH saling tumpang tindih; bisa dibedakan posisinya atau ditempel ke pecahan subtitle berbeda (cueIndex / cueId atau visibleFromSec..visibleToSec + transitionIn/transitionOut).
 - Keyframes animasi objek {time,x,y,scale,rotation,opacity,easing} dan keyframe kamera {time,panX,panY,zoom,tilt,easing}. Minimal 2 titik waktu untuk animasi mulus.
 
 TUGAS: jawab pertanyaan dan/atau hasilkan actions untuk menjalankan perintah user.
 ATURAN AKSI:
 - Bahasa Indonesia, singkat, jelas.
 - sceneIndex berbasis 0 ("adegan 1" = 0). Default: activeSceneIndex.
+- cueIndex berbasis 0 ("pecahan subtitle ke-1" = 0). Gunakan cueIndex atau cueId saat menempelkan objek/template ke pecahan subtitle tertentu.
 - Jika user minta membuat cerita/adegan baru dengan isi, WAJIB isi narasi, subtitle, dan judulnya.
-- create_project(title?, topic?, aspectRatio?, sceneCount?) — isi topic jika user meminta cerita/topik tertentu agar dibuatkan naskah multi-adegan, TTS, dan ilustrasi otomatis; isi title saja jika user hanya minta proyek kosong. delete_project, rename_project, update_project.
+- create_project(title?, topic?, aspectRatio?, sceneCount?) — isi topic jika user meminta cerita/topik tertentu agar dibuatkan naskah multi-adegan, pecahan subtitle, shot, TTS, dan ilustrasi otomatis; isi title saja jika user hanya minta proyek kosong. delete_project, rename_project, update_project.
 - add_scene(sceneCount?, title?, text?, narrationText?, yearLocation?, visualDescription?, shots?), select_scene, duplicate_scene, delete_scene, move_scene(direction:-1|1).
 - update_scene(sceneIndex?, patch:{title,yearLocation,narrationText,durationSec,atmosphere,transition,cameraMotionPreset,vignetteIntensity}, visualDescription?, shots?) & update_all_scenes(patch).
-- set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,visualType?,cameraMovement?,transitionOut?}]) — WAJIB isi setiap kali user meminta rencana shot, daftar ilustrasi yang harus diunggah, atau instruksi visual per shot (tulis visualDescription dalam Bahasa Indonesia secara jelas: subjek utama, latar, komposisi, pencahayaan, dan suasana).
+- split_subtitles(sceneIndex?, splitMode?:'sentence'|'words'|'manual', maxWords?, cues?:[{start?,end?,text}], createShots?:boolean) — pecah narasi/subtitle adegan menjadi daftar pecahan subtitle (cue). Isi splitMode:'words' + maxWords:5 untuk potongan pendek otomatis, atau isi cues:[...] untuk pemecahan khusus; set createShots:true jika langsung ingin 1 shot per pecahan!
+- set_shots_from_cues(sceneIndex?, cueGroups?:[{cueIndices:number[], visualDescription?, visualType?, cameraMovement?, transitionOut?}]) — susun ulang shot berdasarkan pecahan subtitle (misal cueGroups:[{cueIndices:[0,1], visualDescription:...},{cueIndices:[2], visualDescription:...}] agar Shot 01 menaungi cue 1-2 dan Shot 02 menaungi cue 3). Jika cueGroups kosong, jadikan otomatis 1 pecahan subtitle = 1 shot.
+- set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,visualType?,cameraMovement?,transitionOut?,cueIndices?,cueIds?}]) — WAJIB isi setiap kali user meminta rencana shot atau daftar ilustrasi; sertakan cueIndices (indeks 0-based ke subtitle.cues) bila adegan sudah punya pecahan subtitle agar cueIds shot langsung terhubung!
+- insert_template(sceneIndex?, templateId?, templateName?, cueIndex?, cueId?, visibleFromSec?, visibleToSec?) — pasang salah satu template grup dari activeProject/objectTemplates ke pecahan subtitle atau rentang waktu adegan.
 - set_camera(sceneIndex?, camera:{panX,panY,zoom,tilt}?, cameraKeyframes?:[{time,panX,panY,zoom,tilt,easing}], cameraMotionPreset?) untuk mengatur atau menganimasikan kamera virtual adegan!
 - set_narration(text), set_subtitle(text), set_title(text), update_subtitle(patch), update_title_card(patch), set_subtitle_position, set_title_position.
-- add_layer(sceneIndex?, title?, imageSrc?, topic?, layerRole?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
-- add_text(sceneIndex?, text, title?, xPct?, yPct?, fontSize?, visibleFromSec?, visibleToSec?), update_text(textId, patch), delete_text(textId).
-- add_shape(sceneIndex?, shape:'rectangle'|'ellipse'|'triangle'|'line', xPct?, yPct?, widthPct?, heightPct?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?), update_shape(shapeId, patch), delete_shape(shapeId).
+- add_layer(sceneIndex?, title?, imageSrc?, topic?, layerRole?, cueIndex?, cueId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
+- add_text(sceneIndex?, text, title?, cueIndex?, cueId?, xPct?, yPct?, fontSize?, visibleFromSec?, visibleToSec?), update_text(textId, patch), delete_text(textId).
+- add_shape(sceneIndex?, shape:'rectangle'|'ellipse'|'triangle'|'line', cueIndex?, cueId?, xPct?, yPct?, widthPct?, heightPct?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, visibleFromSec?, visibleToSec?), update_shape(shapeId, patch), delete_shape(shapeId).
 - add_marker(sceneIndex?, timeSec, label, markerKind:'shot'|'subtitle', color?), delete_marker(markerId).
 - generate_tts(sceneIndex?), batch_generate_tts(onlyMissing?:boolean) untuk generate TTS semua adegan sekaligus!
 - generate_image(sceneIndex?, text?), search_free_image(sceneIndex?, text), batch_generate_visuals(visualMode?:'ai'|'free-stock') untuk mengisi semua placeholder/slot shot yang belum bergambar!
@@ -516,9 +547,53 @@ ATURAN AKSI:
                         visualType: { type: Type.STRING },
                         cameraMovement: { type: Type.STRING },
                         transitionOut: { type: Type.STRING },
+                        cueIndices: {
+                          type: Type.ARRAY,
+                          items: { type: Type.NUMBER },
+                        },
+                        cueIds: {
+                          type: Type.ARRAY,
+                          items: { type: Type.STRING },
+                        },
                       },
                     },
                   },
+                  splitMode: { type: Type.STRING },
+                  maxWords: { type: Type.NUMBER },
+                  createShots: { type: Type.BOOLEAN },
+                  cues: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        start: { type: Type.NUMBER },
+                        end: { type: Type.NUMBER },
+                        text: { type: Type.STRING },
+                      },
+                      required: ['text'],
+                    },
+                  },
+                  cueGroups: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        cueIndices: {
+                          type: Type.ARRAY,
+                          items: { type: Type.NUMBER },
+                        },
+                        visualDescription: { type: Type.STRING },
+                        visualType: { type: Type.STRING },
+                        cameraMovement: { type: Type.STRING },
+                        transitionOut: { type: Type.STRING },
+                      },
+                      required: ['cueIndices'],
+                    },
+                  },
+                  cueIndex: { type: Type.NUMBER },
+                  cueId: { type: Type.STRING },
+                  templateId: { type: Type.STRING },
+                  templateName: { type: Type.STRING },
                   aspectRatio: { type: Type.STRING },
                   sceneCount: { type: Type.NUMBER },
                   sceneIndex: { type: Type.NUMBER },
@@ -734,8 +809,22 @@ Untuk setiap adegan berikan:
 - transition: salah satu dari none/dissolve/fade-black/slide-left/slide-right/slide-up/zoom/whip-pan-left/whip-pan-right/push-left/push-right/iris/camera-pan/page-turn
 - cameraMotionPreset: salah satu dari none/ken-zoom-in/ken-zoom-out/pan-left/pan-right/pan-up/float/sway
 - vignetteIntensity: angka 0..1
-- shots: WAJIB array berisi 1-3 shot berurutan dalam adegan ini; tiap shot berisi { narration, visualPrompt (penjelasan ilustrasi Bahasa Indonesia yang spesifik untuk shot ini agar jelas gambar apa yang harus diunggah), visualType (mis. ilustrasi_sejarah/foto_dokumenter/peta_animasi/rekonstruksi_sinematik), cameraMovement (zoom_in/zoom_out/pan_left/pan_right/pan_up/static), transitionOut (cross_dissolve/smooth_zoom/slide_left/cut) }
-- subtitleCues: array 2-5 cue {start,end,text} dengan waktu dalam detik sesuai durasi adegan, teks cue singkat (<=6 kata per cue)`,
+- shots: WAJIB array berisi 1-4 shot berurutan dalam adegan ini. Alur dua tingkat:
+  1. Pecah narasi tiap adegan menjadi pecahan-pecahan subtitle pendek (<= 6 kata per pecahan) yang disimpan di subtitlePhrases[].
+  2. Setiap shot dibangun dari 1 atau lebih pecahan subtitle berurutan:
+     - 1 pecahan subtitle = 1 shot (bila butuh cut visual cepat)
+     - 2-3 pecahan subtitle berurutan = 1 shot (bila 1 gambar/video ditahan lebih lama sementara subtitle berganti per pecahan)
+  Gabungan teks seluruh subtitlePhrases dalam satu shot harus sama dengan shot.narration, dan gabungan seluruh shot.narration sama dengan narrationText.
+  Tiap shot berisi:
+  {
+    narration,
+    subtitlePhrases: array 1-3 frasa pendek (<=6 kata per item) yang membangun narasi shot ini,
+    visualPrompt (penjelasan ilustrasi Bahasa Indonesia yang spesifik untuk shot ini agar jelas gambar apa yang harus diunggah/dibuat),
+    visualType (mis. ilustrasi_sejarah/foto_dokumenter/peta_animasi/rekonstruksi_sinematik),
+    cameraMovement (zoom_in/zoom_out/pan_left/pan_right/pan_up/static),
+    transitionOut (cross_dissolve/smooth_zoom/slide_left/cut)
+  }
+- subtitleCues (opsional): array cue {start,end,text} sesuai gabungan subtitlePhrases seluruh shot adegan`,
     config: {
       responseMimeType: 'application/json',
       responseSchema: {
@@ -762,12 +851,16 @@ Untuk setiap adegan berikan:
                     type: Type.OBJECT,
                     properties: {
                       narration: { type: Type.STRING },
+                      subtitlePhrases: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
                       visualPrompt: { type: Type.STRING },
                       visualType: { type: Type.STRING },
                       cameraMovement: { type: Type.STRING },
                       transitionOut: { type: Type.STRING },
                     },
-                    required: ['narration', 'visualPrompt'],
+                    required: ['narration', 'subtitlePhrases', 'visualPrompt'],
                   },
                 },
                 subtitleCues: {

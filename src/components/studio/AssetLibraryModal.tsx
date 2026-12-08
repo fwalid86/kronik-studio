@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Image as ImageIcon, Search, Star, Trash2, Upload, X } from 'lucide-react';
+import { Image as ImageIcon, Loader2, Search, Star, Trash2, Upload, X } from 'lucide-react';
 import {
   deleteAssetFromLibrary,
   fetchAssetLibrary,
@@ -15,6 +15,7 @@ interface Props {
   onInsert: (asset: AssetLibraryItem) => void;
   targetLabel?: string | null;
   visualOnly?: boolean;
+  audioOnly?: boolean;
 }
 
 const LAST_FOLDER_KEY = 'kronik-studio:asset-folder';
@@ -27,9 +28,12 @@ export function AssetLibraryModal({
   onInsert,
   targetLabel,
   visualOnly = false,
+  audioOnly = false,
 }: Props) {
   const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [busyPercent, setBusyPercent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [folder, setFolder] = useState<string>(() => {
@@ -42,15 +46,22 @@ export function AssetLibraryModal({
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [newFolder, setNewFolder] = useState('');
 
-  const refresh = async () => {
-    setBusy(true);
+  const refresh = async (silent = false) => {
+    if (!silent) {
+      setBusy(true);
+      setBusyLabel('Memuat pustaka aset...');
+      setBusyPercent(null);
+    }
     setError(null);
     try {
       setAssets(await fetchAssetLibrary());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat pustaka aset.');
     } finally {
-      setBusy(false);
+      if (!silent) {
+        setBusy(false);
+        setBusyLabel(null);
+      }
     }
   };
 
@@ -95,33 +106,47 @@ export function AssetLibraryModal({
     const selected = fileList ? Array.from(fileList) : [];
     if (selected.length === 0) return;
     setBusy(true);
+    setBusyLabel(`Mengunggah ${selected.length} aset...`);
+    setBusyPercent(0);
     setError(null);
     try {
       const targetFolder = folder !== ALL_FOLDERS && folder !== NO_FOLDER ? folder : '';
-      for (const file of selected) {
-        const created = await uploadAssetToLibrary(file);
+      for (let i = 0; i < selected.length; i++) {
+        const file = selected[i];
+        setBusyLabel(`Mengunggah (${i + 1}/${selected.length}): ${file.name}`);
+        const created = await uploadAssetToLibrary(file, (pct) => {
+          const totalPct = Math.round(((i * 100 + pct) / selected.length));
+          setBusyPercent(totalPct);
+        });
         if (targetFolder && created.filename) {
           await updateAssetMetaOnServer(created.filename, { folder: targetFolder });
         }
       }
-      await refresh();
+      setBusyLabel('Menyegarkan pustaka aset...');
+      setBusyPercent(100);
+      await refresh(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengunggah aset.');
     } finally {
       setBusy(false);
+      setBusyLabel(null);
+      setBusyPercent(null);
     }
   };
 
   const handleDelete = async (filename: string) => {
     setBusy(true);
+    setBusyLabel(`Menghapus ${filename}...`);
+    setBusyPercent(null);
     setError(null);
     try {
       await deleteAssetFromLibrary(filename);
-      await refresh();
+      await refresh(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus aset.');
     } finally {
       setBusy(false);
+      setBusyLabel(null);
     }
   };
 
@@ -186,7 +211,13 @@ export function AssetLibraryModal({
             <input
               type="file"
               multiple
-              accept={visualOnly ? 'image/*,video/*' : 'image/*,audio/*,video/*'}
+              accept={
+                visualOnly
+                  ? 'image/*,video/*'
+                  : audioOnly
+                    ? 'audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac'
+                    : 'image/*,audio/*,video/*'
+              }
               className="hidden"
               onChange={(e) => {
                 const picked = Array.from(e.target.files ?? []);
@@ -222,8 +253,33 @@ export function AssetLibraryModal({
             Favorit
           </button>
 
-          {busy && <span className="text-xs text-slate-400">Memproses...</span>}
         </div>
+
+        {busy && (
+          <div className="mb-3 rounded-md border border-indigo-700/50 bg-indigo-950/60 px-3 py-2 text-xs text-indigo-200">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-300" />
+                <span className="truncate">{busyLabel || 'Memproses...'}</span>
+              </span>
+              {typeof busyPercent === 'number' && (
+                <span className="shrink-0 font-mono text-[11px] text-indigo-300 tabular-nums">
+                  {busyPercent}%
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-indigo-950/90">
+              {typeof busyPercent === 'number' ? (
+                <div
+                  className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
+                  style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+                />
+              ) : (
+                <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <select
@@ -284,7 +340,12 @@ export function AssetLibraryModal({
         )}
 
         <div className="studio-scroll min-h-0 flex-1 overflow-y-auto">
-          {visibleAssets.length === 0 ? (
+          {busy && assets.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 rounded border border-slate-800 bg-slate-900/40 px-4 py-10 text-xs text-slate-400">
+              <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+              <span>Memuat pustaka aset...</span>
+            </div>
+          ) : visibleAssets.length === 0 ? (
             <p className="rounded border border-dashed border-slate-800 px-3 py-6 text-center text-xs text-slate-500">
               {assets.length === 0
                 ? 'Belum ada aset. Unggah file untuk mulai.'
@@ -365,19 +426,23 @@ export function AssetLibraryModal({
                       {(() => {
                         const isAudioFile = /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(a.filename);
                         const blockedAudio = visualOnly && isAudioFile;
+                        const blockedVisual = audioOnly && !isAudioFile;
+                        const isBlocked = blockedAudio || blockedVisual;
                         return (
                           <button
                             type="button"
-                            disabled={blockedAudio}
+                            disabled={isBlocked}
                             onClick={() => onInsert(a)}
                             title={
                               blockedAudio
                                 ? 'Slot ini membutuhkan gambar atau video'
-                                : 'Sisipkan aset ini'
+                                : blockedVisual
+                                  ? 'Slot ini membutuhkan file audio'
+                                  : 'Sisipkan aset ini'
                             }
                             className="flex-1 rounded bg-[#4F46E5] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3] disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
                           >
-                            {blockedAudio ? 'Hanya Visual' : 'Sisipkan'}
+                            {blockedAudio ? 'Hanya Visual' : blockedVisual ? 'Hanya Audio' : 'Sisipkan'}
                           </button>
                         );
                       })()}

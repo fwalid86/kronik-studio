@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TtsCachePanel } from './TtsCachePanel';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Clapperboard, ClipboardPaste, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, LayoutTemplate, Image as ImageIcon, Layers, Mic, MoreVertical, PanelLeftClose, Plus, Sparkles, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Clapperboard, ClipboardPaste, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, LayoutTemplate, Image as ImageIcon, Layers, Loader2, Mic, MoreVertical, PanelLeftClose, Plus, Sparkles, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
 import {
   deleteAssetFromLibrary,
   fetchAssetLibrary,
@@ -32,6 +32,7 @@ interface SceneRailProps {
   aspectRatio: AspectRatioMode;
   autoFitDuration: boolean;
   busyMessage: string | null;
+  busyPercent?: number | null;
   onSelectScene: (idx: number) => void;
   onSelectSceneDetail?: (idx: number) => void;
   onSelectLayerInScene?: (sceneIdx: number, layerId: string) => void;
@@ -97,6 +98,7 @@ export function SceneRail({
   aspectRatio,
   autoFitDuration,
   busyMessage,
+  busyPercent,
   onSelectScene,
   onSelectSceneDetail,
   onSelectLayerInScene,
@@ -217,8 +219,11 @@ export function SceneRail({
   }, [openSceneMenuIdx, openAddMenuSceneIdx, openActionsMenuSceneIdx, openGroupMenuId]);
 
   const [fullNarrationOpen, setFullNarrationOpen] = useState(false);
+  const [fullNarrationCopyState, setFullNarrationCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
   const [assetBusy, setAssetBusy] = useState(false);
+  const [assetBusyLabel, setAssetBusyLabel] = useState<string | null>(null);
+  const [assetBusyPercent, setAssetBusyPercent] = useState<number | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [assetFolderFilter, setAssetFolderFilter] = useState(ALL_ASSET_FOLDERS);
   const [newAssetFolder, setNewAssetFolder] = useState('');
@@ -234,15 +239,22 @@ export function SceneRail({
   const assetFileRef = useRef<HTMLInputElement | null>(null);
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  const refreshAssets = async () => {
-    setAssetBusy(true);
+  const refreshAssets = async (silent = false) => {
+    if (!silent) {
+      setAssetBusy(true);
+      setAssetBusyLabel('Memuat pustaka aset...');
+      setAssetBusyPercent(null);
+    }
     setAssetError(null);
     try {
       setAssets(await fetchAssetLibrary());
     } catch (err) {
       setAssetError(err instanceof Error ? err.message : 'Gagal memuat aset.');
     } finally {
-      setAssetBusy(false);
+      if (!silent) {
+        setAssetBusy(false);
+        setAssetBusyLabel(null);
+      }
     }
   };
 
@@ -261,14 +273,17 @@ export function SceneRail({
   const handleDeleteAsset = async (filename: string) => {
     if (!window.confirm(`Hapus aset "${filename}"? Tindakan ini tidak bisa dibatalkan.`)) return;
     setAssetBusy(true);
+    setAssetBusyLabel(`Menghapus ${filename}...`);
+    setAssetBusyPercent(null);
     setAssetError(null);
     try {
       await deleteAssetFromLibrary(filename);
-      await refreshAssets();
+      await refreshAssets(true);
     } catch (err) {
       setAssetError(err instanceof Error ? err.message : 'Gagal menghapus aset.');
     } finally {
       setAssetBusy(false);
+      setAssetBusyLabel(null);
     }
   };
 
@@ -398,17 +413,39 @@ export function SceneRail({
         </button>
       </div>
       {busyMessage && (
-        <div className="flex items-center justify-between gap-2 border-b border-indigo-700/40 bg-indigo-950/50 px-3 py-1.5 text-xs text-indigo-200">
-          <span className="min-w-0 truncate">{busyMessage}</span>
-          {batchRunning && onCancelBatch && (
-            <button
-              type="button"
-              onClick={onCancelBatch}
-              className="shrink-0 rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/70"
-            >
-              Batalkan
-            </button>
-          )}
+        <div className="border-b border-indigo-700/40 bg-indigo-950/50 px-3 py-2 text-xs text-indigo-200">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-300" />
+              <span className="min-w-0 truncate">{busyMessage}</span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {typeof busyPercent === 'number' && (
+                <span className="font-mono text-[10px] text-indigo-300 tabular-nums">
+                  {Math.round(busyPercent)}%
+                </span>
+              )}
+              {batchRunning && onCancelBatch && (
+                <button
+                  type="button"
+                  onClick={onCancelBatch}
+                  className="shrink-0 rounded border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/70"
+                >
+                  Batalkan
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-indigo-950">
+            {typeof busyPercent === 'number' ? (
+              <div
+                className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
+                style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+              />
+            ) : (
+              <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
+            )}
+          </div>
         </div>
       )}
 
@@ -1578,11 +1615,18 @@ export function SceneRail({
                   onChange={async (e) => {
                     const files = e.target.files;
                     if (!files || files.length === 0) return;
+                    const list = Array.from(files);
                     setAssetBusy(true);
+                    setAssetBusyLabel(`Mengunggah ${list.length} aset...`);
+                    setAssetBusyPercent(0);
                     setAssetError(null);
                     try {
-                      for (const file of Array.from(files)) {
-                        const created = await uploadAssetToLibrary(file);
+                      for (let i = 0; i < list.length; i++) {
+                        const file = list[i];
+                        setAssetBusyLabel(`Mengunggah (${i + 1}/${list.length}): ${file.name}`);
+                        const created = await uploadAssetToLibrary(file, (pct) => {
+                          setAssetBusyPercent(Math.round((i * 100 + pct) / list.length));
+                        });
                         if (
                           assetFolderFilter !== ALL_ASSET_FOLDERS &&
                           assetFolderFilter !== NO_ASSET_FOLDER
@@ -1592,11 +1636,14 @@ export function SceneRail({
                           });
                         }
                       }
-                      await refreshAssets();
+                      setAssetBusyPercent(100);
+                      await refreshAssets(true);
                     } catch (err) {
                       setAssetError(err instanceof Error ? err.message : 'Gagal mengunggah aset.');
                     } finally {
                       setAssetBusy(false);
+                      setAssetBusyLabel(null);
+                      setAssetBusyPercent(null);
                       if (assetFileRef.current) assetFileRef.current.value = '';
                     }
                   }}
@@ -1607,6 +1654,31 @@ export function SceneRail({
               Aset dikelompokkan per jenis file (gambar, video, suara). Buat folder, pindahkan
               aset lewat menu folder di tiap kartu, atau hapus aset yang tidak dipakai.
             </p>
+            {assetBusy && (
+              <div className="rounded border border-indigo-700/40 bg-indigo-950/50 px-2.5 py-1.5 text-[11px] text-indigo-200">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-indigo-300" />
+                    <span className="truncate">{assetBusyLabel || 'Memproses aset...'}</span>
+                  </span>
+                  {typeof assetBusyPercent === 'number' && (
+                    <span className="font-mono text-[10px] text-indigo-300 tabular-nums">
+                      {assetBusyPercent}%
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-indigo-950">
+                  {typeof assetBusyPercent === 'number' ? (
+                    <div
+                      className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
+                      style={{ width: `${Math.max(4, Math.min(100, assetBusyPercent))}%` }}
+                    />
+                  ) : (
+                    <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
+                  )}
+                </div>
+              </div>
+            )}
             {assetError && (
               <p className="text-[10px] text-red-300">{assetError}</p>
             )}
@@ -1654,7 +1726,10 @@ export function SceneRail({
 
           <div className="space-y-3">
             {assetBusy && assets.length === 0 ? (
-              <p className="text-[10px] text-slate-500">Memuat aset...</p>
+              <div className="flex items-center gap-2 rounded border border-slate-800 bg-slate-900/40 px-3 py-4 text-[11px] text-slate-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                <span>Memuat aset...</span>
+              </div>
             ) : assets.length === 0 ? (
               <p className="text-[10px] text-slate-500">Belum ada aset.</p>
             ) : groupedAssets.length === 0 ? (
@@ -1731,7 +1806,10 @@ export function SceneRail({
               <span className="font-semibold text-slate-100">Narasi Lengkap Proyek</span>
               <button
                 type="button"
-                onClick={() => setFullNarrationOpen(false)}
+                onClick={() => {
+                  setFullNarrationOpen(false);
+                  setFullNarrationCopyState('idle');
+                }}
                 aria-label="Tutup"
                 className="rounded px-2 py-1 text-slate-300 hover:bg-[#181C27]"
               >
@@ -1788,19 +1866,70 @@ export function SceneRail({
                 </div>
               ))}
             </div>
-            <div className="flex justify-end border-t border-[#242938] px-4 py-3">
+            <div className="flex items-center justify-between gap-3 border-t border-[#242938] px-4 py-3">
+              <span className="text-[11px] text-slate-400">
+                {fullNarrationCopyState === 'copied'
+                  ? 'Semua narasi berhasil disalin ke clipboard.'
+                  : fullNarrationCopyState === 'error'
+                    ? 'Gagal menyalin otomatis. Silakan blok teks lalu tekan Ctrl+C.'
+                    : ''}
+              </span>
               <button
                 type="button"
-                onClick={() => {
+                disabled={scenes.length === 0}
+                onClick={async () => {
                   const full = scenes
                     .map((s, i) => `Adegan ${i + 1}${s.title ? ` — ${s.title}` : ''}:\n${(s.narrationText ?? '').trim()}`)
                     .filter((t) => t.trim())
                     .join('\n\n');
-                  navigator.clipboard?.writeText(full).catch(() => {});
+                  if (!full) return;
+                  let copied = false;
+                  try {
+                    if (navigator.clipboard && window.isSecureContext) {
+                      await navigator.clipboard.writeText(full);
+                      copied = true;
+                    }
+                  } catch {
+                    copied = false;
+                  }
+                  if (!copied) {
+                    try {
+                      const ta = document.createElement('textarea');
+                      ta.value = full;
+                      ta.setAttribute('readonly', '');
+                      ta.style.position = 'fixed';
+                      ta.style.top = '0';
+                      ta.style.left = '0';
+                      ta.style.opacity = '0';
+                      ta.style.pointerEvents = 'none';
+                      document.body.appendChild(ta);
+                      ta.focus();
+                      ta.select();
+                      ta.setSelectionRange(0, ta.value.length);
+                      copied = document.execCommand('copy');
+                      document.body.removeChild(ta);
+                    } catch {
+                      copied = false;
+                    }
+                  }
+                  setFullNarrationCopyState(copied ? 'copied' : 'error');
+                  window.setTimeout(() => {
+                    setFullNarrationCopyState('idle');
+                  }, 2200);
                 }}
-                className="rounded border border-[#242938] bg-[#181C27] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40"
               >
-                Salin Semua
+                {fullNarrationCopyState === 'copied' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="text-emerald-300">Tersalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Salin Semua</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
