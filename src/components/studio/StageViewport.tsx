@@ -83,6 +83,7 @@ interface StageViewportProps {
   onResizeTextScale?: (textId: string, scale: number) => void;
   onResizeTextScaleRatios?: (
     textId: string,
+    scale: number,
     scaleX: number,
     scaleY: number,
     xPct: number,
@@ -111,25 +112,22 @@ interface StageViewportProps {
   ) => void;
   onDragSubtitlePosition: (xPct: number, yPct: number) => void;
   onDragTitlePosition: (xPct: number, yPct: number) => void;
+  stageZoom?: 'fit' | 0.5 | 0.75 | 1 | 1.25;
+  showGuides?: boolean;
+  showSafeZones?: boolean;
+  /** Mode fokus subtitle: hanya kotak subtitle & handle-nya yang interaktif di kanvas. */
+  subtitleFocus?: boolean;
 }
 
-// Titik pegangan di sudut dan tepi objek: sumbu menentukan dimensi yang berubah.
-const RESIZE_HANDLES: {
-  pos: string;
-  cursor: string;
-  axis: 'x' | 'y' | 'both';
-  /** Sisi yang digerakkan: -1 = kiri/atas, +1 = kanan/bawah, 0 = tidak. */
-  sx: number;
-  sy: number;
-}[] = [
-  { pos: '-top-2 -left-2', cursor: 'cursor-nwse-resize', axis: 'both', sx: -1, sy: -1 },
-  { pos: '-top-2 -right-2', cursor: 'cursor-nesw-resize', axis: 'both', sx: 1, sy: -1 },
-  { pos: '-bottom-2 -left-2', cursor: 'cursor-nesw-resize', axis: 'both', sx: -1, sy: 1 },
-  { pos: '-bottom-2 -right-2', cursor: 'cursor-nwse-resize', axis: 'both', sx: 1, sy: 1 },
-  { pos: '-top-2 left-1/2 -translate-x-1/2', cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: -1 },
-  { pos: '-bottom-2 left-1/2 -translate-x-1/2', cursor: 'cursor-ns-resize', axis: 'y', sx: 0, sy: 1 },
-  { pos: 'top-1/2 -left-2 -translate-y-1/2', cursor: 'cursor-ew-resize', axis: 'x', sx: -1, sy: 0 },
-  { pos: 'top-1/2 -right-2 -translate-y-1/2', cursor: 'cursor-ew-resize', axis: 'x', sx: 1, sy: 0 },
+const HANDLE_DIRS: readonly [number, number][] = [
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1],
+  [0, -1],
+  [0, 1],
+  [-1, 0],
+  [1, 0],
 ];
 
 export function StageViewport({
@@ -169,6 +167,10 @@ export function StageViewport({
   onResizeGroupMembers,
   onDragSubtitlePosition,
   onDragTitlePosition,
+  stageZoom = 'fit',
+  showGuides = false,
+  showSafeZones = false,
+  subtitleFocus = false,
 }: StageViewportProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
@@ -222,6 +224,8 @@ export function StageViewport({
         startY: number;
         origX: number;
         origY: number;
+        clampHalfW?: number;
+        clampHalfH?: number;
         groupBase?: CanvasGroupMember[];
       }
     | {
@@ -230,6 +234,8 @@ export function StageViewport({
         startY: number;
         origX: number;
         origY: number;
+        clampHalfW?: number;
+        clampHalfH?: number;
         groupBase?: CanvasGroupMember[];
       }
     | {
@@ -239,6 +245,8 @@ export function StageViewport({
         startY: number;
         origX: number;
         origY: number;
+        clampHalfW?: number;
+        clampHalfH?: number;
         groupBase?: CanvasGroupMember[];
       }
     | {
@@ -263,7 +271,7 @@ export function StageViewport({
     x: null,
     y: null,
   });
-  // Tarik sudut kanan-bawah objek terpilih untuk mengatur lebar/tinggi/skala.
+  // Tarik sudut/tepi objek terpilih untuk mengatur lebar/tinggi/skala.
   const [resizeTarget, setResizeTarget] = useState<
     | {
         type: 'shape';
@@ -272,6 +280,8 @@ export function StageViewport({
         baseH: number;
         baseX: number;
         baseY: number;
+        baseScale: number;
+        baseRotation: number;
         startX: number;
         startY: number;
         axis?: 'x' | 'y' | 'both';
@@ -284,6 +294,9 @@ export function StageViewport({
         id: string;
         baseW: number;
         baseX: number;
+        baseScale: number;
+        baseScaleX: number;
+        baseRotation: number;
         startX: number;
         startY: number;
         sx?: number;
@@ -297,10 +310,16 @@ export function StageViewport({
         baseScaleY: number;
         baseHalfW: number;
         baseHalfH: number;
+        baseRotation: number;
         baseX: number;
         baseY: number;
         startX: number;
         startY: number;
+        centerX: number;
+        centerY: number;
+        oppX: number;
+        oppY: number;
+        baseDist: number;
         axis?: 'x' | 'y' | 'both';
         sx?: number;
         sy?: number;
@@ -336,6 +355,8 @@ export function StageViewport({
         sy?: number;
         centerX: number;
         centerY: number;
+        oppX: number;
+        oppY: number;
         baseDist: number;
         groupBase?: CanvasGroupMember[];
       }
@@ -562,7 +583,9 @@ export function StageViewport({
         setFrameBox({ width: 0, height: 0 });
         return;
       }
-      const width = Math.floor(Math.min(availWidth, availHeight * ratio));
+      const fitWidth = Math.floor(Math.min(availWidth, availHeight * ratio));
+      const scaleFactor = stageZoom === 'fit' ? 1 : stageZoom;
+      const width = Math.max(120, Math.floor(fitWidth * scaleFactor));
       setFrameBox({ width, height: Math.floor(width / ratio) });
     };
     update();
@@ -573,7 +596,7 @@ export function StageViewport({
       observer.disconnect();
       desktopQuery.removeEventListener('change', update);
     };
-  }, [isPortrait]);
+  }, [isPortrait, stageZoom]);
 
   // Measure the stage in CSS pixels so the subtitle can use the same
   // proportional layout as the video renderer.
@@ -700,7 +723,13 @@ export function StageViewport({
       const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
       const to = typeof shape.visibleToSec === 'number' ? shape.visibleToSec : null;
       if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
-      pushBox(shape.xPct, shape.yPct, shape.widthPct / 2, shape.heightPct / 2);
+      const shapeKfs = shape.keyframes || [];
+      const shapeKf =
+        shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, localTimeSec) : null;
+      const shapeX = shapeKf?.xPct ?? shape.xPct;
+      const shapeY = shapeKf?.yPct ?? shape.yPct;
+      const shapeScale = (shape.scale ?? 1) * (shapeKf?.scale ?? 1);
+      pushBox(shapeX, shapeY, (shape.widthPct * shapeScale) / 2, (shape.heightPct * shapeScale) / 2);
     }
 
     for (const t of scene.textOverlays || []) {
@@ -820,14 +849,17 @@ export function StageViewport({
     }
     for (const s of scene.shapes || []) {
       if (s.groupId !== groupId) continue;
+      const shapeKfs = s.keyframes || [];
+      const shapeKf =
+        shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, localTimeSec) : null;
       members.push({
         type: 'shape',
         id: s.id,
-        xPct: s.xPct,
-        yPct: s.yPct,
+        xPct: shapeKf?.xPct ?? s.xPct,
+        yPct: shapeKf?.yPct ?? s.yPct,
         widthPct: s.widthPct,
         heightPct: s.heightPct,
-        scale: s.scale ?? 1,
+        scale: (s.scale ?? 1) * (shapeKf?.scale ?? 1),
       });
     }
     return members;
@@ -837,284 +869,524 @@ export function StageViewport({
     !!multiSelection?.some((m) => m.type === type && m.id === id);
   const multiActive = !!multiSelection && multiSelection.length > 0;
 
-  /** Pegangan di sudut & tepi objek terpilih (edge = satu dimensi). */
-  const renderResizeHandles = (
+  /**
+   * Render kotak seleksi & pegangan 8 titik di luar overflow-hidden agar
+   * tidak pernah terpotong di tepi kanvas dan selalu mengikuti rotasi/skala objek.
+   */
+  const renderUnclippedBoxHandles = (params: {
+    keyPrefix: string;
+    cxPct: number;
+    cyPct: number;
+    halfW: number;
+    halfH: number;
+    rotationDeg: number;
+    color: 'indigo' | 'cyan';
+    widthOnly?: boolean;
+    showRing?: boolean;
+    titleForAxis: (axis: 'x' | 'y' | 'both') => string;
+    colorForAxis?: (axis: 'x' | 'y' | 'both') => 'indigo' | 'cyan';
     onStart: (
       e: React.PointerEvent<HTMLSpanElement>,
       axis: 'x' | 'y' | 'both',
       sx: number,
       sy: number
-    ) => void,
-    opts: { title: string; color: 'indigo' | 'cyan'; widthOnly?: boolean }
-  ) =>
-    RESIZE_HANDLES.filter((h) => !(opts.widthOnly && h.axis === 'y')).map(
-      (handle) => (
-        <span
-          key={handle.pos}
-          role="presentation"
-          title={opts.title}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            try {
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          } catch {
-            /* pointer sintetis / sudah dilepas */
-          }
-            onStart(e, handle.axis, handle.sx, handle.sy);
-          }}
-          className={`absolute z-20 h-4 w-4 rounded-full border-2 border-slate-950 shadow-md ${handle.pos} ${handle.cursor} ${
-            opts.color === 'cyan' ? 'bg-cyan-300' : 'bg-indigo-300'
-          }`}
-        />
-      )
-    );
+    ) => void;
+  }) => {
+    const {
+      keyPrefix,
+      cxPct,
+      cyPct,
+      halfW,
+      halfH,
+      rotationDeg,
+      color,
+      widthOnly,
+      showRing = false,
+      titleForAxis,
+      colorForAxis,
+      onStart,
+    } = params;
+    const W = stageSize.width > 0 ? stageSize.width : 1;
+    const H = stageSize.height > 0 ? stageSize.height : 1;
+    const rad = (rotationDeg * Math.PI) / 180;
+    const cosR = Math.cos(rad);
+    const sinR = Math.sin(rad);
+    const edgePoint = (dxPct: number, dyPct: number) => {
+      const dx = (dxPct / 100) * W;
+      const dy = (dyPct / 100) * H;
+      return {
+        x: cxPct + ((dx * cosR - dy * sinR) / W) * 100,
+        y: cyPct + ((dx * sinR + dy * cosR) / H) * 100,
+      };
+    };
+    const cursorFor = (dxPct: number, dyPct: number) => {
+      const dx = (dxPct / 100) * W;
+      const dy = (dyPct / 100) * H;
+      const angle = (Math.atan2(dy, dx) * 180) / Math.PI + rotationDeg;
+      const deg = ((angle % 180) + 180) % 180;
+      if (deg < 22.5 || deg >= 157.5) return 'cursor-ew-resize';
+      if (deg < 67.5) return 'cursor-nwse-resize';
+      if (deg < 112.5) return 'cursor-ns-resize';
+      return 'cursor-nesw-resize';
+    };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const corners = HANDLE_DIRS.filter(([dx, dy]) => {
+      const axis: 'x' | 'y' | 'both' = dx === 0 ? 'y' : dy === 0 ? 'x' : 'both';
+      return !(widthOnly && axis === 'y');
+    }).map(([dx, dy]) => {
+      const offX = dx * halfW;
+      const offY = dy * halfH;
+      const p = edgePoint(offX, offY);
+      const axis: 'x' | 'y' | 'both' = dx === 0 ? 'y' : dy === 0 ? 'x' : 'both';
+      return {
+        x: p.x,
+        y: p.y,
+        cursor: cursorFor(offX, offY),
+        axis,
+        sx: dx,
+        sy: dy,
+      };
+    });
+
+    const boxWpx = Math.max(4, (halfW * 2 / 100) * W);
+    const boxHpx = Math.max(4, (halfH * 2 / 100) * H);
+
+    return (
+      <div key={keyPrefix} className="pointer-events-none absolute inset-0 z-30">
+        {showRing && (
+          <div
+            aria-hidden="true"
+            className={`absolute border-2 ${
+              color === 'cyan' ? 'border-cyan-400/90' : 'border-indigo-400/95'
+            }`}
+            style={{
+              left: `${cxPct}%`,
+              top: `${cyPct}%`,
+              width: `${boxWpx}px`,
+              height: `${boxHpx}px`,
+              transform: `translate(-50%, -50%) rotate(${rotationDeg}deg)`,
+            }}
+          />
+        )}
+        {corners.map((corner, cornerIdx) => {
+          const handleColor = colorForAxis ? colorForAxis(corner.axis) : color;
+          return (
+            <span
+              key={`${keyPrefix}-h-${cornerIdx}`}
+              role="presentation"
+              title={titleForAxis(corner.axis)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                } catch {
+                  /* pointer sintetis / sudah dilepas */
+                }
+                onStart(e, corner.axis, corner.sx, corner.sy);
+              }}
+              className={`pointer-events-auto absolute z-30 h-4 w-4 -translate-x-1/2 -translate-y-1/2 touch-none rounded-full border-2 border-slate-950 shadow-md ${corner.cursor} ${
+                handleColor === 'cyan' ? 'bg-cyan-300' : 'bg-indigo-300'
+              }`}
+              style={{ left: `${corner.x}%`, top: `${corner.y}%` }}
+            />
+          );
+        })}
+      </div>
+    );
+  };
+
+  const handlePointerMoveImpl = (clientX: number, clientY: number, altKey: boolean, shiftKey: boolean) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return;
+
+    const round1 = (v: number) => Math.round(v * 10) / 10;
+    const clamp = (v: number, min: number, max: number) =>
+      Math.max(min, Math.min(max, round1(v)));
+    const clampRatio = (v: number) =>
+      Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
+
+    const rotateLocalPctToStage = (
+      localPctX: number,
+      localPctY: number,
+      rotDeg: number
+    ) => {
+      if (Math.abs(rotDeg) < 0.01) {
+        return { x: localPctX, y: localPctY };
+      }
+      const rad = (rotDeg * Math.PI) / 180;
+      const cosR = Math.cos(rad);
+      const sinR = Math.sin(rad);
+      const lxPx = (localPctX / 100) * rect.width;
+      const lyPx = (localPctY / 100) * rect.height;
+      return {
+        x: ((lxPx * cosR - lyPx * sinR) / rect.width) * 100,
+        y: ((lxPx * sinR + lyPx * cosR) / rect.height) * 100,
+      };
+    };
+
+    const screenDeltaToLocalPct = (
+      dPxX: number,
+      dPxY: number,
+      rotDeg: number
+    ) => {
+      if (Math.abs(rotDeg) < 0.01) {
+        return {
+          dxPct: (dPxX / rect.width) * 100,
+          dyPct: (dPxY / rect.height) * 100,
+        };
+      }
+      const rad = (rotDeg * Math.PI) / 180;
+      const cosR = Math.cos(rad);
+      const sinR = Math.sin(rad);
+      const lxPx = dPxX * cosR + dPxY * sinR;
+      const lyPx = -dPxX * sinR + dPxY * cosR;
+      return {
+        dxPct: (lxPx / rect.width) * 100,
+        dyPct: (lyPx / rect.height) * 100,
+      };
+    };
+
+    const projectScaleFactor = (
+      anchorX: number,
+      anchorY: number,
+      startX: number,
+      startY: number,
+      curX: number,
+      curY: number,
+      fallbackDist: number
+    ) => {
+      const v0x = startX - anchorX;
+      const v0y = startY - anchorY;
+      const vx = curX - anchorX;
+      const vy = curY - anchorY;
+      const dot0 = v0x * v0x + v0y * v0y;
+      const raw =
+        dot0 > 16
+          ? (vx * v0x + vy * v0y) / dot0
+          : Math.hypot(vx, vy) / Math.max(8, fallbackDist);
+      return Math.max(0.1, Math.min(4, raw));
+    };
 
     if (resizeTarget) {
       if (resizeTarget.type === 'layer') {
         const axis = resizeTarget.axis ?? 'both';
         const sx = resizeTarget.sx ?? 1;
         const sy = resizeTarget.sy ?? 1;
-        // Layer cover selalu lebih besar dari frame, jadi handle-nya diskalakan
-        // dari titik tengah (tanpa menggeser x/y) agar objek tidak melompat.
         const isCoverLayer =
           scene.layers.find((l) => l.id === resizeTarget.id)?.fitMode === 'cover';
-        let factor = 1;
-        let hasFactor = false;
+        const centerAnchored = altKey || isCoverLayer;
+
         if (axis === 'both') {
-          const dist = Math.hypot(
-            e.clientX - resizeTarget.centerX,
-            e.clientY - resizeTarget.centerY
-          );
-          if (resizeTarget.baseDist > 4) {
-            factor = Math.max(0.1, Math.min(4, dist / resizeTarget.baseDist));
-            hasFactor = true;
-          }
-        } else if (axis === 'x') {
-          const dxPct = ((e.clientX - resizeTarget.startX) / rect.width) * 100;
-          const halfDelta = e.altKey ? sx * dxPct : (sx * dxPct) / 2;
-          const newHalf = resizeTarget.baseHalfW + halfDelta;
-          if (resizeTarget.baseHalfW > 0 && newHalf > 0) {
-            factor = Math.max(0.1, Math.min(4, newHalf / resizeTarget.baseHalfW));
-            hasFactor = true;
-          }
-        } else {
-          const dyPct = ((e.clientY - resizeTarget.startY) / rect.height) * 100;
-          const halfDelta = e.altKey ? sy * dyPct : (sy * dyPct) / 2;
-          const newHalf = resizeTarget.baseHalfH + halfDelta;
-          if (resizeTarget.baseHalfH > 0 && newHalf > 0) {
-            factor = Math.max(0.1, Math.min(4, newHalf / resizeTarget.baseHalfH));
-            hasFactor = true;
-          }
-        }
-        if (hasFactor) {
-          const nextScale = resizeTarget.baseScale * factor;
+          const factor = centerAnchored
+            ? projectScaleFactor(
+                resizeTarget.centerX,
+                resizeTarget.centerY,
+                resizeTarget.startX,
+                resizeTarget.startY,
+                clientX,
+                clientY,
+                resizeTarget.baseDist
+              )
+            : projectScaleFactor(
+                resizeTarget.oppX,
+                resizeTarget.oppY,
+                resizeTarget.startX,
+                resizeTarget.startY,
+                clientX,
+                clientY,
+                resizeTarget.baseDist * 2
+              );
           if (
             resizeTarget.groupBase &&
             resizeTarget.groupBase.length > 0 &&
             resizeTarget.baseScale > 0
           ) {
-            const factorX = axis === 'y' ? 1 : factor;
-            const factorY = axis === 'x' ? 1 : factor;
-            onResizeGroupMembers?.(resizeTarget.groupBase, factorX, factorY);
+            onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
           } else {
-            const clampRatio = (v: number) =>
-              Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
-            // Skala seragam (scale) diperbarui saat kedua sumbu diskalakan,
-            // agar properti objek di inspector ikut berubah; scaleX/scaleY
-            // tetap untuk kasus non-seragam (satu sumbu).
-            const nextScale =
-              axis === 'both'
-                ? clampRatio(resizeTarget.baseScale * factor)
-                : resizeTarget.baseScale;
-            const nextRx =
-              axis === 'both'
-                ? resizeTarget.baseScaleX
-                : clampRatio(
-                    resizeTarget.baseScaleX * (axis === 'y' ? 1 : factor)
-                  );
-            const nextRy =
-              axis === 'both'
-                ? resizeTarget.baseScaleY
-                : clampRatio(
-                    resizeTarget.baseScaleY * (axis === 'x' ? 1 : factor)
-                  );
-            const alt = e.altKey;
-            // Cover & objek yang diputar diskalakan dari titik tengah: rumus
-            // anchor sudut hanya benar untuk objek tegak yang tidak terpotong.
-            const centerAnchored =
-              alt || isCoverLayer || Math.abs(resizeTarget.baseRotation) > 0.01;
-            const shiftX = centerAnchored
-              ? 0
-              : resizeTarget.baseHalfW *
-                (nextRx / (resizeTarget.baseScaleX || 1) - 1) *
-                sx;
-            const shiftY = centerAnchored
-              ? 0
-              : resizeTarget.baseHalfH *
-                (nextRy / (resizeTarget.baseScaleY || 1) - 1) *
-                sy;
+            const nextScale = clampRatio(resizeTarget.baseScale * factor);
+            const appliedFactor = nextScale / (resizeTarget.baseScale || 1);
+            const shift = centerAnchored
+              ? { x: 0, y: 0 }
+              : rotateLocalPctToStage(
+                  resizeTarget.baseHalfW * (appliedFactor - 1) * sx,
+                  resizeTarget.baseHalfH * (appliedFactor - 1) * sy,
+                  resizeTarget.baseRotation
+                );
             onResizeLayerScaleRatios?.(
               resizeTarget.id,
               nextScale,
-              nextRx,
+              resizeTarget.baseScaleX,
+              resizeTarget.baseScaleY,
+              round1(resizeTarget.baseX + shift.x),
+              round1(resizeTarget.baseY + shift.y)
+            );
+          }
+        } else {
+          const { dxPct: localDx, dyPct: localDy } = screenDeltaToLocalPct(
+            clientX - resizeTarget.startX,
+            clientY - resizeTarget.startY,
+            resizeTarget.baseRotation
+          );
+          const halfDelta =
+            axis === 'x'
+              ? centerAnchored
+                ? sx * localDx
+                : (sx * localDx) / 2
+              : centerAnchored
+                ? sy * localDy
+                : (sy * localDy) / 2;
+          const baseHalf = axis === 'x' ? resizeTarget.baseHalfW : resizeTarget.baseHalfH;
+          if (baseHalf > 0) {
+            const factor = Math.max(0.1, Math.min(4, (baseHalf + halfDelta) / baseHalf));
+            if (
+              resizeTarget.groupBase &&
+              resizeTarget.groupBase.length > 0 &&
+              resizeTarget.baseScale > 0
+            ) {
+              onResizeGroupMembers?.(
+                resizeTarget.groupBase,
+                axis === 'y' ? 1 : factor,
+                axis === 'x' ? 1 : factor
+              );
+            } else {
+              const nextRx =
+                axis === 'x'
+                  ? clampRatio(resizeTarget.baseScaleX * factor)
+                  : resizeTarget.baseScaleX;
+              const nextRy =
+                axis === 'y'
+                  ? clampRatio(resizeTarget.baseScaleY * factor)
+                  : resizeTarget.baseScaleY;
+              const shift = centerAnchored
+                ? { x: 0, y: 0 }
+                : rotateLocalPctToStage(
+                    axis === 'x'
+                      ? resizeTarget.baseHalfW * (nextRx / (resizeTarget.baseScaleX || 1) - 1) * sx
+                      : 0,
+                    axis === 'y'
+                      ? resizeTarget.baseHalfH * (nextRy / (resizeTarget.baseScaleY || 1) - 1) * sy
+                      : 0,
+                    resizeTarget.baseRotation
+                  );
+              onResizeLayerScaleRatios?.(
+                resizeTarget.id,
+                resizeTarget.baseScale,
+                nextRx,
+                nextRy,
+                round1(resizeTarget.baseX + shift.x),
+                round1(resizeTarget.baseY + shift.y)
+              );
+            }
+          }
+        }
+      } else if (resizeTarget.type === 'shape') {
+        const sx = resizeTarget.sx ?? 1;
+        const sy = resizeTarget.sy ?? 1;
+        const resizeAxis = resizeTarget.axis ?? 'both';
+        const scaleFactor = Math.max(0.1, resizeTarget.baseScale || 1);
+        const { dxPct: localDx, dyPct: localDy } = screenDeltaToLocalPct(
+          clientX - resizeTarget.startX,
+          clientY - resizeTarget.startY,
+          resizeTarget.baseRotation
+        );
+        const uDx = localDx / scaleFactor;
+        const uDy = localDy / scaleFactor;
+        const mult = altKey ? 2 : 1;
+        let nextW = clamp(
+          resizeTarget.baseW + (resizeAxis === 'y' ? 0 : uDx * sx * mult),
+          1,
+          150
+        );
+        let nextH = clamp(
+          resizeTarget.baseH + (resizeAxis === 'x' ? 0 : uDy * sy * mult),
+          1,
+          150
+        );
+        if (!altKey && shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0 && resizeTarget.baseH > 0) {
+          if (Math.abs(uDx) >= Math.abs(uDy)) {
+            nextH = clamp((resizeTarget.baseH * nextW) / resizeTarget.baseW, 1, 150);
+          } else {
+            nextW = clamp((resizeTarget.baseW * nextH) / resizeTarget.baseH, 1, 150);
+          }
+        }
+        const shift = altKey
+          ? { x: 0, y: 0 }
+          : rotateLocalPctToStage(
+              ((nextW - resizeTarget.baseW) * scaleFactor * sx) / 2,
+              ((nextH - resizeTarget.baseH) * scaleFactor * sy) / 2,
+              resizeTarget.baseRotation
+            );
+        if (
+          resizeTarget.groupBase &&
+          resizeTarget.groupBase.length > 0 &&
+          resizeTarget.baseW > 0
+        ) {
+          const factorX = resizeTarget.baseW > 0 ? nextW / resizeTarget.baseW : 1;
+          const factorY = resizeTarget.baseH > 0 ? nextH / resizeTarget.baseH : 1;
+          onResizeGroupMembers?.(resizeTarget.groupBase, factorX, factorY);
+        } else {
+          onResizeShape?.(resizeTarget.id, {
+            widthPct: nextW,
+            heightPct: nextH,
+            xPct: round1(resizeTarget.baseX + shift.x),
+            yPct: round1(resizeTarget.baseY + shift.y),
+          });
+        }
+      } else if (resizeTarget.type === 'text') {
+        const sx = resizeTarget.sx ?? 1;
+        const { dxPct: localDx } = screenDeltaToLocalPct(
+          clientX - resizeTarget.startX,
+          clientY - resizeTarget.startY,
+          resizeTarget.baseRotation
+        );
+        const visualScaleX = Math.max(0.1, resizeTarget.baseScale * resizeTarget.baseScaleX);
+        const uDx = localDx / visualScaleX;
+        const nextW = clamp(
+          resizeTarget.baseW + uDx * sx * (altKey ? 2 : 1),
+          2,
+          100
+        );
+        const shift = altKey
+          ? { x: 0, y: 0 }
+          : rotateLocalPctToStage(
+              ((nextW - resizeTarget.baseW) * visualScaleX * sx) / 2,
+              0,
+              resizeTarget.baseRotation
+            );
+        if (
+          resizeTarget.groupBase &&
+          resizeTarget.groupBase.length > 0 &&
+          resizeTarget.baseW > 0
+        ) {
+          onResizeGroupMembers?.(
+            resizeTarget.groupBase,
+            nextW / resizeTarget.baseW,
+            1
+          );
+        } else {
+          onResizeText?.(resizeTarget.id, {
+            widthPct: nextW,
+            xPct: round1(resizeTarget.baseX + shift.x),
+          });
+        }
+      } else if (resizeTarget.type === 'textScale') {
+        const axis = resizeTarget.axis ?? 'both';
+        const sx = resizeTarget.sx ?? 1;
+        const sy = resizeTarget.sy ?? 1;
+        if (axis === 'both') {
+          const factor = altKey
+            ? projectScaleFactor(
+                resizeTarget.centerX,
+                resizeTarget.centerY,
+                resizeTarget.startX,
+                resizeTarget.startY,
+                clientX,
+                clientY,
+                resizeTarget.baseDist
+              )
+            : projectScaleFactor(
+                resizeTarget.oppX,
+                resizeTarget.oppY,
+                resizeTarget.startX,
+                resizeTarget.startY,
+                clientX,
+                clientY,
+                resizeTarget.baseDist * 2
+              );
+          if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
+            onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
+          } else {
+            const nextScale = clampRatio(resizeTarget.baseScale * factor);
+            const appliedFactor = nextScale / (resizeTarget.baseScale || 1);
+            const shift = altKey
+              ? { x: 0, y: 0 }
+              : rotateLocalPctToStage(
+                  resizeTarget.baseHalfW * (appliedFactor - 1) * sx,
+                  resizeTarget.baseHalfH * (appliedFactor - 1) * sy,
+                  resizeTarget.baseRotation
+                );
+            onResizeTextScaleRatios?.(
+              resizeTarget.id,
+              nextScale,
+              resizeTarget.baseScaleX,
+              resizeTarget.baseScaleY,
+              round1(resizeTarget.baseX + shift.x),
+              round1(resizeTarget.baseY + shift.y)
+            );
+          }
+        } else {
+          const { dyPct: localDy } = screenDeltaToLocalPct(
+            clientX - resizeTarget.startX,
+            clientY - resizeTarget.startY,
+            resizeTarget.baseRotation
+          );
+          const halfDelta = altKey ? sy * localDy : (sy * localDy) / 2;
+          const baseHalf = Math.max(0.5, resizeTarget.baseHalfH);
+          const factor = Math.max(0.1, Math.min(4, (baseHalf + halfDelta) / baseHalf));
+          if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
+            onResizeGroupMembers?.(resizeTarget.groupBase, 1, factor);
+          } else {
+            const nextRy = clampRatio(resizeTarget.baseScaleY * factor);
+            const shift = altKey
+              ? { x: 0, y: 0 }
+              : rotateLocalPctToStage(
+                  0,
+                  resizeTarget.baseHalfH * (nextRy / (resizeTarget.baseScaleY || 1) - 1) * sy,
+                  resizeTarget.baseRotation
+                );
+            onResizeTextScaleRatios?.(
+              resizeTarget.id,
+              resizeTarget.baseScale,
+              resizeTarget.baseScaleX,
               nextRy,
-              resizeTarget.baseX + shiftX,
-              resizeTarget.baseY + shiftY
+              round1(resizeTarget.baseX + shift.x),
+              round1(resizeTarget.baseY + shift.y)
             );
           }
         }
       } else {
-        const dxPct = ((e.clientX - resizeTarget.startX) / rect.width) * 100;
-        const dyPct = ((e.clientY - resizeTarget.startY) / rect.height) * 100;
-        const clamp = (v: number, min: number, max: number) =>
-          Math.max(min, Math.min(max, Math.round(v * 10) / 10));
-        const clampRatio = (v: number) =>
-          Math.max(0.1, Math.min(4, Math.round(v * 100) / 100));
-        const alt = e.altKey;
-        const sx = 'sx' in resizeTarget ? resizeTarget.sx ?? 1 : 1;
-        const sy = 'sy' in resizeTarget ? resizeTarget.sy ?? 1 : 1;
-        const resizeAxis =
-          'axis' in resizeTarget ? resizeTarget.axis ?? 'both' : 'both';
-        if (resizeTarget.type === 'shape') {
-          const nextW = clamp(
-            resizeTarget.baseW +
-              (resizeAxis === 'y' ? 0 : dxPct * sx * (alt ? 2 : 1)),
-            1,
-            150
-          );
-          let nextH = clamp(
-            resizeTarget.baseH +
-              (resizeAxis === 'x' ? 0 : dyPct * sy * (alt ? 2 : 1)),
-            1,
-            150
-          );
-          // Shift = kunci rasio saat menarik sudut.
-          if (!alt && e.shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0) {
-            nextH = clamp((resizeTarget.baseH * nextW) / resizeTarget.baseW, 1, 150);
-          }
-          // Tanpa Alt: sisi seberang tetap di tempat, hanya sisi yang ditarik bergerak.
-          const nextX = alt
-            ? resizeTarget.baseX
-            : resizeTarget.baseX + ((nextW - resizeTarget.baseW) * sx) / 2;
-          const nextY = alt
-            ? resizeTarget.baseY
-            : resizeTarget.baseY + ((nextH - resizeTarget.baseH) * sy) / 2;
-          if (
-            resizeTarget.groupBase &&
-            resizeTarget.groupBase.length > 0 &&
-            resizeTarget.baseW > 0
-          ) {
-            const factorX =
-              resizeTarget.baseW > 0 ? nextW / resizeTarget.baseW : 1;
-            const factorY =
-              resizeTarget.baseH > 0 ? nextH / resizeTarget.baseH : 1;
-            onResizeGroupMembers?.(resizeTarget.groupBase, factorX, factorY);
-          } else {
-            onResizeShape?.(resizeTarget.id, {
-              widthPct: nextW,
-              heightPct: nextH,
-              xPct: nextX,
-              yPct: nextY,
-            });
-          }
-        } else if (resizeTarget.type === 'text') {
-          const nextW = clamp(
-            resizeTarget.baseW + dxPct * sx * (alt ? 2 : 1),
-            2,
-            100
-          );
-          const nextX = alt
-            ? resizeTarget.baseX
-            : resizeTarget.baseX + ((nextW - resizeTarget.baseW) * sx) / 2;
-          if (
-            resizeTarget.groupBase &&
-            resizeTarget.groupBase.length > 0 &&
-            resizeTarget.baseW > 0
-          ) {
-            onResizeGroupMembers?.(
-              resizeTarget.groupBase,
-              nextW / resizeTarget.baseW,
-              1
-            );
-          } else {
-            onResizeText?.(resizeTarget.id, { widthPct: nextW, xPct: nextX });
-          }
-        } else if (resizeTarget.type === 'textScale') {
-          const deltaPct =
-            resizeAxis === 'x'
-              ? dxPct
-              : resizeAxis === 'y'
-                ? dyPct
-                : (dxPct + dyPct) / 2;
-          const factor = Math.max(0.2, Math.min(3, 1 + deltaPct / 100));
-          if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
-            onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
-          } else {
-            const nextRx = clampRatio(
-              resizeTarget.baseScaleX * (resizeAxis === 'y' ? 1 : factor)
-            );
-            const nextRy = clampRatio(
-              resizeTarget.baseScaleY * (resizeAxis === 'x' ? 1 : factor)
-            );
-            const shiftX = alt
-              ? 0
-              : resizeTarget.baseHalfW *
-                (nextRx / (resizeTarget.baseScaleX || 1) - 1) *
-                sx;
-            const shiftY = alt
-              ? 0
-              : resizeTarget.baseHalfH *
-                (nextRy / (resizeTarget.baseScaleY || 1) - 1) *
-                sy;
-            onResizeTextScaleRatios?.(
-              resizeTarget.id,
-              nextRx,
-              nextRy,
-              resizeTarget.baseX + shiftX,
-              resizeTarget.baseY + shiftY
-            );
-          }
-        } else {
-          const nextW = clamp(
-            resizeTarget.baseW +
-              (resizeAxis === 'y' ? 0 : dxPct * sx * (alt ? 2 : 1)),
-            5,
-            96
-          );
-          let nextH = clamp(
-            resizeTarget.baseH +
-              (resizeAxis === 'x' ? 0 : dyPct * sy * (alt ? 2 : 1)),
-            4,
-            90
-          );
-          if (!alt && e.shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0) {
+        const dxPct = ((clientX - resizeTarget.startX) / rect.width) * 100;
+        const dyPct = ((clientY - resizeTarget.startY) / rect.height) * 100;
+        const sx = resizeTarget.sx ?? 1;
+        const sy = resizeTarget.sy ?? 1;
+        const resizeAxis = resizeTarget.axis ?? 'both';
+        let nextW = clamp(
+          resizeTarget.baseW + (resizeAxis === 'y' ? 0 : dxPct * sx * (altKey ? 2 : 1)),
+          5,
+          96
+        );
+        let nextH = clamp(
+          resizeTarget.baseH + (resizeAxis === 'x' ? 0 : dyPct * sy * (altKey ? 2 : 1)),
+          4,
+          90
+        );
+        if (!altKey && shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0 && resizeTarget.baseH > 0) {
+          if (Math.abs(dxPct) >= Math.abs(dyPct)) {
             nextH = clamp((resizeTarget.baseH * nextW) / resizeTarget.baseW, 4, 90);
+          } else {
+            nextW = clamp((resizeTarget.baseW * nextH) / resizeTarget.baseH, 5, 96);
           }
-          const nextX = alt
-            ? resizeTarget.baseX
-            : resizeTarget.baseX + ((nextW - resizeTarget.baseW) * sx) / 2;
-          const nextY = alt
-            ? resizeTarget.baseY
-            : resizeTarget.baseY + ((nextH - resizeTarget.baseH) * sy) / 2;
-          onResizeSubtitle?.({
-            widthPct: nextW,
-            heightPct: nextH,
-            xPct: nextX,
-            yPct: nextY,
-          });
         }
+        const nextX = altKey
+          ? resizeTarget.baseX
+          : round1(resizeTarget.baseX + ((nextW - resizeTarget.baseW) * sx) / 2);
+        const nextY = altKey
+          ? resizeTarget.baseY
+          : round1(resizeTarget.baseY + ((nextH - resizeTarget.baseH) * sy) / 2);
+        onResizeSubtitle?.({
+          widthPct: nextW,
+          heightPct: nextH,
+          xPct: nextX,
+          yPct: nextY,
+        });
       }
       return;
     }
 
     if (dragTarget) {
-      const dxPct = ((e.clientX - dragTarget.startX) / rect.width) * 100;
-      const dyPct = ((e.clientY - dragTarget.startY) / rect.height) * 100;
-      const round1 = (v: number) => Math.round(v * 10) / 10;
+      const dxPct = ((clientX - dragTarget.startX) / rect.width) * 100;
+      const dyPct = ((clientY - dragTarget.startY) / rect.height) * 100;
       const clampPct = (v: number) => Math.max(5, Math.min(95, round1(v)));
 
       let nextX = dragTarget.origX + dxPct;
@@ -1122,7 +1394,7 @@ export function StageViewport({
       let guideX: number | null = null;
       let guideY: number | null = null;
       const snap = snapDataRef.current;
-      if (snap && !e.altKey) {
+      if (snap && !altKey) {
         const sx = snapAxis(
           nextX,
           snap.halfW,
@@ -1147,6 +1419,19 @@ export function StageViewport({
         // Layer cover boleh digeser penuh tanpa mengubah ukurannya.
         outX = round1(nextX);
         outY = round1(nextY);
+      } else if (
+        (dragTarget.type === 'text' || dragTarget.type === 'title') &&
+        dragTarget.clampHalfW !== undefined &&
+        dragTarget.clampHalfH !== undefined
+      ) {
+        const minX = Math.min(50, Math.max(2, dragTarget.clampHalfW));
+        const maxX = Math.max(50, Math.min(98, 100 - dragTarget.clampHalfW));
+        const minY = Math.min(50, Math.max(2, dragTarget.clampHalfH));
+        const maxY = Math.max(50, Math.min(98, 100 - dragTarget.clampHalfH));
+        outX = Math.max(minX, Math.min(maxX, round1(nextX)));
+        outY = Math.max(minY, Math.min(maxY, round1(nextY)));
+        if (Math.abs(outX - nextX) > 0.06) guideX = null;
+        if (Math.abs(outY - nextY) > 0.06) guideY = null;
       } else {
         outX = clampPct(nextX);
         outY = clampPct(nextY);
@@ -1180,8 +1465,10 @@ export function StageViewport({
       }
       return;
     }
-
   };
+
+  const pointerMoveRef = useRef(handlePointerMoveImpl);
+  pointerMoveRef.current = handlePointerMoveImpl;
 
   const handlePointerUp = () => {
     setDragTarget(null);
@@ -1190,29 +1477,28 @@ export function StageViewport({
     setSnapGuides({ x: null, y: null });
   };
 
-  const handlePointerLeave = () => {
-    setDragTarget(null);
-    setResizeTarget(null);
-    snapDataRef.current = null;
-    setSnapGuides({ x: null, y: null });
-  };
-
-  // Pastikan drag/resize berakhir walau tombol mouse dilepas di luar bingkai.
+  // Pastikan drag/resize mulus dan berakhir tepat walau mouse keluar dari bingkai panggung.
+  const isInteracting = Boolean(resizeTarget || dragTarget);
   useEffect(() => {
-    if (!resizeTarget && !dragTarget) return;
+    if (!isInteracting) return;
+    const onMove = (e: PointerEvent) => {
+      pointerMoveRef.current(e.clientX, e.clientY, e.altKey, e.shiftKey);
+    };
     const end = () => {
       setResizeTarget(null);
       setDragTarget(null);
       snapDataRef.current = null;
       setSnapGuides({ x: null, y: null });
     };
+    window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
     return () => {
+      window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
     };
-  }, [resizeTarget, dragTarget]);
+  }, [isInteracting]);
 
   const renderSubtitle = (sc: ComicScene, interactive: boolean, layout: SubtitleLayout) => {
     const sub = sc.subtitle;
@@ -1220,6 +1506,7 @@ export function StageViewport({
       <div
         onPointerDown={(e) => {
           if (!interactive) return;
+          e.preventDefault();
           e.stopPropagation();
           onSelectSubtitle?.();
           if (stageSize.width > 0 && stageSize.height > 0) {
@@ -1245,7 +1532,7 @@ export function StageViewport({
           height: `${layout.boxHeight}px`,
           borderRadius: `${layout.radiusPx}px`,
         }}
-        className={`group absolute flex flex-col justify-center ${
+        className={`group absolute flex touch-none flex-col justify-center ${
           interactive
             ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
             : 'pointer-events-none'
@@ -1329,28 +1616,6 @@ export function StageViewport({
             <Move className="h-3 w-3" />
           </span>
         )}
-        {interactive &&
-          activeTab === 'subtitle' &&
-          !multiActive &&
-          renderResizeHandles(
-            (e, axis, sx, sy) =>
-              setResizeTarget({
-                type: 'subtitle',
-                baseW: sub.widthPct ?? 86,
-                baseH: sub.heightPct && sub.heightPct > 0 ? sub.heightPct : 20,
-                baseX: sub.xPct,
-                baseY: sub.yPct,
-                startX: e.clientX,
-                startY: e.clientY,
-                axis,
-                sx,
-                sy,
-              }),
-            {
-              title: 'Tarik untuk mengatur lebar & tinggi kotak subtitle (Shift = kunci rasio)',
-              color: 'indigo',
-            }
-          )}
       </div>
     );
   };
@@ -1374,22 +1639,30 @@ export function StageViewport({
       <div
         ref={titleRef}
         onPointerDown={(e) => {
-          if (!interactive) return;
+          if (!interactive || subtitleFocus) return;
+          e.preventDefault();
           e.stopPropagation();
+          const halfW = stageSize.width > 0 ? (layout.boxWidth / 2 / stageSize.width) * 100 : 0;
+          const halfH = stageSize.height > 0 ? (layout.boxHeight / 2 / stageSize.height) * 100 : 0;
           if (stageSize.width > 0 && stageSize.height > 0) {
-            beginSnap(
-              'title',
-              undefined,
-              (layout.boxWidth / 2 / stageSize.width) * 100,
-              (layout.boxHeight / 2 / stageSize.height) * 100
-            );
+            beginSnap('title', undefined, halfW, halfH);
           }
+          const visualX =
+            stageSize.width > 0
+              ? ((layout.boxX + layout.boxWidth / 2) / stageSize.width) * 100
+              : title.xPct;
+          const visualY =
+            stageSize.height > 0
+              ? ((layout.boxY + layout.boxHeight / 2) / stageSize.height) * 100
+              : title.yPct;
           setDragTarget({
             type: 'title',
             startX: e.clientX,
             startY: e.clientY,
-            origX: title.xPct,
-            origY: title.yPct,
+            origX: visualX,
+            origY: visualY,
+            clampHalfW: stageSize.width > 0 ? halfW : undefined,
+            clampHalfH: stageSize.height > 0 ? halfH : undefined,
           });
         }}
         style={{
@@ -1409,11 +1682,11 @@ export function StageViewport({
           transformOrigin: 'center center',
           opacity: isPlaying ? undefined : kfOpacity,
         }}
-        className={`group absolute flex flex-col ${alignClass} ${
-          interactive
-            ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+        className={`group absolute flex touch-none flex-col ${alignClass} ${
+          interactive && !subtitleFocus
+            ? 'pointer-events-auto cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-indigo-300/50'
             : 'pointer-events-none'
-        } ${interactive ? 'hover:ring-1 hover:ring-indigo-300/50' : ''}`}
+        }`}
       >
         {layout.hasKicker && (
           <div
@@ -1510,6 +1783,7 @@ export function StageViewport({
           : 'items-start text-left';
     const isSelected =
       interactive &&
+      !subtitleFocus &&
       ((text.id === selectedTextId && activeTab === 'text') ||
         (activeTab === 'group' && !!selectedGroupId && text.groupId === selectedGroupId) ||
         isMultiSelected('text', text.id));
@@ -1527,27 +1801,50 @@ export function StageViewport({
         }}
         onPointerDown={(e) => {
           if (!interactive) return;
+          e.preventDefault();
           e.stopPropagation();
           if ((e.ctrlKey || e.metaKey || e.shiftKey) && onToggleCanvasSelection) {
             onToggleCanvasSelection('text', text.id);
             return;
           }
           onSelectText(text.id);
+          const scale = Math.max(0.1, kf?.scale ?? 1);
+          const scaleXRatio = kf?.scaleX ?? 1;
+          const scaleYRatio = kf?.scaleY ?? 1;
+          const halfW =
+            stageSize.width > 0
+              ? ((layout.boxWidth * scale * scaleXRatio) / 2 / stageSize.width) * 100
+              : 0;
+          const halfH =
+            stageSize.height > 0
+              ? ((layout.boxHeight * scale * scaleYRatio) / 2 / stageSize.height) * 100
+              : 0;
           if (stageSize.width > 0 && stageSize.height > 0) {
-            beginSnap(
-              'text',
-              text.id,
-              (layout.boxWidth / 2 / stageSize.width) * 100,
-              (layout.boxHeight / 2 / stageSize.height) * 100
-            );
+            beginSnap('text', text.id, halfW, halfH);
           }
+          const visualX =
+            stageSize.width > 0
+              ? ((layout.boxX + layout.boxWidth / 2) / stageSize.width) * 100
+              : (kf?.xPct ?? raw?.xPct ?? text.xPct);
+          const visualY =
+            stageSize.height > 0
+              ? ((layout.boxY + layout.boxHeight / 2) / stageSize.height) * 100
+              : (kf?.yPct ?? raw?.yPct ?? text.yPct);
           setDragTarget({
             type: 'text',
             textId: text.id,
             startX: e.clientX,
             startY: e.clientY,
-            origX: kf?.xPct ?? raw?.xPct ?? text.xPct,
-            origY: kf?.yPct ?? raw?.yPct ?? text.yPct,
+            origX: visualX,
+            origY: visualY,
+            clampHalfW:
+              stageSize.width > 0
+                ? (layout.boxWidth / 2 / stageSize.width) * 100
+                : undefined,
+            clampHalfH:
+              stageSize.height > 0
+                ? (layout.boxHeight / 2 / stageSize.height) * 100
+                : undefined,
             groupBase: text.groupId ? collectGroupMembers(text.groupId) : undefined,
           });
         }}
@@ -1568,13 +1865,11 @@ export function StageViewport({
           transformOrigin: 'center center',
           opacity: isPlaying ? undefined : kfOpacity,
         }}
-        className={`group absolute flex flex-col ${alignClass} ${
-          interactive
-            ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+        className={`group absolute flex touch-none flex-col ${alignClass} ${
+          interactive && !subtitleFocus
+            ? 'pointer-events-auto cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-indigo-300/50'
             : 'pointer-events-none'
-        } ${interactive ? 'hover:ring-1 hover:ring-indigo-300/50' : ''} ${
-          isSelected ? 'ring-2 ring-indigo-400' : ''
-        }`}
+        } ${isSelected ? 'ring-2 ring-indigo-400' : ''}`}
       >
         {layout.hasKicker && (
           <div
@@ -1649,57 +1944,6 @@ export function StageViewport({
             <Move className="h-3 w-3" />
           </span>
         )}
-        {isSelected &&
-          !multiActive &&
-          renderResizeHandles(
-            (e, _axis, sx) =>
-              setResizeTarget({
-                type: 'text',
-                id: text.id,
-                baseW: text.widthPct ?? 86,
-                baseX: text.xPct,
-                startX: e.clientX,
-                startY: e.clientY,
-                sx,
-                groupBase: text.groupId ? collectGroupMembers(text.groupId) : undefined,
-              }),
-            { title: 'Tarik untuk mengatur lebar kotak teks', color: 'indigo', widthOnly: true }
-          )}
-        {isSelected && !multiActive && (
-          <span
-            role="presentation"
-            title="Tarik untuk mengatur skala teks (lebar & tinggi)"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              try {
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          } catch {
-            /* pointer sintetis / sudah dilepas */
-          }
-              const box = (e.currentTarget.parentElement as HTMLElement | null)
-                ?.getBoundingClientRect();
-              const stage = containerRef.current?.getBoundingClientRect();
-              setResizeTarget({
-                type: 'textScale',
-                id: text.id,
-                baseScale: kf?.scale ?? 1,
-                baseScaleX: kf?.scaleX ?? 1,
-                baseScaleY: kf?.scaleY ?? 1,
-                baseHalfW: box && stage ? (box.width / stage.width) * 50 : 0,
-                baseHalfH: box && stage ? (box.height / stage.height) * 50 : 0,
-                baseX: text.xPct,
-                baseY: text.yPct,
-                axis: 'y',
-                sx: 0,
-                sy: -1,
-                startX: e.clientX,
-                startY: e.clientY,
-                groupBase: text.groupId ? collectGroupMembers(text.groupId) : undefined,
-              });
-            }}
-            className="absolute -top-2 left-1/2 z-20 h-4 w-4 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-slate-950 bg-sky-300 shadow-md"
-          />
-        )}
       </div>
     );
   };
@@ -1713,6 +1957,7 @@ export function StageViewport({
   ) => {
     const isSelected =
       interactive &&
+      !subtitleFocus &&
       ((shape.id === selectedShapeId && activeTab === 'shape') ||
         (activeTab === 'group' && !!selectedGroupId && shape.groupId === selectedGroupId) ||
         isMultiSelected('shape', shape.id));
@@ -1749,6 +1994,7 @@ export function StageViewport({
         }}
         onPointerDown={(e) => {
           if (!interactive) return;
+          e.preventDefault();
           e.stopPropagation();
           if ((e.ctrlKey || e.metaKey || e.shiftKey) && onToggleCanvasSelection) {
             onToggleCanvasSelection('shape', shape.id);
@@ -1756,15 +2002,20 @@ export function StageViewport({
           }
           onSelectShape?.(shape.id);
           if (stageSize.width > 0 && stageSize.height > 0) {
-            beginSnap('shape', shape.id, shape.widthPct / 2, shape.heightPct / 2);
+            beginSnap(
+              'shape',
+              shape.id,
+              (shape.widthPct * shapeScale) / 2,
+              (shape.heightPct * shapeScale) / 2
+            );
           }
           setDragTarget({
             type: 'shape',
             shapeId: shape.id,
             startX: e.clientX,
             startY: e.clientY,
-            origX: shape.xPct,
-            origY: shape.yPct,
+            origX: shapeX,
+            origY: shapeY,
             groupBase: shape.groupId ? collectGroupMembers(shape.groupId) : undefined,
           });
         }}
@@ -1776,13 +2027,11 @@ export function StageViewport({
           opacity: isPlaying ? undefined : shapeOpacity,
           transform: isPlaying ? undefined : `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
         }}
-        className={`group absolute ${
-          interactive
-            ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+        className={`group absolute touch-none ${
+          interactive && !subtitleFocus
+            ? 'pointer-events-auto cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-indigo-300/50'
             : 'pointer-events-none'
-        } ${interactive ? 'hover:ring-1 hover:ring-indigo-300/50' : ''} ${
-          isSelected ? 'ring-2 ring-indigo-400' : ''
-        }`}
+        } ${isSelected ? 'ring-2 ring-indigo-400' : ''}`}
       >
         {shape.shape === 'rectangle' ? (
           // Kotak memakai div + CSS border-radius agar keempat sudut membulat
@@ -1844,26 +2093,6 @@ export function StageViewport({
             <Move className="h-3 w-3" />
           </span>
         )}
-        {isSelected &&
-          !multiActive &&
-          renderResizeHandles(
-            (e, axis, sx, sy) =>
-              setResizeTarget({
-                type: 'shape',
-                id: shape.id,
-                baseW: shape.widthPct,
-                baseH: shape.heightPct,
-                baseX: shape.xPct,
-                baseY: shape.yPct,
-                startX: e.clientX,
-                startY: e.clientY,
-                axis,
-                sx,
-                sy,
-                groupBase: shape.groupId ? collectGroupMembers(shape.groupId) : undefined,
-              }),
-            { title: 'Tarik untuk mengatur lebar & tinggi (Shift = kunci rasio)', color: 'indigo' }
-          )}
       </div>
     );
   };
@@ -1973,6 +2202,7 @@ export function StageViewport({
           const layerTy = (tr.yPct * layerPosK - 50).toFixed(3);
           const isSelected =
             interactive &&
+            !subtitleFocus &&
             ((layer.id === selectedLayerId && activeTab !== 'subtitle') ||
               (activeTab === 'group' && !!selectedGroupId && layer.groupId === selectedGroupId) ||
               isMultiSelected('layer', layer.id));
@@ -2030,14 +2260,20 @@ export function StageViewport({
                 else layerRefs.current.delete(layer.id);
               }}
               onPointerDown={(e) => {
-                if (!interactive || activeTab === 'subtitle') return;
+                if (!interactive || subtitleFocus) return;
+                e.preventDefault();
                 e.stopPropagation();
                 if ((e.ctrlKey || e.metaKey || e.shiftKey) && onToggleCanvasSelection) {
                   onToggleCanvasSelection('layer', layer.id);
                   return;
                 }
                 onSelectLayer(layer.id);
-                const half = layerHalfSizePct(layer, tr.scale * layerOverscan);
+                const half = layerHalfSizePct(
+                  layer,
+                  tr.scale * layerOverscan,
+                  tr.scaleX,
+                  tr.scaleY
+                );
                 beginSnap('layer', layer.id, half.halfW, half.halfH);
                 setDragTarget({
                   type: 'layer',
@@ -2070,7 +2306,9 @@ export function StageViewport({
                       ).toFixed(5)}, ${(tr.scale * layerOverscan * tr.scaleY).toFixed(5)})`,
                     }
               }
-              className={`absolute cursor-move ${
+              className={`absolute touch-none ${
+                subtitleFocus ? 'pointer-events-none' : 'cursor-move'
+              } ${
                 isPlaying ? 'will-change-transform' : ''
               } ${
                 isSelected && (layer.fitMode === 'cover' || !mediaAspect)
@@ -2170,12 +2408,10 @@ export function StageViewport({
     >
       <div
         ref={containerRef}
-        onPointerDown={(e) => {
-          onClearSelection?.();
+        onPointerDown={() => {
+          if (!subtitleFocus) onClearSelection?.();
         }}
-        onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerLeave}
         style={frameBox.width > 0 ? { width: frameBox.width, height: frameBox.height } : undefined}
         className={`relative border border-slate-700 bg-[#0F172A] shadow-2xl select-none ${
           frameBox.width > 0
@@ -2228,20 +2464,52 @@ export function StageViewport({
 
         </div>
 
-        {/* Pegangan skala untuk layer terpilih / anggota grup terpilih */}
+        {/* Pegangan skala/ukuran di luar overflow-hidden untuk semua objek terpilih */}
         {(() => {
+          if (multiActive) return null;
+          const dur = sceneDurationSec ?? scene.durationSec;
+          const rect = containerRef.current?.getBoundingClientRect();
+          const W = stageSize.width > 0 ? stageSize.width : rect?.width || 1;
+          const H = stageSize.height > 0 ? stageSize.height : rect?.height || 1;
+          const computeOppositePx = (
+            cxPct: number,
+            cyPct: number,
+            halfW: number,
+            halfH: number,
+            rotDeg: number,
+            sx: number,
+            sy: number
+          ) => {
+            const boxRect = containerRef.current?.getBoundingClientRect();
+            const rW = boxRect?.width || W;
+            const rH = boxRect?.height || H;
+            const cx = (boxRect?.left ?? 0) + (cxPct / 100) * rW;
+            const cy = (boxRect?.top ?? 0) + (cyPct / 100) * rH;
+            const rad = (rotDeg * Math.PI) / 180;
+            const cosR = Math.cos(rad);
+            const sinR = Math.sin(rad);
+            const hwPx = (halfW / 100) * rW;
+            const hhPx = (halfH / 100) * rH;
+            const hx = sx * hwPx * cosR - sy * hhPx * sinR;
+            const hy = sx * hwPx * sinR + sy * hhPx * cosR;
+            return { cx, cy, oppX: cx - hx, oppY: cy - hy };
+          };
+
+          const nodes: React.ReactNode[] = [];
+          const isGroupMode = activeTab === 'group' && Boolean(selectedGroupId);
+
+          // 1. Layer terpilih / anggota grup
           const handleLayers =
-            multiActive
-              ? []
-              : activeTab === 'layers' && selectedLayerId
+            activeTab === 'layers' && selectedLayerId
               ? scene.layers.filter((l) => l.id === selectedLayerId)
-              : activeTab === 'group' && selectedGroupId
+              : isGroupMode
                 ? scene.layers.filter((l) => l.groupId === selectedGroupId)
                 : [];
-          if (handleLayers.length === 0) return null;
-          const dur = sceneDurationSec ?? scene.durationSec;
-          return handleLayers.map((layer) => {
-            if (!layer.visible) return null;
+          for (const layer of handleLayers) {
+            if (!layer.visible) continue;
+            const from = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
+            const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
+            if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
             const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
             const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
             const half = layerHalfSizePct(
@@ -2250,109 +2518,250 @@ export function StageViewport({
               tr.scaleX,
               tr.scaleY
             );
-            // Handle mengikuti tepi objek (tanpa clamp) dan ikut berputar
-            // bersama objek, karena offset dihitung dalam piksel lalu diputar.
-            const W = stageSize.width > 0 ? stageSize.width : 1;
-            const H = stageSize.height > 0 ? stageSize.height : 1;
-            const rad = (tr.rotationDeg * Math.PI) / 180;
-            const cosR = Math.cos(rad);
-            const sinR = Math.sin(rad);
-            const edgePoint = (dxPct: number, dyPct: number) => {
-              const dx = (dxPct / 100) * W;
-              const dy = (dyPct / 100) * H;
-              return {
-                x: tr.xPct + ((dx * cosR - dy * sinR) / W) * 100,
-                y: tr.yPct + ((dx * sinR + dy * cosR) / H) * 100,
-              };
-            };
-            // Kursor dipilih dari arah handle setelah rotasi objek.
-            const cursorFor = (dxPct: number, dyPct: number) => {
-              const dx = (dxPct / 100) * W;
-              const dy = (dyPct / 100) * H;
-              const angle = (Math.atan2(dy, dx) * 180) / Math.PI + tr.rotationDeg;
-              const deg = ((angle % 180) + 180) % 180;
-              if (deg < 22.5 || deg >= 157.5) return 'cursor-ew-resize';
-              if (deg < 67.5) return 'cursor-nwse-resize';
-              if (deg < 112.5) return 'cursor-ns-resize';
-              return 'cursor-nesw-resize';
-            };
-            // Sudut + titik tengah tiap tepi, semua mengubah skala layer.
-            const corners = (
-              [
-                [-1, -1],
-                [1, -1],
-                [-1, 1],
-                [1, 1],
-                [0, -1],
-                [0, 1],
-                [-1, 0],
-                [1, 0],
-              ] as const
-            ).map(([dx, dy]) => {
-              const offX = dx * half.halfW;
-              const offY = dy * half.halfH;
-              const p = edgePoint(offX, offY);
-              const axis: 'x' | 'y' | 'both' = dx === 0 ? 'y' : dy === 0 ? 'x' : 'both';
-              return {
-                x: p.x,
-                y: p.y,
-                cursor: cursorFor(offX, offY),
-                axis,
-                sx: dx,
-                sy: dy,
-              };
-            });
-            const startScale = (
-              e: React.PointerEvent<HTMLSpanElement>,
-              axis: 'x' | 'y' | 'both',
-              sx: number,
-              sy: number
-            ) => {
-              e.stopPropagation();
-              try {
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          } catch {
-            /* pointer sintetis / sudah dilepas */
+            nodes.push(
+              renderUnclippedBoxHandles({
+                keyPrefix: `layer-${layer.id}`,
+                cxPct: tr.xPct,
+                cyPct: tr.yPct,
+                halfW: half.halfW,
+                halfH: half.halfH,
+                rotationDeg: tr.rotationDeg,
+                color: 'cyan',
+                titleForAxis: () => 'Tarik untuk mengubah skala layer (Alt = dari tengah)',
+                onStart: (e, axis, sx, sy) => {
+                  const { cx, cy, oppX, oppY } = computeOppositePx(
+                    tr.xPct,
+                    tr.yPct,
+                    half.halfW,
+                    half.halfH,
+                    tr.rotationDeg,
+                    sx,
+                    sy
+                  );
+                  setResizeTarget({
+                    type: 'layer',
+                    id: layer.id,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    baseScale: tr.scale,
+                    baseScaleX: tr.scaleX,
+                    baseScaleY: tr.scaleY,
+                    baseHalfW: half.halfW,
+                    baseHalfH: half.halfH,
+                    baseRotation: tr.rotationDeg,
+                    baseX: tr.xPct,
+                    baseY: tr.yPct,
+                    axis,
+                    sx,
+                    sy,
+                    centerX: cx,
+                    centerY: cy,
+                    oppX,
+                    oppY,
+                    baseDist: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)),
+                    groupBase: layer.groupId ? collectGroupMembers(layer.groupId) : undefined,
+                  });
+                },
+              })
+            );
           }
-              const rect = containerRef.current?.getBoundingClientRect();
-              if (!rect) return;
-              const cx = rect.left + (tr.xPct / 100) * rect.width;
-              const cy = rect.top + (tr.yPct / 100) * rect.height;
-              setResizeTarget({
-                type: 'layer',
-                id: layer.id,
-                startX: e.clientX,
-                startY: e.clientY,
-                baseScale: tr.scale,
-                baseScaleX: tr.scaleX,
-                baseScaleY: tr.scaleY,
-                baseHalfW: half.halfW,
-                baseHalfH: half.halfH,
-                baseRotation: tr.rotationDeg,
-                baseX: tr.xPct,
-                baseY: tr.yPct,
-                axis,
-                sx,
-                sy,
-                centerX: cx,
-                centerY: cy,
-                baseDist: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)),
-                groupBase: layer.groupId
-                  ? collectGroupMembers(layer.groupId)
-                  : undefined,
-              });
-            };
-            return corners.map((corner, cornerIdx) => (
-              <span
-                key={`${layer.id}-${cornerIdx}`}
-                role="presentation"
-                title="Tarik untuk mengubah skala layer (lebar & tinggi)"
-                onPointerDown={(e) => startScale(e, corner.axis, corner.sx, corner.sy)}
-                className={`absolute z-30 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-slate-950 bg-cyan-300 shadow-md ${corner.cursor}`}
-                style={{ left: `${corner.x}%`, top: `${corner.y}%` }}
-              />
-            ));
-          });
+
+          // 2. Bentuk vektor terpilih / anggota grup
+          const handleShapes =
+            activeTab === 'shape' && selectedShapeId
+              ? (scene.shapes || []).filter((s) => s.id === selectedShapeId)
+              : isGroupMode
+                ? (scene.shapes || []).filter((s) => s.groupId === selectedGroupId)
+                : [];
+          for (const shape of handleShapes) {
+            const from = typeof shape.visibleFromSec === 'number' ? shape.visibleFromSec : 0;
+            const to = shape.visibleToSec ?? null;
+            if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
+            const kfs = shape.keyframes || [];
+            const kf = kfs.length > 0 ? evaluateKeyframesAtTime(kfs, localTimeSec) : null;
+            const shapeX = kf?.xPct ?? shape.xPct;
+            const shapeY = kf?.yPct ?? shape.yPct;
+            const shapeScale = (shape.scale ?? 1) * (kf?.scale ?? 1);
+            const shapeRotation = (shape.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
+            const halfW = (shape.widthPct * shapeScale) / 2;
+            const halfH = (shape.heightPct * shapeScale) / 2;
+            nodes.push(
+              renderUnclippedBoxHandles({
+                keyPrefix: `shape-${shape.id}`,
+                cxPct: shapeX,
+                cyPct: shapeY,
+                halfW,
+                halfH,
+                rotationDeg: shapeRotation,
+                color: 'indigo',
+                titleForAxis: () => 'Tarik untuk mengatur lebar & tinggi (Shift = kunci rasio, Alt = dari tengah)',
+                onStart: (e, axis, sx, sy) =>
+                  setResizeTarget({
+                    type: 'shape',
+                    id: shape.id,
+                    baseW: shape.widthPct,
+                    baseH: shape.heightPct,
+                    baseX: shapeX,
+                    baseY: shapeY,
+                    baseScale: shapeScale,
+                    baseRotation: shapeRotation,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    axis,
+                    sx,
+                    sy,
+                    groupBase: shape.groupId ? collectGroupMembers(shape.groupId) : undefined,
+                  }),
+              })
+            );
+          }
+
+          // 3. Teks terpilih / anggota grup
+          if (stageSize.width > 0 && stageSize.height > 0) {
+            const handleTexts =
+              activeTab === 'text' && selectedTextId
+                ? (scene.textOverlays || []).filter((t) => t.id === selectedTextId)
+                : isGroupMode
+                  ? (scene.textOverlays || []).filter((t) => t.groupId === selectedGroupId)
+                  : [];
+            for (const textObj of handleTexts) {
+              const from = typeof textObj.visibleFromSec === 'number' ? textObj.visibleFromSec : 0;
+              const to = typeof textObj.visibleToSec === 'number' ? textObj.visibleToSec : null;
+              if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
+              const kf =
+                textObj.keyframes && textObj.keyframes.length > 0
+                  ? evaluateKeyframesAtTime(textObj.keyframes, localTimeSec)
+                  : null;
+              const effective = kf
+                ? ({ ...textObj, xPct: kf.xPct, yPct: kf.yPct } as typeof textObj)
+                : textObj;
+              const layout = layoutTitleCard(effective, stageSize, measureTextBrowser);
+              if (!layout) continue;
+              const scale = Math.max(0.1, kf?.scale ?? 1);
+              const scaleXRatio = kf?.scaleX ?? 1;
+              const scaleYRatio = kf?.scaleY ?? 1;
+              const rotation = kf?.rotationDeg ?? 0;
+              const cxPct = ((layout.boxX + layout.boxWidth / 2) / stageSize.width) * 100;
+              const cyPct = ((layout.boxY + layout.boxHeight / 2) / stageSize.height) * 100;
+              const halfW = ((layout.boxWidth * scale * scaleXRatio) / 2 / stageSize.width) * 100;
+              const halfH = ((layout.boxHeight * scale * scaleYRatio) / 2 / stageSize.height) * 100;
+              nodes.push(
+                renderUnclippedBoxHandles({
+                  keyPrefix: `text-${textObj.id}`,
+                  cxPct,
+                  cyPct,
+                  halfW,
+                  halfH,
+                  rotationDeg: rotation,
+                  color: 'indigo',
+                  colorForAxis: (axis) => (axis === 'x' ? 'indigo' : 'cyan'),
+                  titleForAxis: (axis) =>
+                    axis === 'x'
+                      ? 'Tarik untuk mengatur lebar kotak teks'
+                      : axis === 'y'
+                        ? 'Tarik untuk mengatur skala tinggi teks'
+                        : 'Tarik sudut untuk mengatur skala teks proporsional (Alt = dari tengah)',
+                  onStart: (e, axis, sx, sy) => {
+                    if (axis === 'x') {
+                      setResizeTarget({
+                        type: 'text',
+                        id: textObj.id,
+                        baseW: textObj.widthPct ?? 86,
+                        baseX: cxPct,
+                        baseScale: scale,
+                        baseScaleX: scaleXRatio,
+                        baseRotation: rotation,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        sx,
+                        groupBase: textObj.groupId ? collectGroupMembers(textObj.groupId) : undefined,
+                      });
+                    } else {
+                      const { cx, cy, oppX, oppY } = computeOppositePx(
+                        cxPct,
+                        cyPct,
+                        halfW,
+                        halfH,
+                        rotation,
+                        sx,
+                        sy
+                      );
+                      setResizeTarget({
+                        type: 'textScale',
+                        id: textObj.id,
+                        baseScale: scale,
+                        baseScaleX: scaleXRatio,
+                        baseScaleY: scaleYRatio,
+                        baseHalfW: halfW,
+                        baseHalfH: halfH,
+                        baseRotation: rotation,
+                        baseX: cxPct,
+                        baseY: cyPct,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        centerX: cx,
+                        centerY: cy,
+                        oppX,
+                        oppY,
+                        baseDist: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)),
+                        axis,
+                        sx,
+                        sy,
+                        groupBase: textObj.groupId ? collectGroupMembers(textObj.groupId) : undefined,
+                      });
+                    }
+                  },
+                })
+              );
+            }
+          }
+
+          // 4. Kotak subtitle terpilih
+          if (activeTab === 'subtitle' && stageSize.width > 0 && stageSize.height > 0) {
+            const subLayout = layoutSubtitle(
+              scene.subtitle,
+              stageSize,
+              measureTextBrowser,
+              localTimeSec,
+              getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec),
+              scene.narrationText,
+              scene.audio?.wordTimings
+            );
+            if (subLayout) {
+              const sub = scene.subtitle;
+              const actualW = (subLayout.boxWidth / stageSize.width) * 100;
+              const actualH = (subLayout.boxHeight / stageSize.height) * 100;
+              const cxPct = ((subLayout.boxX + subLayout.boxWidth / 2) / stageSize.width) * 100;
+              const cyPct = ((subLayout.boxY + subLayout.boxHeight / 2) / stageSize.height) * 100;
+              nodes.push(
+                renderUnclippedBoxHandles({
+                  keyPrefix: 'subtitle-box',
+                  cxPct,
+                  cyPct,
+                  halfW: actualW / 2,
+                  halfH: actualH / 2,
+                  rotationDeg: 0,
+                  color: 'indigo',
+                  titleForAxis: () => 'Tarik untuk mengatur lebar & tinggi kotak subtitle (Shift = kunci rasio)',
+                  onStart: (e, axis, sx, sy) =>
+                    setResizeTarget({
+                      type: 'subtitle',
+                      baseW: actualW,
+                      baseH: actualH,
+                      baseX: sub.xPct,
+                      baseY: sub.yPct,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      axis,
+                      sx,
+                      sy,
+                    }),
+                })
+              );
+            }
+          }
+
+          return nodes.length > 0 ? <>{nodes}</> : null;
         })()}
 
         {/* Garis bantu snap saat objek digeser (Alt = nonaktifkan snap) */}
@@ -2369,6 +2778,45 @@ export function StageViewport({
                 className="absolute left-0 right-0 h-px bg-cyan-300 shadow-[0_0_4px_rgba(103,232,249,0.9)]"
                 style={{ top: `${snapGuides.y}%` }}
               />
+            )}
+          </div>
+        )}
+
+        {/* Rule-of-thirds & center crosshair guides */}
+        {showGuides && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20">
+            <div className="absolute inset-y-0 left-1/3 w-px bg-cyan-300/25" />
+            <div className="absolute inset-y-0 left-2/3 w-px bg-cyan-300/25" />
+            <div className="absolute inset-x-0 top-1/3 h-px bg-cyan-300/25" />
+            <div className="absolute inset-x-0 top-2/3 h-px bg-cyan-300/25" />
+            <div className="absolute inset-y-0 left-1/2 w-px border-l border-dashed border-white/25" />
+            <div className="absolute inset-x-0 top-1/2 h-px border-t border-dashed border-white/25" />
+            <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-cyan-300/50" />
+          </div>
+        )}
+
+        {/* Safe Zone Overlay (Reels/Shorts/TikTok & Broadcast Action Safe) */}
+        {showSafeZones && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20">
+            <div
+              className="absolute border border-dashed border-amber-400/55 bg-amber-400/[0.02]"
+              style={{
+                top: isPortrait ? '12%' : '6%',
+                bottom: isPortrait ? '18%' : '8%',
+                left: isPortrait ? '6%' : '5%',
+                right: isPortrait ? '14%' : '5%',
+              }}
+            >
+              <span className="absolute left-1.5 top-1 font-mono text-[8px] font-semibold uppercase tracking-wider text-amber-300/80">
+                SAFE ZONE {isPortrait ? '9:16' : '16:9'}
+              </span>
+            </div>
+            {isPortrait && (
+              <>
+                <div className="absolute inset-x-0 top-0 h-[12%] border-b border-amber-400/25 bg-black/25" />
+                <div className="absolute inset-x-0 bottom-0 h-[18%] border-t border-amber-400/25 bg-black/25" />
+                <div className="absolute bottom-[18%] right-0 top-[12%] w-[14%] border-l border-amber-400/25 bg-black/20" />
+              </>
             )}
           </div>
         )}

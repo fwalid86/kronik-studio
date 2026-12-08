@@ -6,26 +6,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  Diamond,
+  Film,
+  Flag,
+  FolderOpen,
+  Frame,
+  Grid3X3,
+  HelpCircle,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Play,
   Pause,
   SkipBack,
   SkipForward,
-  Film,
-  FolderOpen,
-  PanelLeftClose,
   PanelLeftOpen,
-  PanelRightClose,
   PanelRightOpen,
   Plus,
   Bot,
   MessageCircle,
-  MoreHorizontal,
   Redo2,
   RotateCcw,
   Save,
+  Shapes,
+  Type,
   Undo2,
   Upload,
   Download,
@@ -86,43 +93,54 @@ import { ProjectModal } from './components/studio/ProjectModal';
 import { AssetLibraryModal } from './components/studio/AssetLibraryModal';
 import { ShortcutHelpModal } from './components/studio/ShortcutHelpModal';
 import { RenderModal } from './components/studio/RenderModal';
-
-const LEFT_SPAN_CLASSES: Record<number, string> = {
-  0: '',
-  1: 'lg:col-span-1',
-  3: 'lg:col-span-3',
-};
-
-const RIGHT_SPAN_CLASSES: Record<number, string> = {
-  0: '',
-  1: 'lg:col-span-1',
-  4: 'lg:col-span-4',
-};
-
-const CENTER_SPAN_CLASSES: Record<number, string> = {
-  5: 'lg:col-span-5',
-  7: 'lg:col-span-7',
-  8: 'lg:col-span-8',
-  9: 'lg:col-span-9',
-  10: 'lg:col-span-10',
-  12: 'lg:col-span-12',
-};
+import { ReviewExportPane } from './components/studio/ReviewExportPane';
+import { SubtitleWorkspacePane } from './components/studio/SubtitleWorkspacePane';
 
 const PANEL_STORAGE_KEY = 'kronik-studio:panels';
+const PANE_WIDTHS_STORAGE_KEY = 'kronik-studio:pane-widths';
 const MARKER_COLORS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA'];
 const LAYOUT_STORAGE_KEY = 'kronik-studio:layout';
+const WORKSPACE_STORAGE_KEY = 'kronik-studio:workspace';
+
+const DEFAULT_LEFT_PANE_WIDTH = 288;
+const MIN_LEFT_PANE_WIDTH = 220;
+const MAX_LEFT_PANE_WIDTH = 440;
+const DEFAULT_RIGHT_PANE_WIDTH = 356;
+const MIN_RIGHT_PANE_WIDTH = 270;
+const MAX_RIGHT_PANE_WIDTH = 520;
 
 type StudioLayoutMode = 'default' | 'canvas-left' | 'subtitle';
+type WorkspacePresetId = 'assembly' | 'studio' | 'animation' | 'subtitle' | 'audio' | 'export';
+type StageZoomOption = 'fit' | 0.5 | 0.75 | 1 | 1.25;
 
 /** Baca pilihan layout aplikasi terakhir dari localStorage. */
 function readLayoutMode(): StudioLayoutMode {
   try {
     const v = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
-    if (v === 'canvas-left' || v === 'subtitle') return v;
+    if (v === 'canvas-left') return v;
     return 'default';
   } catch {
     return 'default';
   }
+}
+
+function readInitialWorkspace(initialLayout: StudioLayoutMode): WorkspacePresetId {
+  try {
+    const v = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (
+      v === 'assembly' ||
+      v === 'studio' ||
+      v === 'animation' ||
+      v === 'subtitle' ||
+      v === 'audio' ||
+      v === 'export'
+    ) {
+      return v;
+    }
+  } catch {
+    /* ignore */
+  }
+  return initialLayout === 'subtitle' ? 'subtitle' : 'studio';
 }
 
 /** Baca status collapse panel terakhir dari localStorage. */
@@ -137,40 +155,31 @@ function readPanelState(): { left: boolean; right: boolean } {
   }
 }
 
-function panelToggleClass(active: boolean) {
-  return `inline-flex h-8 w-8 items-center justify-center rounded border transition-colors ${
-    active
-      ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20'
-      : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:text-slate-100'
-  }`;
+function readPaneWidths(): { left: number; right: number } {
+  try {
+    const raw = window.localStorage.getItem(PANE_WIDTHS_STORAGE_KEY);
+    if (!raw) return { left: DEFAULT_LEFT_PANE_WIDTH, right: DEFAULT_RIGHT_PANE_WIDTH };
+    const parsed = JSON.parse(raw) as { left?: number; right?: number };
+    const left =
+      typeof parsed.left === 'number' && Number.isFinite(parsed.left)
+        ? Math.max(MIN_LEFT_PANE_WIDTH, Math.min(MAX_LEFT_PANE_WIDTH, parsed.left))
+        : DEFAULT_LEFT_PANE_WIDTH;
+    const right =
+      typeof parsed.right === 'number' && Number.isFinite(parsed.right)
+        ? Math.max(MIN_RIGHT_PANE_WIDTH, Math.min(MAX_RIGHT_PANE_WIDTH, parsed.right))
+        : DEFAULT_RIGHT_PANE_WIDTH;
+    return { left, right };
+  } catch {
+    return { left: DEFAULT_LEFT_PANE_WIDTH, right: DEFAULT_RIGHT_PANE_WIDTH };
+  }
 }
 
-/** Strip compact pengganti panel samping saat di-collapse, untuk membuka kembali. */
-function CollapsedRail({
-  side,
-  label,
-  onExpand,
-  spanClass,
-}: {
-  side: 'left' | 'right';
-  label: string;
-  onExpand: () => void;
-  spanClass: string;
-}) {
-  const Icon = side === 'left' ? PanelLeftOpen : PanelRightOpen;
-  return (
-    <div className={`min-w-0 ${spanClass} flex items-start justify-center`}>
-      <button
-        type="button"
-        onClick={onExpand}
-        title={`Tampilkan panel ${label.toLowerCase()}`}
-        aria-label={`Tampilkan panel ${label.toLowerCase()}`}
-        className="sticky top-20 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-800 bg-[#0F172A] text-slate-400 transition-colors hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-300"
-      >
-        <Icon className="h-4 w-4 shrink-0" />
-      </button>
-    </div>
-  );
+
+function formatMonitorTimecode(sec: number): string {
+  const s = Math.max(0, sec);
+  const mins = Math.floor(s / 60);
+  const rem = s - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')}`;
 }
 
 const OBJECT_TEMPLATES_KEY = 'kronik:object-templates:v1';
@@ -224,6 +233,7 @@ export default function App() {
     'layers' | 'scene' | 'narration' | 'subtitle' | 'text' | 'audio' | 'shape' | 'group'
   >('scene');
   const [openAnimationNonce, setOpenAnimationNonce] = useState(0);
+  const [focusPropertiesNonce, setFocusPropertiesNonce] = useState(0);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [autoKeyframe, setAutoKeyframe] = useState(() => {
@@ -262,8 +272,12 @@ export default function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [promptCopyStatus, setPromptCopyStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [promptCopyNote, setPromptCopyNote] = useState<string | null>(null);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
+  const [stageZoom, setStageZoom] = useState<StageZoomOption>('fit');
+  const [showGuides, setShowGuides] = useState(false);
+  const [showSafeZones, setShowSafeZones] = useState(false);
 
   // Tutup dropdown menu bar ketika klik di luar atau tekan Escape.
   useEffect(() => {
@@ -285,16 +299,21 @@ export default function App() {
   }, [openTopMenu]);
 
   const [savedPanelState] = useState(readPanelState);
+  const [savedPaneWidths] = useState(readPaneWidths);
   const [leftCollapsed, setLeftCollapsed] = useState(savedPanelState.left);
   const [sceneRailTab, setSceneRailTab] = useState<'scenes' | 'narration' | 'assets' | 'templates'>('scenes');
   const [rightCollapsed, setRightCollapsed] = useState(savedPanelState.right);
+  const [leftPaneWidth, setLeftPaneWidth] = useState(savedPaneWidths.left);
+  const [rightPaneWidth, setRightPaneWidth] = useState(savedPaneWidths.right);
   const [saveFlash, setSaveFlash] = useState(false);
   const [dockHeight, setDockHeight] = useState(300);
   const [dockHidden, setDockHidden] = useState(false);
   const [timelineFullscreen, setTimelineFullscreen] = useState(false);
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [layoutMode, setLayoutMode] = useState<StudioLayoutMode>(readLayoutMode);
-  const [layoutBeforeSubtitle, setLayoutBeforeSubtitle] = useState<StudioLayoutMode>('default');
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspacePresetId>(() =>
+    readInitialWorkspace(readLayoutMode())
+  );
   const dockRef = useRef<HTMLDivElement | null>(null);
   const [projectModalSection, setProjectModalSection] = useState<'list' | 'create'>(
     'list'
@@ -312,6 +331,17 @@ export default function App() {
     }
   }, [leftCollapsed, rightCollapsed]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        PANE_WIDTHS_STORAGE_KEY,
+        JSON.stringify({ left: leftPaneWidth, right: rightPaneWidth })
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [leftPaneWidth, rightPaneWidth]);
+
   // Simpan pilihan layout aplikasi agar tetap sama setelah refresh.
   useEffect(() => {
     try {
@@ -321,22 +351,29 @@ export default function App() {
     }
   }, [layoutMode]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, activeWorkspace);
+    } catch {
+      /* ignore */
+    }
+  }, [activeWorkspace]);
+
   const enterSubtitleWorkspace = useCallback(() => {
-    setLayoutBeforeSubtitle(layoutMode === 'subtitle' ? 'default' : layoutMode);
-    setLayoutMode('subtitle');
+    setLayoutMode('default');
+    setActiveWorkspace('subtitle');
     setActiveTab('subtitle');
-    setLeftCollapsed(false);
+    setSelectedLayerId(null);
+    setSelectedTextId(null);
+    setSelectedShapeId(null);
+    setSelectedGroupId(null);
+    setFocusPropertiesNonce((n) => n + 1);
+    setLeftCollapsed(true);
     setRightCollapsed(false);
-  }, [layoutMode]);
-
-  const exitSubtitleWorkspace = useCallback(() => {
-    setLayoutMode(layoutBeforeSubtitle === 'subtitle' ? 'default' : layoutBeforeSubtitle);
-  }, [layoutBeforeSubtitle]);
-
-  // Kolom editor tengah melebar otomatis saat panel samping ditutup (grid 12 kolom).
-  const leftSpan = leftCollapsed ? 0 : 3;
-  const rightSpan = rightCollapsed ? 0 : 4;
-  const centerSpan = 12 - leftSpan - rightSpan;
+    setRightPaneWidth(420);
+    setDockHidden(false);
+    setDockHeight(230);
+  }, []);
 
   // Load projects and provider status from Node.js server
   useEffect(() => {
@@ -856,6 +893,56 @@ export default function App() {
     };
 
     document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+  };
+
+  const beginLeftPaneResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = leftPaneWidth;
+    const handleMove = (moveEvent: PointerEvent) => {
+      const next = Math.max(
+        MIN_LEFT_PANE_WIDTH,
+        Math.min(MAX_LEFT_PANE_WIDTH, startWidth + (moveEvent.clientX - startX))
+      );
+      setLeftPaneWidth(next);
+    };
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+  };
+
+  const beginRightPaneResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = rightPaneWidth;
+    const handleMove = (moveEvent: PointerEvent) => {
+      const next = Math.max(
+        MIN_RIGHT_PANE_WIDTH,
+        Math.min(MAX_RIGHT_PANE_WIDTH, startWidth + (startX - moveEvent.clientX))
+      );
+      setRightPaneWidth(next);
+    };
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
@@ -1724,7 +1811,9 @@ export default function App() {
     objectId: string,
     patch: Partial<LayerKeyframe>,
     timeOverride?: number,
-    forceCreate = false
+    forceCreate = false,
+    preferPlayhead = false,
+    extraObjPatch?: { widthPct?: number; heightPct?: number }
   ) => {
     if (!activeScene) return;
     const layer = activeScene.layers.find((l) => l.id === objectId);
@@ -1735,12 +1824,18 @@ export default function App() {
     const keyframes = layer?.keyframes ?? text?.keyframes ?? shape?.keyframes ?? [];
     if (!layer && !text && !shape) return;
 
-    // Jika ada keyframe terpilih milik objek ini, edit keyframe tersebut saja
-    // (berlaku juga saat auto-keyframe OFF, agar opacity/skala/etc per-titik
-    // tidak ikut mengubah keyframe lain).
-    const selectedKf =
+    const roundedT = Math.round((timeOverride ?? localTimeSec) * 10) / 10;
+
+    // Jika ada keyframe terpilih milik objek ini, edit keyframe tersebut saja.
+    // Saat interaksi langsung di kanvas (preferPlayhead), gunakan keyframe terpilih
+    // hanya jika memang berada di posisi playhead saat ini agar objek tidak melompat.
+    const rawSelectedKf =
       !forceCreate && selectedKeyframeId
         ? keyframes.find((k) => k.id === selectedKeyframeId)
+        : undefined;
+    const selectedKf =
+      rawSelectedKf && (!preferPlayhead || Math.abs(rawSelectedKf.time - roundedT) < 0.15)
+        ? rawSelectedKf
         : undefined;
 
     // Mode auto-keyframe OFF: jangan buat keyframe baru; perubahan diterapkan ke
@@ -1799,6 +1894,7 @@ export default function App() {
           t.id === objectId
             ? {
                 ...t,
+                ...(extraObjPatch?.widthPct != null ? { widthPct: extraObjPatch.widthPct } : {}),
                 ...(patch.x != null ? { xPct: patch.x } : {}),
                 ...(patch.y != null ? { yPct: patch.y } : {}),
                 keyframes: nextKfs,
@@ -1813,8 +1909,6 @@ export default function App() {
             patch.scale != null ||
             patch.scaleX != null ||
             patch.scaleY != null ||
-            patch.x != null ||
-            patch.y != null ||
             patch.rotation != null
           ) {
             nextKfs = [
@@ -1823,10 +1917,10 @@ export default function App() {
                 time: 0,
                 x: patch.x ?? shape.xPct ?? 50,
                 y: patch.y ?? shape.yPct ?? 50,
-                scale: patch.scale ?? shape.scale ?? 1,
+                scale: patch.scale ?? 1,
                 scaleX: patch.scaleX ?? 1,
                 scaleY: patch.scaleY ?? 1,
-                rotation: patch.rotation ?? shape.rotationDeg ?? 0,
+                rotation: patch.rotation ?? 0,
                 opacity: patch.opacity ?? 1,
                 easing: patch.easing ?? 'easeInOut',
               },
@@ -1840,10 +1934,10 @@ export default function App() {
             sh.id === objectId
               ? {
                   ...sh,
+                  ...(extraObjPatch?.widthPct != null ? { widthPct: extraObjPatch.widthPct } : {}),
+                  ...(extraObjPatch?.heightPct != null ? { heightPct: extraObjPatch.heightPct } : {}),
                   ...(patch.x != null ? { xPct: patch.x } : {}),
                   ...(patch.y != null ? { yPct: patch.y } : {}),
-                  ...(patch.scale != null ? { scale: patch.scale } : {}),
-                  ...(patch.rotation != null ? { rotationDeg: patch.rotation } : {}),
                   keyframes: nextKfs,
                 }
               : sh
@@ -1853,7 +1947,6 @@ export default function App() {
       return;
     }
 
-    const roundedT = Math.round((timeOverride ?? localTimeSec) * 10) / 10;
     // Cocokkan keyframe di slot waktu yang sama (toleransi kecil untuk rounding).
     // Pilih yang paling dekat bila ada beberapa dalam toleransi, agar tidak
     // mengubah keyframe lain yang waktunya berdekatan.
@@ -1864,20 +1957,35 @@ export default function App() {
         )
       : undefined;
 
-    // Jika ada keyframe terpilih milik objek ini, edit keyframe tersebut (bukan berdasarkan waktu).
-
     const applyKfs = (nextKfs: LayerKeyframe[]) => {
       if (layer) {
         handleUpdateLayer(objectId, { keyframes: nextKfs });
       } else if (text) {
         const next = (activeScene.textOverlays || []).map((t) =>
-          t.id === objectId ? { ...t, keyframes: nextKfs } : t
+          t.id === objectId
+            ? {
+                ...t,
+                ...(extraObjPatch?.widthPct != null ? { widthPct: extraObjPatch.widthPct } : {}),
+                ...(nextKfs.length <= 1 && patch.x != null ? { xPct: patch.x } : {}),
+                ...(nextKfs.length <= 1 && patch.y != null ? { yPct: patch.y } : {}),
+                keyframes: nextKfs,
+              }
+            : t
         );
         updateActiveScene({ textOverlays: next });
       } else if (shape) {
         updateActiveScene({
           shapes: (activeScene.shapes || []).map((sh) =>
-            sh.id === objectId ? { ...sh, keyframes: nextKfs } : sh
+            sh.id === objectId
+              ? {
+                  ...sh,
+                  ...(extraObjPatch?.widthPct != null ? { widthPct: extraObjPatch.widthPct } : {}),
+                  ...(extraObjPatch?.heightPct != null ? { heightPct: extraObjPatch.heightPct } : {}),
+                  ...(nextKfs.length <= 1 && patch.x != null ? { xPct: patch.x } : {}),
+                  ...(nextKfs.length <= 1 && patch.y != null ? { yPct: patch.y } : {}),
+                  keyframes: nextKfs,
+                }
+              : sh
           ),
         });
       }
@@ -1896,31 +2004,31 @@ export default function App() {
       applyKfs(nextKfs);
       setSelectedKeyframeId(existing.id);
     } else {
-      // Properti titik baru disalin dari keyframe sebelumnya (bukan hasil
-      // interpolasi di waktu itu), supaya menambah titik tidak mengubah
-      // animasi yang sudah ada. Bila belum ada titik sebelumnya, pakai titik
-      // paling awal; bila belum ada sama sekali, pakai nilai dasar objek.
+      // Ambil nilai dasar dari evaluasi interpolasi saat ini bila sudah ada keyframe
+      // (agar menambah titik di tengah animasi tidak membuat properti lain melompat).
+      const evaluated =
+        keyframes.length > 0 ? evaluateKeyframesAtTime(keyframes, roundedT) : null;
       const orderedKfs = [...keyframes].sort((a, b) => a.time - b.time);
       const previousKf =
         orderedKfs.filter((k) => k.time < roundedT - 0.001).pop() ?? orderedKfs[0];
-      const base = previousKf
+      const base = evaluated
         ? {
-            x: previousKf.x ?? 50,
-            y: previousKf.y ?? 50,
-            scale: previousKf.scale ?? 1,
-            scaleX: previousKf.scaleX ?? 1,
-            scaleY: previousKf.scaleY ?? 1,
-            rotation: previousKf.rotation ?? 0,
-            opacity: previousKf.opacity ?? 1,
-            easing: previousKf.easing ?? 'easeInOut',
+            x: evaluated.xPct,
+            y: evaluated.yPct,
+            scale: evaluated.scale,
+            scaleX: evaluated.scaleX,
+            scaleY: evaluated.scaleY,
+            rotation: evaluated.rotationDeg,
+            opacity: evaluated.opacity,
+            easing: previousKf?.easing ?? ('easeInOut' as const),
           }
         : {
-            x: shape?.xPct ?? 50,
-            y: shape?.yPct ?? 50,
-            scale: shape?.scale ?? 1,
+            x: text?.xPct ?? shape?.xPct ?? 50,
+            y: text?.yPct ?? shape?.yPct ?? 50,
+            scale: 1,
             scaleX: 1,
             scaleY: 1,
-            rotation: shape?.rotationDeg ?? 0,
+            rotation: 0,
             opacity: 1,
             easing: 'easeInOut' as const,
           };
@@ -2400,18 +2508,30 @@ export default function App() {
     const textOverlays = (activeScene.textOverlays || []).map((t) => {
       const m = byId.get(`text:${t.id}`);
       if (!m) return t;
+      const nx = clampPct(m.xPct + dxPct);
+      const ny = clampPct(m.yPct + dyPct);
+      const nextKfs = upsertGroupKeyframe(t.keyframes || [], time, { x: nx, y: ny });
       return {
         ...t,
-        keyframes: upsertGroupKeyframe(t.keyframes || [], time, {
-          x: clampPct(m.xPct + dxPct),
-          y: clampPct(m.yPct + dyPct),
-        }),
+        ...(nextKfs.length <= 1 ? { xPct: nx, yPct: ny } : {}),
+        keyframes: nextKfs,
       };
     });
     const shapes = (activeScene.shapes || []).map((s) => {
       const m = byId.get(`shape:${s.id}`);
       if (!m) return s;
-      return { ...s, xPct: clampPct(m.xPct + dxPct), yPct: clampPct(m.yPct + dyPct) };
+      const nx = clampPct(m.xPct + dxPct);
+      const ny = clampPct(m.yPct + dyPct);
+      const existingKfs = s.keyframes || [];
+      if (existingKfs.length > 0) {
+        const nextKfs = upsertGroupKeyframe(existingKfs, time, { x: nx, y: ny });
+        return {
+          ...s,
+          ...(nextKfs.length <= 1 ? { xPct: nx, yPct: ny } : {}),
+          keyframes: nextKfs,
+        };
+      }
+      return { ...s, xPct: nx, yPct: ny };
     });
     updateActiveScene({ layers, textOverlays, shapes });
   };
@@ -3480,6 +3600,64 @@ export default function App() {
     handleDeleteAudioObject,
     handleDeleteShape,
     handleDeleteGroup,
+    projectModalOpen,
+    renderModalOpen,
+    importModalOpen,
+    assetLibraryOpen,
+    promptModalOpen,
+    shortcutHelpOpen,
+  ]);
+
+  // Pintasan NLE: K = tambah keyframe di playhead, [ / ] = geser playhead ±0.1d (Shift ±1d).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isInput) return;
+      if (
+        projectModalOpen ||
+        renderModalOpen ||
+        importModalOpen ||
+        assetLibraryOpen ||
+        promptModalOpen ||
+        shortcutHelpOpen
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'k') {
+        const targetId = selectedShapeId ?? selectedTextId ?? selectedLayerId;
+        if (!targetId) return;
+        event.preventDefault();
+        const span = activeSpanRef.current;
+        const liveLocal = span
+          ? Math.max(0, Math.min(span.durationSec, globalTimeRef.current - span.startSec))
+          : 0;
+        handleUpsertKeyframeAtTime(targetId, {}, liveLocal, true);
+      } else if (event.key === '[' || event.key === ']') {
+        event.preventDefault();
+        const step = event.shiftKey ? 1.0 : 0.1;
+        const dir = event.key === '[' ? -1 : 1;
+        const span = activeSpanRef.current;
+        const liveLocal = span
+          ? Math.max(0, Math.min(span.durationSec, globalTimeRef.current - span.startSec))
+          : 0;
+        handleScrubLocal(liveLocal + dir * step);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedLayerId,
+    selectedTextId,
+    selectedShapeId,
+    handleUpsertKeyframeAtTime,
+    handleScrubLocal,
     projectModalOpen,
     renderModalOpen,
     importModalOpen,
@@ -5045,6 +5223,7 @@ export default function App() {
                onClearError={() => setErrorMessage(null)}
               onChangeTab={setActiveTab}
               focusAnimationNonce={openAnimationNonce}
+              focusPropertiesNonce={focusPropertiesNonce}
               onSelectLayer={setSelectedLayerId}
               onUpdateScene={updateActiveScene}
               onUpdateProject={(patch) =>
@@ -5177,199 +5356,648 @@ export default function App() {
             />
   );
 
+  const applyWorkspace = useCallback(
+    (workspace: WorkspacePresetId) => {
+      setTimelineFullscreen(false);
+      setActiveWorkspace(workspace);
+      if (workspace === 'subtitle') {
+        enterSubtitleWorkspace();
+        return;
+      }
+
+      setLayoutMode('default');
+      if (workspace === 'assembly') {
+        setLeftCollapsed(false);
+        setLeftPaneWidth(368);
+        setSceneRailTab('narration');
+        setRightCollapsed(false);
+        setRightPaneWidth(DEFAULT_RIGHT_PANE_WIDTH);
+        setActiveTab('scene');
+        setFocusPropertiesNonce((n) => n + 1);
+        setDockHidden(true);
+        return;
+      }
+
+      if (workspace === 'studio') {
+        setLeftCollapsed(false);
+        setLeftPaneWidth(DEFAULT_LEFT_PANE_WIDTH);
+        setSceneRailTab('scenes');
+        setRightCollapsed(false);
+        setRightPaneWidth(DEFAULT_RIGHT_PANE_WIDTH);
+        setFocusPropertiesNonce((n) => n + 1);
+        setDockHidden(false);
+        setDockHeight(300);
+        return;
+      }
+
+      if (workspace === 'animation') {
+        setLeftCollapsed(false);
+        setLeftPaneWidth(244);
+        setSceneRailTab('scenes');
+        setRightCollapsed(false);
+        setRightPaneWidth(340);
+        if (
+          !selectedLayerId &&
+          !selectedTextId &&
+          !selectedShapeId &&
+          !selectedGroupId &&
+          activeScene?.layers?.[0]
+        ) {
+          setSelectedLayerId(activeScene.layers[0].id);
+          setActiveTab('layers');
+        } else if (selectedTextId) {
+          setActiveTab('text');
+        } else if (selectedShapeId) {
+          setActiveTab('shape');
+        } else if (selectedGroupId) {
+          setActiveTab('group');
+        } else if (selectedLayerId) {
+          setActiveTab('layers');
+        } else {
+          setActiveTab('scene');
+        }
+        setOpenAnimationNonce((n) => n + 1);
+        setDockHidden(false);
+        const targetH =
+          typeof window !== 'undefined'
+            ? Math.min(400, Math.max(320, Math.round(window.innerHeight * 0.44)))
+            : 360;
+        setDockHeight(targetH);
+        return;
+      }
+
+      if (workspace === 'audio') {
+        setLeftCollapsed(false);
+        setLeftPaneWidth(DEFAULT_LEFT_PANE_WIDTH);
+        setSceneRailTab('narration');
+        setRightCollapsed(false);
+        setRightPaneWidth(DEFAULT_RIGHT_PANE_WIDTH);
+        setSelectedLayerId(null);
+        setSelectedTextId(null);
+        setSelectedShapeId(null);
+        setActiveTab('audio');
+        setFocusPropertiesNonce((n) => n + 1);
+        setDockHidden(false);
+        setDockHeight(340);
+        return;
+      }
+
+      if (workspace === 'export') {
+        setLeftCollapsed(true);
+        setRightCollapsed(false);
+        setRightPaneWidth(380);
+        setDockHidden(false);
+        setDockHeight(185);
+      }
+    },
+    [
+      activeScene,
+      enterSubtitleWorkspace,
+      selectedGroupId,
+      selectedLayerId,
+      selectedShapeId,
+      selectedTextId,
+    ]
+  );
+
+  const reviewExportNode = (
+    <ReviewExportPane
+      project={activeProject}
+      activeScene={activeScene}
+      activeSceneIndex={activeSceneIndex}
+      totalDurationSec={totalDurationSec}
+      onChangeAspectRatio={(ratio) =>
+        updateActiveProject((p) => ({ ...p, aspectRatio: ratio }))
+      }
+      onAutoFixProject={handleAutoFixProject}
+      onJumpToIssue={(sceneIdx, targetTab) => {
+        if (sceneIdx !== null && sceneIdx >= 0 && sceneIdx < activeProject.scenes.length) {
+          handleSelectScene(sceneIdx);
+        }
+        if (targetTab === 'audio') {
+          applyWorkspace('audio');
+          return;
+        }
+        if (targetTab === 'subtitle') {
+          applyWorkspace('subtitle');
+          return;
+        }
+        if (targetTab === 'narration') {
+          applyWorkspace('assembly');
+          setActiveTab('narration');
+          return;
+        }
+        applyWorkspace('studio');
+        setActiveTab(targetTab);
+      }}
+      onPlayFromStart={() => {
+        setIsPlaying(false);
+        handleScrubGlobal(0);
+        window.setTimeout(() => setIsPlaying(true), 60);
+      }}
+      onOpenFullscreenPreview={() => setCanvasFullscreen(true)}
+      onOpenRenderModal={() => setRenderModalOpen(true)}
+      onExportSrt={handleExportSrt}
+      onExportVtt={handleExportVtt}
+      onExportProjectJson={handleExportProjectJson}
+      onSwitchToInspector={() => applyWorkspace('studio')}
+      onReportError={(msg) => setErrorMessage(msg)}
+    />
+  );
+
+  const subtitleWorkspaceNode = (
+    <SubtitleWorkspacePane
+      project={activeProject}
+      scene={activeScene}
+      activeSceneIndex={activeSceneIndex}
+      localTimeSec={localTimeSec}
+      effectiveSceneDuration={
+        activeSpan?.durationSec ??
+        getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration)
+      }
+      showSafeZones={showSafeZones}
+      onSelectScene={handleSelectScene}
+      onScrubLocal={handleScrubLocal}
+      onUpdateScene={updateActiveScene}
+      onUpdateProject={(patch) =>
+        updateActiveProject((proj) => {
+          if (patch.globalSubtitleEnabled === true && activeScene) {
+            const src = activeScene.subtitle;
+            const sharedLayout: Partial<SubtitleConfig> = {
+              enabled: src.enabled,
+              showTitleTag: src.showTitleTag,
+              xPct: src.xPct,
+              yPct: src.yPct,
+              widthPct: src.widthPct,
+              heightPct: src.heightPct ?? 0,
+              fontSize: src.fontSize,
+              fontFamily: src.fontFamily,
+              titleFontFamily: src.titleFontFamily,
+              textAlign: src.textAlign,
+              textColor: src.textColor,
+              bgColor: src.bgColor,
+              bgOpacity: src.bgOpacity,
+              borderColor: src.borderColor,
+              borderWidth: src.borderWidth,
+              borderOpacity: src.borderOpacity,
+              borderRadius: src.borderRadius,
+            };
+            return {
+              ...proj,
+              ...patch,
+              scenes: proj.scenes.map((sc) => ({
+                ...sc,
+                subtitle: { ...sc.subtitle, ...sharedLayout },
+              })),
+            };
+          }
+          return { ...proj, ...patch };
+        })
+      }
+      onUpdateSubtitle={handleUpdateSubtitle}
+      onApplySubtitleGlobal={handleApplySubtitleGlobal}
+      onToggleSafeZones={() => setShowSafeZones((v) => !v)}
+      onExportSrt={handleExportSrt}
+      onExportVtt={handleExportVtt}
+      onSwitchToInspector={() => applyWorkspace('studio')}
+      onCollapseSidebar={() => setRightCollapsed(true)}
+    />
+  );
+
+  const activeSceneEffectiveDuration =
+    activeSpan?.durationSec ??
+    getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
+  const canAddKeyframeFromTransport = Boolean(selectedShapeId || selectedTextId || selectedLayerId);
+
   const canvasNode = (
           <div
             className={
               canvasFullscreen
-                ? 'fixed inset-0 z-40 flex flex-col items-center justify-start bg-[#020617] p-4'
-                : layoutMode === 'canvas-left'
-                  ? 'relative flex min-h-0 min-w-0 flex-1 flex-col'
-                  : `relative min-w-0 lg:h-full lg:min-h-0 ${CENTER_SPAN_CLASSES[centerSpan]} flex flex-col`
+                ? 'fixed inset-0 z-40 flex flex-col bg-[#090B10]'
+                : 'relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#090B10] lg:h-full'
             }
           >
-            <div className="relative min-h-0 flex-1 w-full flex flex-col items-center justify-center">
-              <button
-                type="button"
-                onClick={() => setCanvasFullscreen((v) => !v)}
-                className="absolute right-3 top-3 z-20 inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:text-indigo-300"
-                title={canvasFullscreen ? 'Keluar layar penuh canvas' : 'Layar penuh canvas'}
-              >
-                {canvasFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-              </button>
-              <StageViewport
-              scene={activeScene}
-              previousScene={
-                activeSceneIndex > 0
-                  ? activeProject.scenes[activeSceneIndex - 1] ?? null
-                  : null
-              }
-              previousSceneLocalTimeSec={
-                activeSceneIndex > 0
-                  ? spans[activeSceneIndex - 1]?.durationSec ?? 0
-                  : 0
-              }
-              aspectRatio={activeProject.aspectRatio}
-              localTimeSec={localTimeSec}
-              isPlaying={isPlaying}
-              playbackRate={playbackRate}
-              globalTimeRef={globalTimeRef}
-              sceneStartSec={activeSpan?.startSec ?? 0}
-              sceneDurationSec={activeSpan?.durationSec ?? activeScene.durationSec}
-              selectedLayerId={selectedLayerId}
-              selectedTextId={selectedTextId}
-              selectedShapeId={selectedShapeId}
-              selectedGroupId={selectedGroupId}
-              activeTab={activeTab}
-              onSelectLayer={(id) => {
-                setMultiSelection([]);
-                setSelectedLayerId(id);
-                setSelectedTextId(null);
-                setSelectedAudioId(null);
-                setSelectedShapeId(null);
-                            setActiveTab('layers');
-              }}
-              onSelectText={(id) => {
-                setMultiSelection([]);
-                setSelectedTextId(id);
-                setSelectedLayerId(null);
-                setSelectedAudioId(null);
-                setSelectedShapeId(null);
-                            setActiveTab('text');
-              }}
-              onSelectShape={(id) => {
-                setMultiSelection([]);
-                setSelectedShapeId(id);
-                setSelectedLayerId(null);
-                setSelectedTextId(null);
-                setSelectedAudioId(null);
-                            setActiveTab('shape');
-              }}
-              onSelectSubtitle={() => {
-                setSelectedLayerId(null);
-                setSelectedTextId(null);
-                setSelectedAudioId(null);
-                setSelectedShapeId(null);
-                            setActiveTab('subtitle');
-              }}
-              onClearSelection={() => {
-                setMultiSelection([]);
-                setSelectedLayerId(null);
-                setSelectedTextId(null);
-                setSelectedAudioId(null);
-                setSelectedShapeId(null);
-                setSelectedGroupId(null);
-                setActiveTab((prev) => (prev === 'subtitle' ? 'layers' : prev));
-              }}
-              onDragShapePosition={(shapeId, xPct, yPct) => {
-                handleUpsertKeyframeAtTime(shapeId, { x: xPct, y: yPct });
-              }}
-              onResizeShape={(shapeId, patch) => handleUpdateShape(shapeId, patch)}
-              onResizeText={(textId, patch) => handleUpdateTextOverlay(textId, patch)}
-              onResizeTextScale={(textId, scale) =>
-                handleUpsertKeyframeAtTime(textId, { scale })
-              }
-              onResizeTextScaleRatios={(textId, scaleX, scaleY, xPct, yPct) =>
-                handleUpsertKeyframeAtTime(textId, { scaleX, scaleY, x: xPct, y: yPct })
-              }
-              onResizeSubtitle={(patch) => handleUpdateSubtitle(patch)}
-              onResizeLayerScale={(layerId, scale) =>
-                handleUpsertKeyframeAtTime(layerId, { scale })
-              }
-              onResizeLayerScaleRatios={(layerId, scale, scaleX, scaleY, xPct, yPct) =>
-                handleUpsertKeyframeAtTime(layerId, { scale, scaleX, scaleY, x: xPct, y: yPct })
-              }
-              onDragGroupMembers={handleDragGroupMembers}
-              onResizeGroupMembers={handleResizeGroupMembers}
-              multiSelection={multiSelection}
-              onToggleCanvasSelection={handleToggleCanvasSelection}
-              onDragLayerPosition={(layerId, xPct, yPct) =>
-                handleUpsertKeyframeAtTime(layerId, { x: xPct, y: yPct })
-              }
-              onDragSubtitlePosition={(xPct, yPct) =>
-                handleUpdateSubtitle({ xPct, yPct })
-              }
-              onDragTitlePosition={(xPct, yPct) => {
-                if (!activeScene) return;
-                const current =
-                  (activeScene.textOverlays || []).find((t: any) => t.id === '__title_card__') ?? createDefaultTitleCard(activeScene.title);
-                const kfs = current.keyframes || [];
-                const roundedT = Math.round(localTimeSec * 10) / 10;
-                const existing = kfs.find((k) => Math.abs(k.time - roundedT) < 0.15);
-                let nextKfs: LayerKeyframe[];
-                if (existing) {
-                  nextKfs = kfs.map((k) =>
-                    k.id === existing.id ? { ...k, x: xPct, y: yPct } : k
-                  );
-                } else {
-                  const base =
-                    kfs.length > 0 ? evaluateKeyframesAtTime(kfs, roundedT) : null;
-                  const newKf: LayerKeyframe = {
-                    id: `title-kf-${Date.now()}`,
-                    time: roundedT,
-                    x: xPct,
-                    y: yPct,
-                    scale: base?.scale ?? 1,
-                    rotation: base?.rotationDeg ?? 0,
-                    opacity: base?.opacity ?? 1,
-                    easing: 'easeInOut',
-                  };
-                  nextKfs = [...kfs, newKf].sort((a, b) => a.time - b.time);
-                }
-                const nextOverlay = { ...current, id: '__title_card__', enabled: true, xPct, yPct, keyframes: nextKfs };
-                const nextList = (activeScene.textOverlays || []).some((t: any) => t.id === '__title_card__')
-                  ? (activeScene.textOverlays || []).map((t: any) => (t.id === '__title_card__' ? { ...t, ...nextOverlay } : t))
-                  : [...(activeScene.textOverlays || []), nextOverlay];
-                updateActiveScene({ textOverlays: nextList });
-              }}
-              onDragTextPosition={(textId, xPct, yPct) => {
-                if (!activeScene) return;
-                handleUpsertKeyframeAtTime(textId, { x: xPct, y: yPct });
-              }}
-            />
-            </div>
-            {canvasFullscreen && (
-              <div className="mt-3 flex w-full shrink-0 flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-2 shadow-2xl">
-                <button type="button" onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"><SkipBack className="h-4 w-4" /></button>
-                <button type="button" onClick={() => setIsPlaying((p) => !p)} className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]">
-                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                </button>
-                <button type="button" onClick={handleReplayScene} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800" title="Putar ulang adegan ini">
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-                <select value={activeSceneIndex} onChange={(e) => handleSelectScene(Number(e.target.value))} className="max-w-[180px] rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200">
-                  {(activeProject?.scenes ?? []).map((sc, idx) => (
-                    <option key={sc.id} value={idx}>{idx + 1}. {sc.title}</option>
-                  ))}
-                </select>
-                <button type="button" onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"><SkipForward className="h-4 w-4" /></button>
-                <span className="font-mono text-[10px] tabular-nums text-slate-300">{localTimeSec.toFixed(2)}s / {(activeSpan?.durationSec ?? getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration)).toFixed(2)}s</span>
+            {/* Program Monitor Header Bar */}
+            <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#242938] bg-[#11141C] px-3 text-[11px]">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+                  Monitor
+                </span>
+                <span className="text-slate-600">·</span>
+                <span className="truncate font-medium text-slate-200">
+                  #{String(activeSceneIndex + 1).padStart(2, '0')} {activeScene?.title}
+                </span>
               </div>
-            )}
-            {!canvasFullscreen && (
-              <div className="mt-2 flex w-full shrink-0 flex-wrap items-center gap-2 rounded border border-slate-800 bg-[#1E293B] px-3 py-2">
-                <button type="button" onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"><SkipBack className="h-4 w-4" /></button>
-                <button type="button" onClick={() => setIsPlaying((p) => !p)} className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#3730A3]">
-                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                </button>
-                <button type="button" onClick={handleReplayScene} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800" title="Putar ulang adegan ini">
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-                <select value={activeSceneIndex} onChange={(e) => handleSelectScene(Number(e.target.value))} className="max-w-[180px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200">
-                  {(activeProject?.scenes ?? []).map((sc, idx) => (
-                    <option key={sc.id} value={idx}>{idx + 1}. {sc.title}</option>
-                  ))}
-                </select>
-                <select value={loopMode} onChange={(e) => setLoopMode(e.target.value as 'off' | 'scene' | 'all')} className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200">
-                  <option value="off">Tanpa Loop</option>
-                  <option value="scene">Loop Adegan</option>
-                  <option value="all">Loop Semua</option>
-                </select>
-                <button type="button" onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))} className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"><SkipForward className="h-4 w-4" /></button>
-                <span className="font-mono text-[10px] tabular-nums text-slate-300">{localTimeSec.toFixed(2)}s / {(activeSpan?.durationSec ?? getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration)).toFixed(2)}s</span>
-              </div>
-            )}
-          </div>
 
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActiveProject((p) => ({
+                      ...p,
+                      aspectRatio: p.aspectRatio === '9:16' ? '16:9' : '9:16',
+                    }))
+                  }
+                  title="Ganti rasio kanvas (9:16 / 16:9)"
+                  className="inline-flex h-6 items-center rounded border border-[#242938] bg-[#181C27] px-2 font-mono text-[10px] font-semibold text-slate-200 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
+                >
+                  {activeProject.aspectRatio}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGuides((v) => !v)}
+                  aria-pressed={showGuides}
+                  title="Tampilkan / sembunyikan grid komposisi"
+                  className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors ${
+                    showGuides
+                      ? 'border-[#6366F1]/60 bg-[#6366F1]/15 text-indigo-300'
+                      : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Grid3X3 className="h-3 w-3" />
+                  <span className="hidden sm:inline">Grid</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSafeZones((v) => !v)}
+                  aria-pressed={showSafeZones}
+                  title="Tampilkan / sembunyikan batas aman layar"
+                  className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors ${
+                    showSafeZones
+                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                      : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Frame className="h-3 w-3" />
+                  <span className="hidden sm:inline">Safe</span>
+                </button>
+                <select
+                  value={String(stageZoom)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setStageZoom(v === 'fit' ? 'fit' : (Number(v) as StageZoomOption));
+                  }}
+                  aria-label="Zoom monitor"
+                  title="Zoom tampilan monitor"
+                  className="h-6 rounded border border-[#242938] bg-[#181C27] px-1.5 font-mono text-[10px] text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                >
+                  <option value="fit">Fit</option>
+                  <option value="0.5">50%</option>
+                  <option value="0.75">75%</option>
+                  <option value="1">100%</option>
+                  <option value="1.25">125%</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setCanvasFullscreen((v) => !v)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
+                  title={canvasFullscreen ? 'Keluar layar penuh monitor' : 'Layar penuh monitor'}
+                >
+                  {canvasFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="relative flex min-h-0 flex-1 w-full flex-col overflow-hidden bg-[#090B10]">
+              <StageViewport
+                scene={activeScene}
+                previousScene={
+                  activeSceneIndex > 0
+                    ? activeProject.scenes[activeSceneIndex - 1] ?? null
+                    : null
+                }
+                previousSceneLocalTimeSec={
+                  activeSceneIndex > 0
+                    ? spans[activeSceneIndex - 1]?.durationSec ?? 0
+                    : 0
+                }
+                aspectRatio={activeProject.aspectRatio}
+                localTimeSec={localTimeSec}
+                isPlaying={isPlaying}
+                playbackRate={playbackRate}
+                globalTimeRef={globalTimeRef}
+                sceneStartSec={activeSpan?.startSec ?? 0}
+                sceneDurationSec={activeSpan?.durationSec ?? activeScene.durationSec}
+                selectedLayerId={selectedLayerId}
+                selectedTextId={selectedTextId}
+                selectedShapeId={selectedShapeId}
+                selectedGroupId={selectedGroupId}
+                activeTab={activeTab}
+                stageZoom={stageZoom}
+                showGuides={showGuides}
+                showSafeZones={showSafeZones}
+                subtitleFocus={activeWorkspace === 'subtitle'}
+                onSelectLayer={(id) => {
+                  setMultiSelection([]);
+                  setSelectedLayerId(id);
+                  setSelectedTextId(null);
+                  setSelectedAudioId(null);
+                  setSelectedShapeId(null);
+                  setActiveTab('layers');
+                }}
+                onSelectText={(id) => {
+                  setMultiSelection([]);
+                  setSelectedTextId(id);
+                  setSelectedLayerId(null);
+                  setSelectedAudioId(null);
+                  setSelectedShapeId(null);
+                  setActiveTab('text');
+                }}
+                onSelectShape={(id) => {
+                  setMultiSelection([]);
+                  setSelectedShapeId(id);
+                  setSelectedLayerId(null);
+                  setSelectedTextId(null);
+                  setSelectedAudioId(null);
+                  setActiveTab('shape');
+                }}
+                onSelectSubtitle={() => {
+                  setSelectedLayerId(null);
+                  setSelectedTextId(null);
+                  setSelectedAudioId(null);
+                  setSelectedShapeId(null);
+                  setActiveTab('subtitle');
+                }}
+                onClearSelection={() => {
+                  setMultiSelection([]);
+                  setSelectedLayerId(null);
+                  setSelectedTextId(null);
+                  setSelectedAudioId(null);
+                  setSelectedShapeId(null);
+                  setSelectedGroupId(null);
+                  setActiveTab((prev) => (prev === 'subtitle' ? 'layers' : prev));
+                }}
+                onDragShapePosition={(shapeId, xPct, yPct) => {
+                  handleUpsertKeyframeAtTime(shapeId, { x: xPct, y: yPct }, undefined, false, true);
+                }}
+                onResizeShape={(shapeId, patch) => {
+                  const shapeObj = (activeScene?.shapes || []).find((s) => s.id === shapeId);
+                  if (shapeObj && (shapeObj.keyframes?.length ?? 0) > 0 && (patch.xPct != null || patch.yPct != null)) {
+                    handleUpsertKeyframeAtTime(
+                      shapeId,
+                      {
+                        ...(patch.xPct != null ? { x: patch.xPct } : {}),
+                        ...(patch.yPct != null ? { y: patch.yPct } : {}),
+                      },
+                      undefined,
+                      false,
+                      true,
+                      { widthPct: patch.widthPct, heightPct: patch.heightPct }
+                    );
+                  } else {
+                    handleUpdateShape(shapeId, patch);
+                  }
+                }}
+                onResizeText={(textId, patch) => {
+                  const textObj = (activeScene?.textOverlays || []).find((t) => t.id === textId);
+                  if (textObj && (textObj.keyframes?.length ?? 0) > 0 && patch.xPct != null) {
+                    handleUpsertKeyframeAtTime(
+                      textId,
+                      { x: patch.xPct },
+                      undefined,
+                      false,
+                      true,
+                      { widthPct: patch.widthPct }
+                    );
+                  } else {
+                    handleUpdateTextOverlay(textId, patch);
+                  }
+                }}
+                onResizeTextScale={(textId, scale) =>
+                  handleUpsertKeyframeAtTime(textId, { scale }, undefined, false, true)
+                }
+                onResizeTextScaleRatios={(textId, scale, scaleX, scaleY, xPct, yPct) =>
+                  handleUpsertKeyframeAtTime(
+                    textId,
+                    { scale, scaleX, scaleY, x: xPct, y: yPct },
+                    undefined,
+                    false,
+                    true
+                  )
+                }
+                onResizeSubtitle={(patch) => handleUpdateSubtitle(patch)}
+                onResizeLayerScale={(layerId, scale) =>
+                  handleUpsertKeyframeAtTime(layerId, { scale }, undefined, false, true)
+                }
+                onResizeLayerScaleRatios={(layerId, scale, scaleX, scaleY, xPct, yPct) =>
+                  handleUpsertKeyframeAtTime(
+                    layerId,
+                    { scale, scaleX, scaleY, x: xPct, y: yPct },
+                    undefined,
+                    false,
+                    true
+                  )
+                }
+                onDragGroupMembers={handleDragGroupMembers}
+                onResizeGroupMembers={handleResizeGroupMembers}
+                multiSelection={multiSelection}
+                onToggleCanvasSelection={handleToggleCanvasSelection}
+                onDragLayerPosition={(layerId, xPct, yPct) =>
+                  handleUpsertKeyframeAtTime(layerId, { x: xPct, y: yPct }, undefined, false, true)
+                }
+                onDragSubtitlePosition={(xPct, yPct) =>
+                  handleUpdateSubtitle({ xPct, yPct })
+                }
+                onDragTitlePosition={(xPct, yPct) => {
+                  if (!activeScene) return;
+                  const current =
+                    (activeScene.textOverlays || []).find((t: any) => t.id === '__title_card__') ?? createDefaultTitleCard(activeScene.title);
+                  const kfs = current.keyframes || [];
+                  const roundedT = Math.round(localTimeSec * 10) / 10;
+                  const existing = kfs.find((k) => Math.abs(k.time - roundedT) < 0.15);
+                  let nextKfs: LayerKeyframe[];
+                  if (existing) {
+                    nextKfs = kfs.map((k) =>
+                      k.id === existing.id ? { ...k, x: xPct, y: yPct } : k
+                    );
+                  } else {
+                    const base =
+                      kfs.length > 0 ? evaluateKeyframesAtTime(kfs, roundedT) : null;
+                    const newKf: LayerKeyframe = {
+                      id: `title-kf-${Date.now()}`,
+                      time: roundedT,
+                      x: xPct,
+                      y: yPct,
+                      scale: base?.scale ?? 1,
+                      rotation: base?.rotationDeg ?? 0,
+                      opacity: base?.opacity ?? 1,
+                      easing: 'easeInOut',
+                    };
+                    nextKfs = [...kfs, newKf].sort((a, b) => a.time - b.time);
+                  }
+                  const nextOverlay = { ...current, id: '__title_card__', enabled: true, xPct, yPct, keyframes: nextKfs };
+                  const nextList = (activeScene.textOverlays || []).some((t: any) => t.id === '__title_card__')
+                    ? (activeScene.textOverlays || []).map((t: any) => (t.id === '__title_card__' ? { ...t, ...nextOverlay } : t))
+                    : [...(activeScene.textOverlays || []), nextOverlay];
+                  updateActiveScene({ textOverlays: nextList });
+                }}
+                onDragTextPosition={(textId, xPct, yPct) => {
+                  if (!activeScene) return;
+                  handleUpsertKeyframeAtTime(textId, { x: xPct, y: yPct }, undefined, false, true);
+                }}
+              />
+            </div>
+
+            {/* Unified NLE Transport & Stage Quick-Insert Bar */}
+            <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#242938] bg-[#11141C] px-3 py-1.5">
+              {!canvasFullscreen && (
+                <div className="hidden items-center gap-1 xl:flex">
+                  {activeWorkspace !== 'subtitle' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleAddTextOverlay()}
+                        title="Tambah objek teks ke adegan"
+                        className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300 whitespace-nowrap shrink-0"
+                      >
+                        <Type className="h-3 w-3" />
+                        <span>+ Teks</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddShapeOverlay()}
+                        title="Tambah bentuk vektor ke adegan"
+                        className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300 whitespace-nowrap shrink-0"
+                      >
+                        <Shapes className="h-3 w-3" />
+                        <span>+ Bentuk</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canAddKeyframeFromTransport}
+                        onClick={() => {
+                          const targetId = selectedShapeId ?? selectedTextId ?? selectedLayerId;
+                          if (targetId) handleUpsertKeyframeAtTime(targetId, {}, localTimeSec, true);
+                        }}
+                        title="Tambah keyframe objek terpilih di playhead (K)"
+                        className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-amber-300 transition-colors hover:border-amber-500/60 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        <Diamond className="h-3 w-3" />
+                        <span>+ KF</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleAddMarkerAtTime(localTimeSec)}
+                    title="Tambah patokan waktu di playhead (M)"
+                    className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-300 transition-colors hover:border-amber-500/60 hover:text-amber-300 whitespace-nowrap shrink-0"
+                  >
+                    <Flag className="h-3 w-3" />
+                    <span>+ Patokan</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))}
+                  title="Adegan sebelumnya"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-200 transition-colors hover:border-slate-600 hover:text-white"
+                >
+                  <SkipBack className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleScrubLocal(localTimeSec - 0.1)}
+                  title="Mundur 0.1 detik ([)"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPlaying((p) => !p)}
+                  title={isPlaying ? 'Jeda (Space)' : 'Putar (Space)'}
+                  className="inline-flex h-7 items-center gap-1.5 rounded bg-[#6366F1] px-3 text-[11px] font-semibold text-white transition-colors hover:bg-[#4F46E5] whitespace-nowrap shrink-0"
+                >
+                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleScrubLocal(localTimeSec + 0.1)}
+                  title="Maju 0.1 detik (])"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReplayScene}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-200 transition-colors hover:border-slate-600 hover:text-white"
+                  title="Putar ulang adegan ini"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))}
+                  title="Adegan berikutnya"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-200 transition-colors hover:border-slate-600 hover:text-white"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={activeSceneIndex}
+                  onChange={(e) => handleSelectScene(Number(e.target.value))}
+                  aria-label="Pilih adegan"
+                  className="h-7 max-w-[140px] rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                >
+                  {(activeProject?.scenes ?? []).map((sc, idx) => (
+                    <option key={sc.id} value={idx}>
+                      #{String(idx + 1).padStart(2, '0')} {sc.title}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={loopMode}
+                  onChange={(e) => setLoopMode(e.target.value as 'off' | 'scene' | 'all')}
+                  aria-label="Mode ulang"
+                  title="Mode pengulangan pemutaran"
+                  className="h-7 rounded border border-[#242938] bg-[#181C27] px-1.5 text-[10px] font-medium text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                >
+                  <option value="off">Loop: Off</option>
+                  <option value="scene">Loop: Adegan</option>
+                  <option value="all">Loop: Semua</option>
+                </select>
+                <select
+                  value={playbackRate}
+                  onChange={(e) => handleChangePlaybackRate(Number(e.target.value))}
+                  aria-label="Kecepatan putar"
+                  title="Kecepatan pemutaran"
+                  className="h-7 rounded border border-[#242938] bg-[#181C27] px-1.5 font-mono text-[10px] font-medium text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                >
+                  <option value={0.25}>0.25x</option>
+                  <option value={0.5}>0.5x</option>
+                  <option value={0.75}>0.75x</option>
+                  <option value={1}>1.0x</option>
+                  <option value={1.25}>1.25x</option>
+                  <option value={1.5}>1.5x</option>
+                  <option value={2}>2.0x</option>
+                </select>
+                <span className="font-mono text-[11px] tabular-nums text-amber-300">
+                  {formatMonitorTimecode(localTimeSec)}
+                  <span className="text-slate-500"> / {formatMonitorTimecode(activeSceneEffectiveDuration)}</span>
+                </span>
+                <span className="hidden font-mono text-[10px] tabular-nums text-slate-500 sm:inline">
+                  ({formatMonitorTimecode(globalTimeSec)} / {formatMonitorTimecode(totalDurationSec)})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShortcutHelpOpen(true)}
+                  title="Pintasan keyboard (?)"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
   );
 
   const timelineDockNode = (
@@ -5377,28 +6005,28 @@ export default function App() {
         ref={dockRef}
         className={
           timelineFullscreen
-            ? 'fixed inset-0 z-50 flex w-full flex-col bg-[#0F172A]'
-            : layoutMode === 'canvas-left'
-              ? 'flex w-full shrink-0 flex-col border-t border-slate-800 bg-[#0F172A]'
-              : 'sticky bottom-0 z-30 flex w-full shrink-0 flex-col border-t border-slate-800 bg-[#0F172A]/95 backdrop-blur-sm lg:static'
+            ? 'fixed inset-0 z-50 flex w-full flex-col bg-[#11141C]'
+            : layoutMode === 'canvas-left' || layoutMode === 'subtitle'
+              ? 'flex w-full shrink-0 flex-col border-t border-[#242938] bg-[#11141C]'
+              : 'sticky bottom-0 z-30 flex w-full shrink-0 flex-col border-t border-[#242938] bg-[#11141C] lg:static'
         }
         style={timelineFullscreen || dockHidden ? undefined : { height: dockHeight }}
       >
         {dockHidden ? (
-          <div className="flex w-full items-center justify-between gap-3 bg-slate-900/60 px-3 py-2">
+          <div className="flex w-full items-center justify-between gap-3 bg-[#11141C] px-3 py-1.5">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectScene(Math.max(0, activeSceneIndex - 1))}
                 aria-label="Adegan Sebelumnya"
-                className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-200 hover:bg-slate-800"
               >
                 <SkipBack className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setIsPlaying((p) => !p)}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#4F46E5] px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#3730A3]"
+                className="inline-flex h-7 items-center gap-1.5 rounded bg-[#6366F1] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#4F46E5]"
               >
                 {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
                 <span>{isPlaying ? 'Jeda' : 'Putar'}</span>
@@ -5407,24 +6035,22 @@ export default function App() {
                 type="button"
                 onClick={() => handleSelectScene(Math.min(activeProject.scenes.length - 1, activeSceneIndex + 1))}
                 aria-label="Adegan Berikutnya"
-                className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-200 hover:bg-slate-800"
               >
-                <SkipForward className="h-4 w-4" />
+                <SkipForward className="h-3.5 w-3.5" />
               </button>
-              <span className="text-[10px] tabular-nums text-slate-400">
-                {`${String(Math.floor(globalTimeSec / 60)).padStart(2, '0')}:${String(Math.floor(globalTimeSec % 60)).padStart(2, '0')}`}
-                {' / '}
-                {`${String(Math.floor(totalDurationSec / 60)).padStart(2, '0')}:${String(Math.floor(totalDurationSec % 60)).padStart(2, '0')}`}
+              <span className="font-mono text-[10px] tabular-nums text-slate-400">
+                {formatMonitorTimecode(globalTimeSec)} / {formatMonitorTimecode(totalDurationSec)}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setDockHidden(false)}
-              title="Tampilkan kembali pemutar & timeline"
-              className="inline-flex items-center gap-2 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition-colors hover:bg-slate-800 hover:text-indigo-300"
+              title="Tampilkan kembali dock timeline"
+              className="inline-flex h-7 items-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
             >
               <ChevronUp className="h-3.5 w-3.5" />
-              <span>Tampilkan Pemutar &amp; Timeline</span>
+              <span>Tampilkan Timeline</span>
             </button>
           </div>
         ) : (
@@ -5432,13 +6058,13 @@ export default function App() {
             <div
               role="separator"
               aria-orientation="horizontal"
-              aria-label="Ubah tinggi dock pemutar dan timeline"
-              title={timelineFullscreen ? 'Mode layar penuh timeline' : 'Tarik untuk mengubah tinggi dock · klik dua kali untuk ukuran awal'}
+              aria-label="Ubah tinggi dock timeline"
+              title={timelineFullscreen ? 'Mode layar penuh timeline' : 'Tarik untuk mengubah tinggi dock · klik dua kali untuk layar penuh'}
               onPointerDown={timelineFullscreen ? undefined : beginDockResize}
               onDoubleClick={timelineFullscreen ? undefined : () => setTimelineFullscreen(true)}
-              className={`group relative flex h-6 w-full shrink-0 touch-none select-none items-center justify-center border-b border-slate-800/80 bg-slate-900/40 ${timelineFullscreen ? '' : 'cursor-row-resize'}`}
+              className={`group relative flex h-5 w-full shrink-0 touch-none select-none items-center justify-center border-b border-[#242938] bg-[#141824] ${timelineFullscreen ? '' : 'cursor-row-resize'}`}
             >
-              <span className="h-1 w-16 rounded-full bg-slate-600 transition-colors group-hover:bg-indigo-500/80" />
+              <span className="h-1 w-14 rounded-full bg-slate-600 transition-colors group-hover:bg-[#6366F1]" />
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -5449,9 +6075,9 @@ export default function App() {
                 })}
                 aria-label={timelineFullscreen ? 'Keluar layar penuh timeline' : 'Layar penuh timeline'}
                 title={timelineFullscreen ? 'Keluar layar penuh' : 'Layar penuh timeline'}
-                className="absolute right-9 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-800 hover:text-indigo-300"
+                className="absolute right-8 top-1/2 inline-flex h-4 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-[#181C27] hover:text-indigo-300"
               >
-                {timelineFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                {timelineFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
               </button>
               <button
                 type="button"
@@ -5459,109 +6085,110 @@ export default function App() {
                 onClick={() => setDockHidden(true)}
                 aria-label="Sembunyikan timeline"
                 title="Sembunyikan timeline"
-                className="absolute right-2 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-800 hover:text-indigo-300"
+                className="absolute right-2 top-1/2 inline-flex h-4 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 transition-colors hover:bg-[#181C27] hover:text-indigo-300"
               >
-                <ChevronDown className="h-3.5 w-3.5" />
+                <ChevronDown className="h-3 w-3" />
               </button>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-2 sm:px-5">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-1">
               <TimelinePanel
-            scenes={activeProject.scenes}
-            spans={spans}
-            totalDurationSec={totalDurationSec}
-            globalTimeSec={globalTimeSec}
-            activeSceneIndex={activeSceneIndex}
-            localTimeSec={localTimeSec}
-            activeSceneDuration={
-              activeSpan?.durationSec ??
-              getEffectiveSceneDuration(
-                activeScene,
-                activeProject.audioSettings.autoFitSceneDuration
-              )
-            }
-            isPlaying={isPlaying}
-                          loopMode={loopMode}
-              playbackRate={playbackRate}
-              onChangePlaybackRate={handleChangePlaybackRate}
-            selectedLayer={timelineSelectedLayer as any}
-            selectedTextId={selectedTextId}
-            selectedShapeId={selectedShapeId}
-            selectedKeyframeId={selectedKeyframeId}
-            onSelectLayerId={(id: string) => { setSelectedLayerId(id); setSelectedTextId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('layers'); }}
-            onSelectTextId={(id: string) => { setSelectedTextId(id); setSelectedLayerId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('text'); }}
-            onSelectShapeId={(id: string) => { setSelectedShapeId(id); setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(null); setActiveTab('shape'); }}
-            onSelectGroupId={(id: string) => { setSelectedGroupId(id); setSelectedLayerId(null); setSelectedTextId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('group'); }}
-            onSelectAudioId={(id: string) => { setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(id); setActiveTab('audio'); }}
-            onUpdateAudioObject={handleUpdateAudioObject}
-            onUpdateObjectVisibility={(objectId, type, patch) => {
-              if (type === 'layer') {
-                handleUpdateLayer(objectId, patch as any);
-              } else if (type === 'shape') {
-                handleUpdateShape(objectId, patch as any);
-              } else {
-                handleUpdateTextOverlay(objectId, patch as any);
-              }
-            }}
-            onToggleObjectVisible={(type, id) => {
-              if (type === 'layer') {
-                const layer = activeScene?.layers.find((l) => l.id === id);
-                handleUpdateLayer(id, { visible: !(layer?.visible ?? true) } as any);
-              } else {
-                const t = activeScene?.textOverlays?.find((o: any) => o.id === id);
-                if (t) handleUpdateTextOverlay(id, { enabled: !t.enabled } as any);
-              }
-            }}
-            onToggleAudioMute={(id) => {
-              const a = (activeScene?.audioObjects || []).find((o: any) => o.id === id);
-              if (a) handleUpdateAudioObject(id, { muted: !a.muted });
-            }}
-            onDeleteObject={(type, id) => {
-              if (type === 'layer') handleDeleteLayer(id);
-              if (type === 'text') handleDeleteTextOverlay(id);
-              if (type === 'shape') handleDeleteShape(id);
-              if (type === 'audio') handleDeleteAudioObject(id);
-            }}
-            onTogglePlay={() => setIsPlaying((p) => !p)}
-            onReplayScene={handleReplayScene}
-            onReorderObject={handleReorderTimelineObject}
-                          onChangeLoopMode={setLoopMode}
-            onScrubGlobal={handleScrubGlobal}
-            onScrubLocal={handleScrubLocal}
-            onSelectScene={handleSelectScene}
-            onAddKeyframeAtCurrent={() => {
-              if (selectedShapeId) handleUpsertKeyframeAtTime(selectedShapeId, {}, undefined, true);
-              else if (selectedTextId) handleUpsertKeyframeAtTime(selectedTextId, {}, undefined, true);
-              else if (selectedLayer) handleUpsertKeyframeAtTime(selectedLayer.id, {}, undefined, true);
-            }}
-            onAddKeyframeAtTime={(objectId, timeSec) => {
-              handleUpsertKeyframeAtTime(objectId, {}, timeSec, true);
-            }}
-            onUpdateKeyframeTime={handleUpdateKeyframeTime}
-            onResetKeyframes={() => {
-              if (selectedLayer) handleResetKeyframes(selectedLayer.id);
-            }}
-            onClearKeyframes={handleClearKeyframes}
-            onSelectKeyframe={(kf) => setSelectedKeyframeId(kf.id)}
-            onDeleteKeyframe={handleDeleteKeyframe}
-            onUpdateSubtitleCues={handleUpdateSubtitleCues}
-            markers={activeScene?.markers ?? []}
-            onAddMarkerAtTime={handleAddMarkerAtTime}
-            onUpdateMarker={handleUpdateMarker}
-            onDeleteMarker={handleDeleteMarker}
-            onUpdateTransitionDuration={handleChangeTransitionDuration}
-            autoKeyframe={autoKeyframe}
-            onToggleAutoKeyframe={() => setAutoKeyframe((v) => !v)}
-            onToggleGroupCollapsed={(groupId) => {
-              const group = (activeProject.scenes[activeSceneIndex]?.groups || []).find(
-                (g) => g.id === groupId
-              );
-              if (group) handleUpdateGroup(groupId, { collapsed: !group.collapsed });
-            }}
-            onKeyframeSelect={() => setOpenAnimationNonce((n) => n + 1)}
-            onAddGroupKeyframeAtTime={handleAddGroupKeyframeAtTime}
-            onUpdateGroupKeyframeTime={handleUpdateGroupKeyframeTime}
-            onDeleteGroupKeyframeAtTime={handleDeleteGroupKeyframeAtTime}
-          />
+                scenes={activeProject.scenes}
+                spans={spans}
+                totalDurationSec={totalDurationSec}
+                globalTimeSec={globalTimeSec}
+                activeSceneIndex={activeSceneIndex}
+                localTimeSec={localTimeSec}
+                activeSceneDuration={
+                  activeSpan?.durationSec ??
+                  getEffectiveSceneDuration(
+                    activeScene,
+                    activeProject.audioSettings.autoFitSceneDuration
+                  )
+                }
+                isPlaying={isPlaying}
+                loopMode={loopMode}
+                playbackRate={playbackRate}
+                onChangePlaybackRate={handleChangePlaybackRate}
+                selectedLayer={timelineSelectedLayer as any}
+                selectedTextId={selectedTextId}
+                selectedShapeId={selectedShapeId}
+                selectedKeyframeId={selectedKeyframeId}
+                onSelectLayerId={(id: string) => { setSelectedLayerId(id); setSelectedTextId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('layers'); }}
+                onSelectTextId={(id: string) => { setSelectedTextId(id); setSelectedLayerId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('text'); }}
+                onSelectShapeId={(id: string) => { setSelectedShapeId(id); setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(null); setActiveTab('shape'); }}
+                onSelectGroupId={(id: string) => { setSelectedGroupId(id); setSelectedLayerId(null); setSelectedTextId(null); setSelectedShapeId(null); setSelectedAudioId(null); setActiveTab('group'); }}
+                onSelectAudioId={(id: string) => { setSelectedLayerId(null); setSelectedTextId(null); setSelectedAudioId(id); setActiveTab('audio'); }}
+                onUpdateAudioObject={handleUpdateAudioObject}
+                onUpdateObjectVisibility={(objectId, type, patch) => {
+                  if (type === 'layer') {
+                    handleUpdateLayer(objectId, patch as any);
+                  } else if (type === 'shape') {
+                    handleUpdateShape(objectId, patch as any);
+                  } else {
+                    handleUpdateTextOverlay(objectId, patch as any);
+                  }
+                }}
+                onToggleObjectVisible={(type, id) => {
+                  if (type === 'layer') {
+                    const layer = activeScene?.layers.find((l) => l.id === id);
+                    handleUpdateLayer(id, { visible: !(layer?.visible ?? true) } as any);
+                  } else {
+                    const t = activeScene?.textOverlays?.find((o: any) => o.id === id);
+                    if (t) handleUpdateTextOverlay(id, { enabled: !t.enabled } as any);
+                  }
+                }}
+                onToggleAudioMute={(id) => {
+                  const a = (activeScene?.audioObjects || []).find((o: any) => o.id === id);
+                  if (a) handleUpdateAudioObject(id, { muted: !a.muted });
+                }}
+                onDeleteObject={(type, id) => {
+                  if (type === 'layer') handleDeleteLayer(id);
+                  if (type === 'text') handleDeleteTextOverlay(id);
+                  if (type === 'shape') handleDeleteShape(id);
+                  if (type === 'audio') handleDeleteAudioObject(id);
+                }}
+                onTogglePlay={() => setIsPlaying((p) => !p)}
+                onReplayScene={handleReplayScene}
+                onReorderObject={handleReorderTimelineObject}
+                onChangeLoopMode={setLoopMode}
+                onScrubGlobal={handleScrubGlobal}
+                onScrubLocal={handleScrubLocal}
+                onSelectScene={handleSelectScene}
+                onAddKeyframeAtCurrent={() => {
+                  if (selectedShapeId) handleUpsertKeyframeAtTime(selectedShapeId, {}, undefined, true);
+                  else if (selectedTextId) handleUpsertKeyframeAtTime(selectedTextId, {}, undefined, true);
+                  else if (selectedLayer) handleUpsertKeyframeAtTime(selectedLayer.id, {}, undefined, true);
+                }}
+                onAddKeyframeAtTime={(objectId, timeSec) => {
+                  handleUpsertKeyframeAtTime(objectId, {}, timeSec, true);
+                }}
+                onUpdateKeyframeTime={handleUpdateKeyframeTime}
+                onResetKeyframes={() => {
+                  if (selectedLayer) handleResetKeyframes(selectedLayer.id);
+                }}
+                onClearKeyframes={handleClearKeyframes}
+                onSelectKeyframe={(kf) => setSelectedKeyframeId(kf.id)}
+                onDeleteKeyframe={handleDeleteKeyframe}
+                onUpdateSubtitleCues={handleUpdateSubtitleCues}
+                markers={activeScene?.markers ?? []}
+                onAddMarkerAtTime={handleAddMarkerAtTime}
+                onUpdateMarker={handleUpdateMarker}
+                onDeleteMarker={handleDeleteMarker}
+                onUpdateTransitionDuration={handleChangeTransitionDuration}
+                autoKeyframe={autoKeyframe}
+                onToggleAutoKeyframe={() => setAutoKeyframe((v) => !v)}
+                onToggleGroupCollapsed={(groupId) => {
+                  const group = (activeProject.scenes[activeSceneIndex]?.groups || []).find(
+                    (g) => g.id === groupId
+                  );
+                  if (group) handleUpdateGroup(groupId, { collapsed: !group.collapsed });
+                }}
+                onKeyframeSelect={() => setOpenAnimationNonce((n) => n + 1)}
+                onAddGroupKeyframeAtTime={handleAddGroupKeyframeAtTime}
+                onUpdateGroupKeyframeTime={handleUpdateGroupKeyframeTime}
+                onDeleteGroupKeyframeAtTime={handleDeleteGroupKeyframeAtTime}
+                subtitleOnly={activeWorkspace === 'subtitle'}
+              />
             </div>
           </>
         )}
@@ -5569,184 +6196,51 @@ export default function App() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0F172A] text-slate-100 lg:h-screen lg:overflow-hidden">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-40 border-b border-slate-800 bg-[#0F172A]/95 backdrop-blur-sm">
-        <div className="flex w-full items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex shrink-0 items-center gap-3">
-            <span className="font-serif text-xl font-semibold tracking-tight text-slate-100 whitespace-nowrap">
+    <div className="flex min-h-screen flex-col bg-[#090B10] text-slate-100 lg:h-screen lg:overflow-hidden">
+      {/* Calm 3-Zone Top Bar */}
+      <header className="sticky top-0 z-40 border-b border-[#242938] bg-[#11141C]">
+        <div className="flex h-12 w-full items-center justify-between gap-6 px-4">
+          {/* Zone 1: Brand + Project Switcher + Subtle History */}
+          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+            <span className="font-serif text-base font-semibold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
               Kronik Studio
             </span>
-            <span className="hidden h-5 w-px bg-slate-800 sm:block" aria-hidden="true" />
+            <span className="hidden text-slate-600 sm:inline" aria-hidden="true">
+              /
+            </span>
             <button
               type="button"
               onClick={() => openProjectModal('list')}
-              className="hidden max-w-[220px] truncate text-xs font-medium text-slate-300 hover:text-indigo-300 sm:block"
-              title="Buka daftar proyek"
+              className="hidden max-w-[190px] items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-300 transition-colors hover:bg-[#181C27] hover:text-slate-100 sm:inline-flex"
+              title="Daftar & ganti proyek (Ctrl+O)"
             >
-              {activeProject.title}
+              <span className="truncate">{activeProject.title}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" />
             </button>
-          </div>
-
-          <nav
-            aria-label="Menu utama"
-            ref={topMenuRef}
-            className="hidden items-center gap-1 text-xs font-medium text-slate-300 md:flex"
-          >
-            {/* Menu Berkas */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenTopMenu((v) => (v === 'berkas' ? null : 'berkas'))}
-                onMouseEnter={() => { if (openTopMenu) setOpenTopMenu('berkas'); }}
-                aria-haspopup="menu"
-                aria-expanded={openTopMenu === 'berkas'}
-                className={`inline-flex h-8 items-center gap-1 rounded px-2.5 transition-colors ${
-                  openTopMenu === 'berkas' ? 'bg-slate-800 text-indigo-300' : 'hover:bg-slate-800/60 hover:text-indigo-300'
+            {(saveLabel === 'Menyimpan...' || saveLabel === 'Gagal simpan' || saveFlash) && (
+              <span
+                className={`hidden text-[11px] xl:inline whitespace-nowrap ${
+                  saveLabel === 'Gagal simpan'
+                    ? 'text-rose-400'
+                    : saveFlash
+                      ? 'text-emerald-400'
+                      : 'text-slate-400'
                 }`}
               >
-                Berkas
-              </button>
-              {openTopMenu === 'berkas' && (
-                <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-60 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
-                  <button type="button" role="menuitem" onClick={() => { openProjectModal('create'); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Plus className="h-3.5 w-3.5" /> Proyek Baru</button>
-                  <button type="button" role="menuitem" onClick={() => { openProjectModal('list'); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><FolderOpen className="h-3.5 w-3.5" /> Muat Proyek</button>
-                  <button type="button" role="menuitem" onClick={() => { setImportModalOpen(true); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Upload className="h-3.5 w-3.5" /> Impor Proyek JSON</button>
-                  <button type="button" role="menuitem" onClick={() => { handleExportProjectJson(); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Download className="h-3.5 w-3.5" /> Ekspor Proyek JSON</button>
-                  <div className="my-1 border-t border-slate-800" />
-                  <button type="button" role="menuitem" onClick={() => { void handleManualSave(); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Save className="h-3.5 w-3.5" /> Simpan</button>
-                </div>
-              )}
-            </div>
-
-            {/* Menu Sunting */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenTopMenu((v) => (v === 'sunting' ? null : 'sunting'))}
-                onMouseEnter={() => { if (openTopMenu) setOpenTopMenu('sunting'); }}
-                aria-haspopup="menu"
-                aria-expanded={openTopMenu === 'sunting'}
-                className={`inline-flex h-8 items-center gap-1 rounded px-2.5 transition-colors ${
-                  openTopMenu === 'sunting' ? 'bg-slate-800 text-indigo-300' : 'hover:bg-slate-800/60 hover:text-indigo-300'
-                }`}
-              >
-                Sunting
-              </button>
-              {openTopMenu === 'sunting' && (
-                <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-44 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
-                  <button type="button" role="menuitem" onClick={() => { handleUndo(); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Undo2 className="h-3.5 w-3.5" /> Undo (Ctrl+Z)</button>
-                  <button type="button" role="menuitem" onClick={() => { handleRedo(); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Redo2 className="h-3.5 w-3.5" /> Redo (Ctrl+Y)</button>
-                </div>
-              )}
-            </div>
-
-            {/* Menu Tampilan */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenTopMenu((v) => (v === 'tampilan' ? null : 'tampilan'))}
-                onMouseEnter={() => { if (openTopMenu) setOpenTopMenu('tampilan'); }}
-                aria-haspopup="menu"
-                aria-expanded={openTopMenu === 'tampilan'}
-                className={`inline-flex h-8 items-center gap-1 rounded px-2.5 transition-colors ${
-                  openTopMenu === 'tampilan' ? 'bg-slate-800 text-indigo-300' : 'hover:bg-slate-800/60 hover:text-indigo-300'
-                }`}
-              >
-                Tampilan
-              </button>
-              {openTopMenu === 'tampilan' && (
-                <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-56 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
-                  <button type="button" role="menuitem" onClick={() => { updateActiveProject((p) => ({ ...p, aspectRatio: p.aspectRatio === '9:16' ? '16:9' : '9:16' })); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">Rasio: {activeProject.aspectRatio}</button>
-                  <button type="button" role="menuitem" onClick={() => { setLeftCollapsed((v) => !v); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800">Panel Adegan</button>
-                  <div className="my-1 border-t border-slate-800" />
-                  <button type="button" role="menuitem" onClick={() => { setLayoutMode('default'); setOpenTopMenu(null); }} className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-slate-800 ${layoutMode === 'default' ? 'text-indigo-300' : 'text-slate-200'}`}>Layout Default</button>
-                  <button type="button" role="menuitem" onClick={() => { setLayoutMode('canvas-left'); setOpenTopMenu(null); }} className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-slate-800 ${layoutMode === 'canvas-left' ? 'text-indigo-300' : 'text-slate-200'}`}>Layout 2 Kolom</button>
-                  <button type="button" role="menuitem" onClick={() => { if (layoutMode === 'subtitle') exitSubtitleWorkspace(); else enterSubtitleWorkspace(); setOpenTopMenu(null); }} className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-slate-800 ${layoutMode === 'subtitle' ? 'text-indigo-300' : 'text-slate-200'}`}>{layoutMode === 'subtitle' ? '✓ Workspace Subtitle (aktif)' : 'Workspace Subtitle'}</button>
-                </div>
-              )}
-            </div>
-
-            {/* Menu Audio */}
-            <button
-              type="button"
-              onClick={() => { setSelectedAudioId(null); setActiveTab('audio'); }}
-              className="inline-flex h-8 items-center rounded px-2.5 transition-colors hover:bg-slate-800/60 hover:text-indigo-300"
-            >
-              Audio
-            </button>
-
-            {/* Menu Alat */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenTopMenu((v) => (v === 'alat' ? null : 'alat'))}
-                onMouseEnter={() => { if (openTopMenu) setOpenTopMenu('alat'); }}
-                aria-haspopup="menu"
-                aria-expanded={openTopMenu === 'alat'}
-                className={`inline-flex h-8 items-center gap-1 rounded px-2.5 transition-colors ${
-                  openTopMenu === 'alat' ? 'bg-slate-800 text-indigo-300' : 'hover:bg-slate-800/60 hover:text-indigo-300'
-                }`}
-              >
-                Alat
-              </button>
-              {openTopMenu === 'alat' && (
-                <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-52 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
-                  <button type="button" role="menuitem" onClick={() => { setPromptModalOpen(true); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Bot className="h-3.5 w-3.5" /> Prompt AI</button>
-                  <button type="button" role="menuitem" onClick={() => { setAssetLibraryOpen(true); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><FolderOpen className="h-3.5 w-3.5" /> Pustaka Aset</button>
-                  <button type="button" role="menuitem" onClick={() => { setChatOpen((v) => !v); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><MessageCircle className="h-3.5 w-3.5" /> Asisten AI</button>
-                </div>
-              )}
-            </div>
-
-            {/* Menu Ekspor */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenTopMenu((v) => (v === 'ekspor' ? null : 'ekspor'))}
-                onMouseEnter={() => { if (openTopMenu) setOpenTopMenu('ekspor'); }}
-                aria-haspopup="menu"
-                aria-expanded={openTopMenu === 'ekspor'}
-                className={`inline-flex h-8 items-center gap-1 rounded px-2.5 transition-colors ${
-                  openTopMenu === 'ekspor' ? 'bg-slate-800 text-indigo-300' : 'hover:bg-slate-800/60 hover:text-indigo-300'
-                }`}
-              >
-                Ekspor
-              </button>
-              {openTopMenu === 'ekspor' && (
-                <div role="menu" className="absolute left-0 top-full z-50 mt-1 w-52 rounded-md border border-slate-700 bg-[#0F172A] p-1 shadow-xl">
-                  <button type="button" role="menuitem" onClick={() => { handleExportSrt(); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><FileText className="h-3.5 w-3.5" /> Ekspor SRT</button>
-                  <button type="button" role="menuitem" onClick={() => { handleExportVtt(); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><FileText className="h-3.5 w-3.5" /> Ekspor VTT</button>
-                  <div className="my-1 border-t border-slate-800" />
-                  <button type="button" role="menuitem" onClick={() => { setRenderModalOpen(true); setOpenTopMenu(null); }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"><Film className="h-3.5 w-3.5" /> Render MP4 / WebM</button>
-                </div>
-              )}
-            </div>
-
-            {/* Toolbar actions */}
-            <div className="ml-2 flex shrink-0 items-center gap-1.5 border-l border-slate-800 pl-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (layoutMode === 'subtitle') exitSubtitleWorkspace();
-                  else enterSubtitleWorkspace();
-                }}
-                aria-pressed={layoutMode === 'subtitle'}
-                title={layoutMode === 'subtitle' ? 'Keluar dari workspace subtitle' : 'Buka workspace editing subtitle'}
-                className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[11px] font-semibold transition-colors ${
-                  layoutMode === 'subtitle'
-                    ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20'
-                    : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-indigo-300'
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>{layoutMode === 'subtitle' ? 'Subtitle' : 'Subtitle'}</span>
-              </button>
+                {saveLabel === 'Menyimpan...'
+                  ? 'Menyimpan…'
+                  : saveFlash
+                    ? 'Tersimpan'
+                    : 'Gagal simpan'}
+              </span>
+            )}
+            <div className="hidden items-center gap-0.5 pl-1 md:flex">
               <button
                 type="button"
                 onClick={handleUndo}
                 title="Undo (Ctrl+Z)"
-                className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-800 bg-slate-900/60 text-[11px] font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-indigo-300"
+                aria-label="Undo"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-[#181C27] hover:text-slate-100"
               >
                 <Undo2 className="h-3.5 w-3.5" />
               </button>
@@ -5754,134 +6248,328 @@ export default function App() {
                 type="button"
                 onClick={handleRedo}
                 title="Redo (Ctrl+Y)"
-                className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-800 bg-slate-900/60 text-[11px] font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-indigo-300"
+                aria-label="Redo"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-[#181C27] hover:text-slate-100"
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => void handleManualSave()}
-                title="Simpan proyek (Ctrl+S)"
-                className={`inline-flex h-8 items-center gap-1.5 rounded border px-2.5 text-[11px] font-semibold transition-colors ${
-                  saveFlash
-                    ? 'border-emerald-600/60 bg-emerald-500/10 text-emerald-300'
-                    : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-indigo-500/50 hover:text-indigo-300'
-                }`}
-              >
-                <Save className="h-3.5 w-3.5" />
-                <span>
-                  {saveLabel === 'Menyimpan...'
-                    ? 'Menyimpan…'
-                    : saveFlash
-                      ? 'Tersimpan'
-                      : 'Simpan'}
-                </span>
-              </button>
             </div>
+          </div>
+
+          {/* Zone 2: Clean Workflow Navigation */}
+          <nav
+            aria-label="Alur kerja editor"
+            role="tablist"
+            className="hidden items-center gap-1 md:flex"
+          >
+            {(
+              [
+                { id: 'assembly', label: 'Naskah', title: 'Workspace Naskah & Storyboard' },
+                { id: 'studio', label: 'Studio', title: 'Workspace Studio (3 Kolom)' },
+                { id: 'animation', label: 'Animasi', title: 'Workspace Animasi & Keyframe' },
+                { id: 'subtitle', label: 'Subtitle', title: 'Workspace Subtitle & Cue' },
+                { id: 'audio', label: 'Audio', title: 'Workspace Audio & Mixing' },
+                { id: 'export', label: 'Ekspor', title: 'Workspace Review & Ekspor' },
+              ] as const
+            ).map((ws) => {
+              const isActive = activeWorkspace === ws.id && layoutMode !== 'canvas-left';
+              return (
+                <button
+                  key={ws.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  title={ws.title}
+                  onClick={() => applyWorkspace(ws.id)}
+                  className={`inline-flex h-8 items-center rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'bg-[#1B2030] text-slate-100'
+                      : 'text-slate-400 hover:bg-[#181C27]/70 hover:text-slate-200'
+                  }`}
+                >
+                  {ws.label}
+                </button>
+              );
+            })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setRenderModalOpen(true)}
-            className="inline-flex min-h-[38px] items-center gap-2 rounded bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3] whitespace-nowrap shrink-0"
-          >
-            <Film className="h-3.5 w-3.5" />
-            <span>Render MP4 / WebM</span>
-          </button>
+          {/* Zone 3: Quiet Utilities + Single Primary CTA */}
+          <div ref={topMenuRef} className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setChatOpen((v) => !v)}
+              aria-pressed={chatOpen}
+              title="Buka / tutup Asisten AI"
+              className={`hidden h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors sm:inline-flex whitespace-nowrap shrink-0 ${
+                chatOpen
+                  ? 'bg-[#1B2030] text-indigo-300'
+                  : 'text-slate-300 hover:bg-[#181C27] hover:text-slate-100'
+              }`}
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Asisten AI</span>
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenTopMenu((v) => (v === 'more' ? null : 'more'))}
+                aria-haspopup="menu"
+                aria-expanded={openTopMenu === 'more'}
+                aria-label="Menu proyek, tampilan, dan alat"
+                title="Menu proyek, tampilan & alat"
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
+                  openTopMenu === 'more'
+                    ? 'bg-[#1B2030] text-slate-100'
+                    : 'text-slate-400 hover:bg-[#181C27] hover:text-slate-100'
+                }`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+              {openTopMenu === 'more' && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-50 mt-1.5 w-60 rounded-lg border border-[#242938] bg-[#141824] p-1.5 shadow-2xl"
+                >
+                  <p className="px-2.5 py-1 text-[10px] font-semibold text-slate-500">Proyek & Berkas</p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      openProjectModal('create');
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-slate-400" /> Proyek Baru
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      openProjectModal('list');
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-slate-400" /> Daftar Proyek…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void handleManualSave();
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Save className="h-3.5 w-3.5 text-slate-400" /> Simpan Sekarang
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">Ctrl+S</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setImportModalOpen(true);
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-slate-400" /> Impor JSON
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleExportProjectJson();
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-400" /> Ekspor JSON
+                  </button>
+
+                  <div className="my-1.5 border-t border-[#242938]" />
+                  <p className="px-2.5 py-1 text-[10px] font-semibold text-slate-500">Tampilan & Panel</p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setLeftCollapsed((v) => !v);
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <span>Panel Adegan</span>
+                    <span className="text-[11px] text-indigo-300">{!leftCollapsed ? '✓' : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setRightCollapsed((v) => !v);
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <span>Panel Inspector</span>
+                    <span className="text-[11px] text-indigo-300">{!rightCollapsed ? '✓' : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDockHidden((v) => !v);
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <span>Timeline Bawah</span>
+                    <span className="text-[11px] text-indigo-300">{!dockHidden ? '✓' : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      updateActiveProject((p) => ({
+                        ...p,
+                        aspectRatio: p.aspectRatio === '9:16' ? '16:9' : '9:16',
+                      }));
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <span>Rasio Kanvas</span>
+                    <span className="font-mono text-[11px] text-slate-400">{activeProject.aspectRatio}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      if (activeWorkspace === 'export') setActiveWorkspace('studio');
+                      setLayoutMode((m) => (m === 'canvas-left' ? 'default' : 'canvas-left'));
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <span>Layout 2 Kolom</span>
+                    <span className="text-[11px] text-indigo-300">
+                      {layoutMode === 'canvas-left' ? '✓' : ''}
+                    </span>
+                  </button>
+
+                  <div className="my-1.5 border-t border-[#242938]" />
+                  <p className="px-2.5 py-1 text-[10px] font-semibold text-slate-500">Alat & Ekspor</p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAssetLibraryOpen(true);
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-slate-400" /> Pustaka Aset
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setPromptModalOpen(true);
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <Bot className="h-3.5 w-3.5 text-slate-400" /> Prompt AI
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShortcutHelpOpen(true);
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-slate-400" /> Pintasan Keyboard
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleExportSrt();
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-slate-400" /> Unduh Subtitle (.srt)
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleExportVtt();
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-slate-400" /> Unduh Subtitle (.vtt)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setRenderModalOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#6366F1] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#4F46E5] whitespace-nowrap shrink-0"
+            >
+              <Film className="h-3.5 w-3.5" />
+              <span>Render Video</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Mobile quick bar for Project & Ratio */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-800 bg-[#0F172A] px-4 py-2 text-xs md:hidden">
+      {/* Mobile quick bar for Project & Workspace */}
+      <div className="flex items-center justify-between gap-3 border-b border-[#242938] bg-[#11141C] px-4 py-1.5 text-xs md:hidden">
         <button
           type="button"
           onClick={() => openProjectModal('list')}
-          className="truncate font-medium text-indigo-300"
+          className="flex min-w-0 items-center gap-1 truncate font-medium text-slate-200 hover:text-indigo-300"
         >
-          Proyek: {activeProject.title}
+          <span className="truncate">{activeProject.title}</span>
+          <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" />
         </button>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setLeftCollapsed((v) => !v)}
-            aria-pressed={leftCollapsed}
-            aria-label={`${
-              leftCollapsed ? 'Tampilkan' : 'Sembunyikan'
-            } panel adegan (Ctrl+B)`}
-            title={`${leftCollapsed ? 'Tampilkan' : 'Sembunyikan'} panel adegan (Ctrl+B)`}
-            className={panelToggleClass(leftCollapsed)}
-          >
-            {leftCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              updateActiveProject((p) => ({
-                ...p,
-                aspectRatio: p.aspectRatio === '9:16' ? '16:9' : '9:16',
-              }))
-            }
-            className="rounded border border-slate-700 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap shrink-0"
-          >
-            {activeProject.aspectRatio}
-          </button>
-          <button
-            type="button"
-            onClick={() => setRightCollapsed((v) => !v)}
-            aria-pressed={rightCollapsed}
-            aria-label={`${
-              rightCollapsed ? 'Tampilkan' : 'Sembunyikan'
-            } panel inspector (Ctrl+Shift+B)`}
-            title={`${
-              rightCollapsed ? 'Tampilkan' : 'Sembunyikan'
-            } panel inspector (Ctrl+Shift+B)`}
-            className={panelToggleClass(rightCollapsed)}
-          >
-            {rightCollapsed ? (
-              <PanelRightOpen className="h-4 w-4" />
-            ) : (
-              <PanelRightClose className="h-4 w-4" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleManualSave()}
-            aria-label="Simpan proyek (Ctrl+S)"
-            title="Simpan proyek (Ctrl+S)"
-            className={panelToggleClass(saveFlash)}
-          >
-            <Save className="h-4 w-4" />
-          </button>
-        </div>
+        <select
+          value={activeWorkspace}
+          onChange={(e) => applyWorkspace(e.target.value as WorkspacePresetId)}
+          aria-label="Workspace editor"
+          className="h-7 shrink-0 rounded-md border border-[#242938] bg-[#181C27] px-2 text-xs font-medium text-slate-200 focus:border-[#6366F1] focus:outline-none"
+        >
+          <option value="assembly">Naskah</option>
+          <option value="studio">Studio</option>
+          <option value="animation">Animasi</option>
+          <option value="subtitle">Subtitle</option>
+          <option value="audio">Audio</option>
+          <option value="export">Ekspor</option>
+        </select>
       </div>
 
-      {/* Main 3-Column Motion-Comic Maker Workspace */}
+      {/* Main Docked NLE Workstation */}
       <main
         className={
           (layoutMode === 'canvas-left' || layoutMode === 'subtitle')
-            ? 'relative flex w-full min-h-0 flex-1 flex-col gap-3 px-3 py-2 lg:flex-row'
-            : 'relative flex w-full min-h-0 flex-1 flex-col px-4 py-4 sm:px-6'
+            ? 'relative flex w-full min-h-0 flex-1 flex-col gap-0 lg:flex-row'
+            : 'relative flex w-full min-h-0 flex-1 flex-col'
         }
       >
-        {layoutMode === 'default' && leftCollapsed && (
-          <button
-            type="button"
-            onClick={() => setLeftCollapsed(false)}
-            title="Tampilkan panel adegan"
-            aria-label="Tampilkan panel adegan"
-            className="absolute left-2 top-4 z-40 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-[#0F172A] text-slate-400 transition-colors hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-300"
-          >
-            <PanelLeftOpen className="h-4 w-4" />
-          </button>
-        )}
         {(layoutMode === 'canvas-left' || layoutMode === 'subtitle') ? (
             <>
               <div
-                className={`flex min-h-0 min-w-0 flex-1 flex-col p-2 lg:h-full lg:flex-none lg:max-w-[calc(100%-360px)] ${
+                className={`flex min-h-0 min-w-0 flex-1 flex-col border-b border-[#242938] lg:h-full lg:flex-none lg:border-b-0 lg:border-r lg:max-w-[calc(100%-360px)] ${
                   activeProject.aspectRatio === '9:16'
                     ? 'lg:aspect-[9/16]'
                     : 'lg:aspect-[16/9]'
@@ -5889,14 +6577,14 @@ export default function App() {
               >
                 {canvasNode}
               </div>
-              <div className="flex min-h-0 w-full shrink-0 flex-col gap-3 lg:min-w-[320px] lg:flex-1 lg:shrink">
+              <div className="flex min-h-0 w-full shrink-0 flex-col bg-[#11141C] lg:min-w-[320px] lg:flex-1 lg:shrink">
                 {(leftCollapsed || rightCollapsed) && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#242938] bg-[#141824] px-2 py-1">
                     {leftCollapsed && (
                       <button
                         type="button"
                         onClick={() => setLeftCollapsed(false)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-800 bg-slate-900/60 px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-indigo-500/50 hover:text-indigo-300"
+                        className="inline-flex h-7 items-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-slate-300 transition-colors hover:border-[#6366F1]/50 hover:text-indigo-300"
                       >
                         <PanelLeftOpen className="h-3.5 w-3.5" />
                         <span>Panel Adegan</span>
@@ -5906,7 +6594,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setRightCollapsed(false)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-800 bg-slate-900/60 px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-indigo-500/50 hover:text-indigo-300"
+                        className="inline-flex h-7 items-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-slate-300 transition-colors hover:border-[#6366F1]/50 hover:text-indigo-300"
                       >
                         <PanelRightOpen className="h-3.5 w-3.5" />
                         <span>Panel Inspector</span>
@@ -5914,47 +6602,98 @@ export default function App() {
                     )}
                   </div>
                 )}
-                <div className="flex min-h-0 flex-1 gap-3">
+                <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
                   {!leftCollapsed && (
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">{sceneRailNode}</div>
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col border-b border-[#242938] lg:border-b-0 lg:border-r">
+                      {sceneRailNode}
+                    </div>
                   )}
                   {!rightCollapsed && (
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">{inspectorNode}</div>
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                      {activeWorkspace === 'export'
+                        ? reviewExportNode
+                        : activeWorkspace === 'subtitle'
+                          ? subtitleWorkspaceNode
+                          : inspectorNode}
+                    </div>
                   )}
                 </div>
                 {timelineDockNode}
               </div>
             </>
           ) : (
-            <div className="grid grid-cols-1 items-start gap-5 transition-all lg:h-full lg:min-h-0 lg:grid-cols-12 lg:items-stretch">
-              <div
-                className={`min-w-0 lg:h-full lg:min-h-0 ${LEFT_SPAN_CLASSES[leftSpan]} ${
-                  leftCollapsed ? 'hidden' : ''
-                }`}
-              >
-                {sceneRailNode}
-              </div>
+            <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:items-stretch">
+              {leftCollapsed ? (
+                <div className="hidden w-8 shrink-0 flex-col items-center border-r border-[#242938] bg-[#11141C] py-2 lg:flex">
+                  <button
+                    type="button"
+                    onClick={() => setLeftCollapsed(false)}
+                    title="Tampilkan panel adegan (Ctrl+B)"
+                    aria-label="Tampilkan panel adegan"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
+                  >
+                    <PanelLeftOpen className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div
+                    style={{ ['--left-pane-w' as string]: `${leftPaneWidth}px` }}
+                    className="flex min-h-0 w-full flex-col border-b border-[#242938] bg-[#11141C] lg:h-full lg:w-[var(--left-pane-w)] lg:shrink-0 lg:border-b-0"
+                  >
+                    {sceneRailNode}
+                  </div>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Ubah lebar panel adegan"
+                    title="Tarik untuk mengubah lebar panel · klik dua kali untuk ukuran awal"
+                    onPointerDown={beginLeftPaneResize}
+                    onDoubleClick={() => setLeftPaneWidth(DEFAULT_LEFT_PANE_WIDTH)}
+                    className="hidden w-1 shrink-0 cursor-col-resize bg-[#242938] transition-colors hover:bg-[#6366F1] lg:block"
+                  />
+                </>
+              )}
+
               {canvasNode}
-              <div
-                className={`min-w-0 lg:h-full lg:min-h-0 ${RIGHT_SPAN_CLASSES[rightSpan]} ${
-                  rightCollapsed ? 'hidden' : ''
-                }`}
-              >
-                {inspectorNode}
-              </div>
+
+              {rightCollapsed ? (
+                <div className="hidden w-8 shrink-0 flex-col items-center border-l border-[#242938] bg-[#11141C] py-2 lg:flex">
+                  <button
+                    type="button"
+                    onClick={() => setRightCollapsed(false)}
+                    title="Tampilkan panel inspector (Ctrl+Shift+B)"
+                    aria-label="Tampilkan panel inspector"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
+                  >
+                    <PanelRightOpen className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Ubah lebar panel inspector"
+                    title="Tarik untuk mengubah lebar panel · klik dua kali untuk ukuran awal"
+                    onPointerDown={beginRightPaneResize}
+                    onDoubleClick={() => setRightPaneWidth(DEFAULT_RIGHT_PANE_WIDTH)}
+                    className="hidden w-1 shrink-0 cursor-col-resize bg-[#242938] transition-colors hover:bg-[#6366F1] lg:block"
+                  />
+                  <div
+                    style={{ ['--right-pane-w' as string]: `${rightPaneWidth}px` }}
+                    className="flex min-h-0 w-full flex-col border-t border-[#242938] bg-[#11141C] lg:h-full lg:w-[var(--right-pane-w)] lg:shrink-0 lg:border-t-0"
+                  >
+                    {activeWorkspace === 'export'
+                      ? reviewExportNode
+                      : activeWorkspace === 'subtitle'
+                        ? subtitleWorkspaceNode
+                        : inspectorNode}
+                  </div>
+                </>
+              )}
             </div>
           )}
-        {layoutMode === 'default' && rightCollapsed && (
-          <button
-            type="button"
-            onClick={() => setRightCollapsed(false)}
-            title="Tampilkan panel inspector"
-            aria-label="Tampilkan panel inspector"
-            className="absolute right-2 top-4 z-40 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-[#0F172A] text-slate-400 transition-colors hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-300"
-          >
-            <PanelRightOpen className="h-4 w-4" />
-          </button>
-        )}
       </main>
       <AiChatBox
         project={activeProject}
@@ -5997,13 +6736,13 @@ export default function App() {
         onClose={() => setRenderModalOpen(false)}
       />
       {promptModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="flex max-h-[80vh] w-full max-w-3xl flex-col rounded-lg border border-slate-700 bg-[#0F172A] p-4 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="flex max-h-[80vh] w-full max-w-3xl flex-col rounded-lg border border-[#242938] bg-[#11141C] p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-100">Prompt AI Master (copy)</h2>
               <button
                 type="button"
-                onClick={() => setPromptModalOpen(false)}
+                onClick={() => { setPromptModalOpen(false); setPromptCopyNote(null); }}
                 className="text-slate-400 hover:text-slate-200"
               >
                 ✕
@@ -6012,12 +6751,13 @@ export default function App() {
             <textarea
               readOnly
               value={MASTER_AI_PROMPT}
-              className="mb-3 h-96 w-full resize-none rounded border border-slate-800 bg-slate-950 p-2 text-xs text-slate-200"
+              className="mb-3 h-96 w-full resize-none rounded border border-[#242938] bg-[#090B10] p-2 text-xs text-slate-200"
             />
             <button
               type="button"
               onClick={async () => {
                 setPromptCopyStatus('loading');
+                setPromptCopyNote(null);
                 let ok = false;
                 try {
                   if (navigator.clipboard && window.isSecureContext) {
@@ -6050,12 +6790,12 @@ export default function App() {
                   window.setTimeout(() => setPromptCopyStatus('idle'), 2000);
                 } else {
                   setPromptCopyStatus('error');
-                  window.alert('Gagal menyalin. Silakan pilih teks di kotak lalu Ctrl+C.');
-                  window.setTimeout(() => setPromptCopyStatus('idle'), 2000);
+                  setPromptCopyNote('Gagal menyalin otomatis. Silakan pilih teks di kotak lalu tekan Ctrl+C.');
+                  window.setTimeout(() => setPromptCopyStatus('idle'), 2500);
                 }
               }}
               disabled={promptCopyStatus === 'loading'}
-              className="inline-flex h-9 items-center justify-center rounded border border-indigo-500/50 bg-indigo-500/10 px-3 text-xs font-semibold text-indigo-300 hover:bg-indigo-500/20"
+              className="inline-flex h-9 items-center justify-center rounded border border-[#6366F1]/50 bg-[#6366F1]/15 px-3 text-xs font-semibold text-indigo-300 hover:bg-[#6366F1]/25"
             >
               {promptCopyStatus === 'loading'
                 ? 'Menyalin...'
@@ -6065,12 +6805,15 @@ export default function App() {
                     ? 'Gagal ✗'
                     : 'Copy Prompt'}
             </button>
+            {promptCopyNote && (
+              <p className="mt-2 text-xs text-amber-300">{promptCopyNote}</p>
+            )}
           </div>
         </div>
       )}
       {importModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="flex w-full max-w-2xl flex-col rounded-lg border border-slate-700 bg-[#0F172A] p-4 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="flex w-full max-w-2xl flex-col rounded-lg border border-[#242938] bg-[#11141C] p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-100">Import Proyek dari JSON</h2>
               <button
@@ -6089,7 +6832,7 @@ export default function App() {
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               placeholder="{ ... }"
-              className="mb-3 h-64 w-full resize-none rounded border border-slate-800 bg-slate-950 p-2 text-xs text-slate-200"
+              className="mb-3 h-64 w-full resize-none rounded border border-[#242938] bg-[#090B10] p-2 text-xs text-slate-200"
             />
             <div className="flex items-center justify-between gap-2">
               <input
@@ -6106,7 +6849,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void importProjectFromText(importText)}
-                className="rounded bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3730A3]"
+                className="rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5]"
               >
                 Import dari Teks
               </button>

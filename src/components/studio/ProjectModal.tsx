@@ -185,10 +185,10 @@ export function ProjectModal({
       onClick={onClose}
     >
       <div
-        className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded border border-slate-700 bg-[#1E293B] p-6 text-slate-100 shadow-2xl"
+        className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-lg border border-[#242938] bg-[#11141C] p-6 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-6 flex items-center justify-between border-b border-slate-800 pb-4">
+        <div className="mb-6 flex items-center justify-between border-b border-[#242938] pb-4">
           <div>
             <h2 className="font-serif text-2xl font-semibold text-slate-100">
               Manajer Multi-Proyek
@@ -201,7 +201,7 @@ export function ProjectModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup jendela proyek"
-            className="inline-flex h-9 w-9 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+            className="inline-flex h-9 w-9 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>

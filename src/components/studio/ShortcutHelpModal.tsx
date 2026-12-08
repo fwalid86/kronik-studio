@@ -14,6 +14,9 @@ const shortcuts = [
   { keys: 'Ctrl/Cmd + Z', desc: 'Undo' },
   { keys: 'Ctrl/Cmd + Y / Shift+Z', desc: 'Redo' },
   { keys: 'Space', desc: 'Play/Pause adegan (saat tidak sedang mengetik)' },
+  { keys: 'K', desc: 'Tambah keyframe objek terpilih di posisi playhead' },
+  { keys: 'M', desc: 'Tambah patokan waktu di posisi playhead' },
+  { keys: '[ / ]', desc: 'Geser playhead mundur/maju 0,1 detik (Shift = 1d)' },
   { keys: 'Panah', desc: 'Geser objek terpilih 0,5% (tanpa snap)' },
   { keys: 'Shift + Panah', desc: 'Geser objek terpilih 2%' },
   { keys: 'Alt + Panah', desc: 'Geser objek sangat halus (0,1%)' },
@@ -36,15 +39,15 @@ export function ShortcutHelpModal({ isOpen, onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded border border-slate-700 bg-[#1E293B] p-6 text-slate-100 shadow-2xl"
+        className="w-full max-w-md rounded-lg border border-[#242938] bg-[#11141C] p-6 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="mb-4 flex items-center justify-between border-b border-[#242938] pb-3">
           <h2 className="font-serif text-xl font-semibold">Pintasan Keyboard</h2>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+            className="inline-flex h-8 w-8 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 hover:bg-slate-800"
             aria-label="Tutup"
           >
             <X className="h-4 w-4" />
@@ -54,7 +57,7 @@ export function ShortcutHelpModal({ isOpen, onClose }: Props) {
           {shortcuts.map((s) => (
             <li key={s.keys} className="flex items-center justify-between gap-3">
               <span className="font-mono text-indigo-300">{s.keys}</span>
-              <span className="text-slate-300">{s.desc}</span>
+              <span className="text-right text-slate-300">{s.desc}</span>
             </li>
           ))}
         </ul>

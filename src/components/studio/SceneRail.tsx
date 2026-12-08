@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TtsCachePanel } from './TtsCachePanel';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Clapperboard, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, LayoutTemplate, Image as ImageIcon, Layers, Mic, PanelLeftClose, Plus, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Clapperboard, ClipboardPaste, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, LayoutTemplate, Image as ImageIcon, Layers, Mic, MoreVertical, PanelLeftClose, Plus, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
 import {
   deleteAssetFromLibrary,
   fetchAssetLibrary,
@@ -166,6 +166,45 @@ export function SceneRail({
   useEffect(() => {
     activeSceneRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [activeSceneIndex]);
+  const [openSceneMenuIdx, setOpenSceneMenuIdx] = useState<number | null>(null);
+  const [openAddMenuSceneIdx, setOpenAddMenuSceneIdx] = useState<number | null>(null);
+  const [openActionsMenuSceneIdx, setOpenActionsMenuSceneIdx] = useState<number | null>(null);
+  const [openGroupMenuId, setOpenGroupMenuId] = useState<string | null>(null);
+  const railRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (
+      openSceneMenuIdx === null &&
+      openAddMenuSceneIdx === null &&
+      openActionsMenuSceneIdx === null &&
+      openGroupMenuId === null
+    ) {
+      return;
+    }
+    const handleOutside = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-scene-menu-root="true"]')) return;
+      setOpenSceneMenuIdx(null);
+      setOpenAddMenuSceneIdx(null);
+      setOpenActionsMenuSceneIdx(null);
+      setOpenGroupMenuId(null);
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenSceneMenuIdx(null);
+        setOpenAddMenuSceneIdx(null);
+        setOpenActionsMenuSceneIdx(null);
+        setOpenGroupMenuId(null);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [openSceneMenuIdx, openAddMenuSceneIdx, openActionsMenuSceneIdx, openGroupMenuId]);
+
   const [fullNarrationOpen, setFullNarrationOpen] = useState(false);
   const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
   const [assetBusy, setAssetBusy] = useState(false);
@@ -294,15 +333,15 @@ export function SceneRail({
   const groupedAssets = assetGroups.filter((group) => group.items.length > 0);
 
   return (
-    <aside className="relative flex h-full min-h-0 flex-col rounded-lg bg-[#1E293B] p-4 text-slate-200 lg:border lg:border-slate-800">
+    <aside ref={railRef} className="relative flex h-full min-h-0 flex-col bg-[#11141C] text-slate-200">
       {/* Tab Bar */}
-      <div className="studio-scroll flex shrink-0 overflow-x-auto border-b border-slate-800 bg-slate-950/60">
+      <div className="studio-scroll flex shrink-0 overflow-x-auto border-b border-[#242938] bg-[#0B0D12]">
         <button
           type="button"
           onClick={() => setTab('scenes')}
-          className={`flex min-h-[44px] min-w-[58px] flex-1 flex-col items-center justify-center gap-1 border-b-2 px-1.5 py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+          className={`flex min-h-[40px] min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-1.5 py-1 text-[10px] font-semibold transition-colors whitespace-nowrap ${
             tab === 'scenes'
-              ? 'border-[#4F46E5] bg-[#1E293B] text-indigo-200'
+              ? 'border-[#6366F1] bg-[#11141C] text-indigo-200'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -312,9 +351,9 @@ export function SceneRail({
         <button
           type="button"
           onClick={() => setTab('narration')}
-          className={`flex min-h-[44px] min-w-[58px] flex-1 flex-col items-center justify-center gap-1 border-b-2 px-1.5 py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+          className={`flex min-h-[40px] min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-1.5 py-1 text-[10px] font-semibold transition-colors whitespace-nowrap ${
             tab === 'narration'
-              ? 'border-[#4F46E5] bg-[#1E293B] text-indigo-200'
+              ? 'border-[#6366F1] bg-[#11141C] text-indigo-200'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -325,9 +364,9 @@ export function SceneRail({
         <button
           type="button"
           onClick={() => setTab('assets')}
-          className={`flex min-h-[44px] min-w-[58px] flex-1 flex-col items-center justify-center gap-1 border-b-2 px-1.5 py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+          className={`flex min-h-[40px] min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-1.5 py-1 text-[10px] font-semibold transition-colors whitespace-nowrap ${
             tab === 'assets'
-              ? 'border-[#4F46E5] bg-[#1E293B] text-indigo-200'
+              ? 'border-[#6366F1] bg-[#11141C] text-indigo-200'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -337,9 +376,9 @@ export function SceneRail({
         <button
           type="button"
           onClick={() => setTab('templates')}
-          className={`flex min-h-[44px] min-w-[58px] flex-1 flex-col items-center justify-center gap-1 border-b-2 px-1.5 py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+          className={`flex min-h-[40px] min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-1.5 py-1 text-[10px] font-semibold transition-colors whitespace-nowrap ${
             tab === 'templates'
-              ? 'border-[#4F46E5] bg-[#1E293B] text-indigo-200'
+              ? 'border-[#6366F1] bg-[#11141C] text-indigo-200'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -348,24 +387,35 @@ export function SceneRail({
         </button>
       </div>
       {busyMessage && (
-        <div className="border-b border-indigo-700/40 bg-indigo-950/50 px-4 py-2 text-xs text-indigo-200">
+        <div className="border-b border-indigo-700/40 bg-indigo-950/50 px-3 py-1.5 text-xs text-indigo-200">
           {busyMessage}
         </div>
       )}
 
-      <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800 pb-2 pt-2">
-        <p className="font-mono text-[10px] text-slate-500 tabular-nums">
-          {scenes.length} · {aspectRatio}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#242938] px-3 py-1.5">
+        <p className="font-mono text-[10px] text-slate-400 tabular-nums">
+          {scenes.length} adegan · {aspectRatio}
         </p>
         <div className="flex shrink-0 items-center gap-1.5">
           {tab === 'scenes' && (
             <button
               type="button"
               onClick={onAddScene}
-              className="inline-flex min-h-[30px] items-center gap-1 rounded bg-[#4F46E5] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#3730A3] whitespace-nowrap shrink-0"
+              className="inline-flex h-6 items-center gap-1 rounded bg-[#6366F1] px-2 text-[10px] font-semibold text-white transition-colors hover:bg-[#4F46E5] whitespace-nowrap shrink-0"
             >
               <Plus className="h-3 w-3" />
               <span>Tambah</span>
+            </button>
+          )}
+          {onCollapseSidebar && (
+            <button
+              type="button"
+              onClick={onCollapseSidebar}
+              aria-label="Sembunyikan panel adegan"
+              title="Sembunyikan panel adegan (Ctrl+B)"
+              className="hidden h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 transition-colors hover:border-slate-600 hover:text-indigo-300 lg:inline-flex"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
@@ -374,12 +424,16 @@ export function SceneRail({
       {tab === 'scenes' && (
         <>
           {/* Scene Tree */}
-          <div className="studio-scroll min-h-0 space-y-1.5 overflow-y-auto pr-1 lg:flex-1">
+          <div className="studio-scroll min-h-0 space-y-2 overflow-y-auto p-2.5 lg:flex-1">
             {scenes.map((scene, idx) => {
               const isActive = idx === activeSceneIndex;
               const isExpanded = expandedScenes.has(idx);
               const thumbSrc = scene.layers.find((l) => l.visible)?.imageSrc;
               const effDur = getEffectiveSceneDuration(scene, autoFitDuration);
+              const objCount =
+                scene.layers.length +
+                (scene.textOverlays?.length ?? 0) +
+                (scene.shapes?.length ?? 0);
 
               return (
                 <div
@@ -423,16 +477,18 @@ export function SceneRail({
                     overIdx === idx && dragIdx !== null && dragIdx !== idx
                       ? 'border-indigo-400 ring-1 ring-indigo-400/60'
                       : isActive
-                        ? 'border-[#4F46E5] bg-slate-800/70'
-                        : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
+                        ? 'border-[#6366F1] bg-[#6366F1]/10'
+                        : 'border-[#242938] bg-[#181C27] hover:border-slate-600'
                   } ${dragIdx === idx ? 'opacity-60' : ''}`}
                 >
-                  <div className="flex items-start gap-1.5 p-1.5">
+                  {/* Scene Row Header */}
+                  <div className="flex items-start gap-1 p-1.5">
                     {onReorderScenes && (
                       <button
                         type="button"
                         data-scene-drag-handle="true"
                         aria-label="Seret untuk memindahkan adegan"
+                        title="Seret untuk mengubah urutan"
                         className="mt-0.5 cursor-grab rounded p-0.5 text-slate-500 hover:bg-slate-700 hover:text-slate-100 active:cursor-grabbing"
                       >
                         <GripVertical className="h-3.5 w-3.5" />
@@ -450,6 +506,7 @@ export function SceneRail({
                         });
                       }}
                       aria-label={isExpanded ? 'Tutup isi adegan' : 'Buka isi adegan'}
+                      title={isExpanded ? 'Ciutkan isi adegan' : 'Lihat objek dalam adegan'}
                       className="mt-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-700 hover:text-slate-100"
                     >
                       {isExpanded ? (
@@ -468,8 +525,8 @@ export function SceneRail({
                       className="flex min-w-0 flex-1 items-start gap-2 text-left"
                     >
                       <div
-                        className={`mt-0.5 h-10 w-8 shrink-0 overflow-hidden rounded-xs border border-slate-700 bg-slate-950 ${
-                          aspectRatio === '9:16' ? 'h-12 w-8' : 'h-8 w-12'
+                        className={`mt-0.5 shrink-0 overflow-hidden rounded-xs border border-[#242938] bg-[#090B10] ${
+                          aspectRatio === '9:16' ? 'h-11 w-7' : 'h-8 w-12'
                         }`}
                       >
                         {thumbSrc ? (
@@ -491,11 +548,11 @@ export function SceneRail({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="font-mono text-[10px] text-indigo-300 tabular-nums">
+                          <span className="font-mono text-[10px] font-medium text-indigo-300 tabular-nums">
                             #{String(idx + 1).padStart(2, '0')} · {effDur.toFixed(1)}s
                           </span>
                           <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                            {scene.layers.length + (scene.textOverlays?.length ?? 0) + (scene.shapes?.length ?? 0)} obj
+                            {objCount} obj
                           </span>
                         </div>
                         <p className="mt-0.5 truncate text-xs font-medium text-slate-100">
@@ -507,71 +564,310 @@ export function SceneRail({
                               scene.audio?.src ? 'text-emerald-400' : 'text-slate-600'
                             }`}
                           />
-                          <span className="truncate">
-                            {scene.audio?.src ? `Audio ${scene.audio.durationSec.toFixed(1)}s` : 'Tanpa audio'}
+                          <span className="truncate font-mono tabular-nums">
+                            {scene.audio?.src ? `VO ${scene.audio.durationSec.toFixed(1)}s` : 'Tanpa VO'}
                           </span>
                         </div>
                       </div>
                     </button>
+
+                    {/* Single Labeled Scene Actions Menu */}
+                    <div
+                      className="relative shrink-0"
+                      data-scene-menu-root="true"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenAddMenuSceneIdx(null);
+                          setOpenActionsMenuSceneIdx(null);
+                          setOpenGroupMenuId(null);
+                          setOpenSceneMenuIdx((cur) => (cur === idx ? null : idx));
+                        }}
+                        aria-label={`Opsi adegan ${idx + 1}`}
+                        title="Opsi adegan (duplikat, pindah, hapus)"
+                        aria-expanded={openSceneMenuIdx === idx}
+                        className={`mt-0.5 inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                          openSceneMenuIdx === idx
+                            ? 'bg-[#6366F1]/20 text-indigo-200'
+                            : 'text-slate-400 hover:bg-slate-700/70 hover:text-slate-100'
+                        }`}
+                      >
+                        <MoreVertical className="h-3.5 w-3.5" />
+                      </button>
+                      {openSceneMenuIdx === idx && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 top-full z-40 mt-1 w-44 rounded border border-[#242938] bg-[#11141C] p-1 shadow-2xl"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              onDuplicateScene(idx);
+                              setOpenSceneMenuIdx(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                          >
+                            <Copy className="h-3.5 w-3.5 text-slate-400" />
+                            <span>Duplikat Adegan</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              onDuplicateVariant(idx);
+                              setOpenSceneMenuIdx(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                          >
+                            <CopyPlus className="h-3.5 w-3.5 text-indigo-300" />
+                            <span>Buat Varian Adegan</span>
+                          </button>
+                          <div className="my-1 border-t border-[#242938]" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={idx === 0}
+                            onClick={() => {
+                              onMoveScene(idx, -1);
+                              setOpenSceneMenuIdx(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27] disabled:opacity-35"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5 text-slate-400" />
+                            <span>Pindah ke Atas</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={idx === scenes.length - 1}
+                            onClick={() => {
+                              onMoveScene(idx, 1);
+                              setOpenSceneMenuIdx(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27] disabled:opacity-35"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5 text-slate-400" />
+                            <span>Pindah ke Bawah</span>
+                          </button>
+                          <div className="my-1 border-t border-[#242938]" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={scenes.length <= 1}
+                            onClick={() => {
+                              onDeleteScene(idx);
+                              setOpenSceneMenuIdx(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-rose-300 hover:bg-rose-950/50 disabled:opacity-35"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Hapus Adegan</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
+                  {/* Expanded Scene Hierarchy */}
                   {isExpanded && (
-                    <div className="border-t border-slate-800/80 px-1.5 pb-1.5 pt-1">
-                      <div className="ml-4 space-y-0.5 border-l border-slate-700/70 pl-2">
-                        <button
-                          type="button"
-                          onClick={() => onSelectSubtitleInScene?.(idx)}
-                          className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
-                            isActive && activeTab === 'subtitle'
-                              ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
-                              : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
-                          }`}
-                        >
-                          <TypeIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="min-w-0 flex-1 truncate">Subtitle</span>
-                          <span className={`shrink-0 text-[9px] ${scene.subtitle.enabled ? 'text-emerald-400' : 'text-slate-500'}`}>
-                            {scene.subtitle.enabled ? 'ON' : 'OFF'}
-                          </span>
-                        </button>
-                        {(scene.audioObjects || []).length > 0 && (
-                          <div className="mt-0.5 rounded border border-slate-800/80 bg-slate-950/40 p-0.5">
-                            <p className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
-                              Objek Suara
-                            </p>
-                            {(scene.audioObjects || []).map((a) => {
-                              const selected =
-                                isActive &&
-                                selectedAudioId === a.id &&
-                                activeTab === 'audio';
-                              return (
-                                <button
-                                  key={a.id}
-                                  type="button"
-                                  onClick={() => onSelectAudioInScene?.(idx, a.id)}
-                                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
-                                    selected
-                                      ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
-                                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
-                                  }`}
-                                >
-                                  <Volume2 className={`h-3.5 w-3.5 shrink-0 ${a.muted ? 'text-slate-600' : 'text-emerald-400'}`} />
-                                  <span className="min-w-0 flex-1 truncate">
-                                    {a.name || 'Audio'}
-                                  </span>
-                                  <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-500">
-                                    {a.kind === 'narration'
-                                      ? 'VO'
-                                      : a.kind === 'sfx'
-                                        ? 'SFX'
-                                        : a.kind === 'music'
-                                          ? 'MUSIK'
-                                          : 'AMB'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                    <div className="border-t border-[#242938] bg-[#11141C]/60 px-2 pb-2 pt-1.5">
+                      {/* Clean Toolbar: + Tambah Objek & Aksi/Template */}
+                      <div
+                        className="mb-1.5 flex items-center gap-1"
+                        data-scene-menu-root="true"
+                      >
+                        <div className="relative flex-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenSceneMenuIdx(null);
+                              setOpenActionsMenuSceneIdx(null);
+                              setOpenGroupMenuId(null);
+                              setOpenAddMenuSceneIdx((cur) => (cur === idx ? null : idx));
+                            }}
+                            aria-expanded={openAddMenuSceneIdx === idx}
+                            className="flex h-7 w-full items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-indigo-200 transition-colors hover:border-[#6366F1]/60 hover:bg-[#1D2230] whitespace-nowrap"
+                          >
+                            <Plus className="h-3.5 w-3.5 shrink-0" />
+                            <span>Tambah Objek</span>
+                            <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                          </button>
+                          {openAddMenuSceneIdx === idx && (
+                            <div
+                              role="menu"
+                              className="absolute left-0 top-full z-40 mt-1 w-48 rounded border border-[#242938] bg-[#11141C] p-1 shadow-2xl"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenAddMenuSceneIdx(null);
+                                  objectTargetSceneRef.current = idx;
+                                  objectFileRef.current?.click();
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                              >
+                                <Upload className="h-3.5 w-3.5 text-indigo-300" />
+                                <span>Gambar / Video</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenAddMenuSceneIdx(null);
+                                  onAddTextInScene?.(idx);
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                              >
+                                <TypeIcon className="h-3.5 w-3.5 text-indigo-300" />
+                                <span>Objek Teks</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenAddMenuSceneIdx(null);
+                                  onAddShapeInScene?.(idx);
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                              >
+                                <Square className="h-3.5 w-3.5 text-indigo-300" />
+                                <span>Bentuk Vektor</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenAddMenuSceneIdx(null);
+                                  audioTargetSceneRef.current = idx;
+                                  audioFileRef.current?.click();
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                              >
+                                <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                                <span>Audio / SFX</span>
+                              </button>
+                              <div className="my-1 border-t border-[#242938]" />
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenAddMenuSceneIdx(null);
+                                  onAddGroupInScene?.(idx);
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                              >
+                                <FolderPlus className="h-3.5 w-3.5 text-slate-400" />
+                                <span>Grup Baru</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {clipboardHasContent && (
+                          <button
+                            type="button"
+                            onClick={() => onPasteClipboardInScene?.(idx)}
+                            title="Tempel objek yang disalin ke adegan ini"
+                            className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-indigo-200 transition-colors hover:border-[#6366F1]/60 hover:bg-[#1D2230] whitespace-nowrap shrink-0"
+                          >
+                            <ClipboardPaste className="h-3.5 w-3.5" />
+                            <span>Tempel</span>
+                          </button>
                         )}
+
+                        <div className="relative shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenSceneMenuIdx(null);
+                              setOpenAddMenuSceneIdx(null);
+                              setOpenGroupMenuId(null);
+                              setOpenActionsMenuSceneIdx((cur) => (cur === idx ? null : idx));
+                            }}
+                            title="Salin, tempel & template objek"
+                            aria-label="Aksi clipboard dan template"
+                            aria-expanded={openActionsMenuSceneIdx === idx}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
+                          >
+                            <MoreVertical className="h-3.5 w-3.5" />
+                          </button>
+                          {openActionsMenuSceneIdx === idx && (
+                            <div
+                              role="menu"
+                              className="absolute right-0 top-full z-40 mt-1 w-52 rounded border border-[#242938] bg-[#11141C] p-1 shadow-2xl"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onCopySelection?.();
+                                  setOpenActionsMenuSceneIdx(null);
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                              >
+                                <Copy className="h-3.5 w-3.5 text-slate-400" />
+                                <span>Salin Objek Terpilih</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={!clipboardHasContent}
+                                onClick={() => {
+                                  onPasteClipboardInScene?.(idx);
+                                  setOpenActionsMenuSceneIdx(null);
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27] disabled:opacity-35"
+                              >
+                                <ClipboardPaste className="h-3.5 w-3.5 text-slate-400" />
+                                <span>Tempel ke Adegan Ini</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onSaveObjectTemplate?.();
+                                  setOpenActionsMenuSceneIdx(null);
+                                }}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                              >
+                                <FolderPlus className="h-3.5 w-3.5 text-amber-300" />
+                                <span>Simpan Terpilih ke Template</span>
+                              </button>
+                              {(objectTemplates?.length ?? 0) > 0 && (
+                                <>
+                                  <div className="my-1 border-t border-[#242938]" />
+                                  <p className="px-2 py-1 text-[10px] font-medium text-slate-500">
+                                    Sisipkan Template
+                                  </p>
+                                  {objectTemplates?.map((tpl) => (
+                                    <button
+                                      key={tpl.id}
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        onInsertObjectTemplateInScene?.(idx, tpl.id);
+                                        setOpenActionsMenuSceneIdx(null);
+                                      }}
+                                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[11px] text-indigo-200 hover:bg-[#181C27]"
+                                    >
+                                      <LayoutTemplate className="h-3 w-3 shrink-0" />
+                                      <span className="truncate">{tpl.name}</span>
+                                    </button>
+                                  ))}
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Unified Flat Tree Items */}
+                      <div className="space-y-0.5 border-l border-[#242938] pl-2">
+                        {/* Groups */}
                         {(scene.groups || []).map((group) => {
                           const groupSelected =
                             isActive && selectedGroupId === group.id && activeTab === 'group';
@@ -611,20 +907,19 @@ export function SceneRail({
                               })),
                           ];
                           return (
-                            <div
-                              key={group.id}
-                              className={`rounded border p-0.5 ${
-                                groupSelected
-                                  ? 'border-indigo-500/50 bg-indigo-500/10'
-                                  : 'border-slate-800/80 bg-slate-950/40'
-                              }`}
-                            >
-                              <div className="flex items-center gap-0.5">
+                            <div key={group.id} className="space-y-0.5">
+                              <div
+                                className={`flex items-center gap-0.5 rounded px-1 py-0.5 transition-colors ${
+                                  groupSelected
+                                    ? 'bg-[#6366F1]/15 text-indigo-200 ring-1 ring-inset ring-[#6366F1]/40'
+                                    : 'text-slate-300 hover:bg-[#181C27]'
+                                }`}
+                              >
                                 <button
                                   type="button"
                                   onClick={() => onToggleGroupCollapsed?.(group.id)}
                                   aria-label={group.collapsed ? 'Bentangkan grup' : 'Ciutkan grup'}
-                                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                                  className="rounded p-0.5 text-slate-400 hover:text-slate-100"
                                 >
                                   {group.collapsed ? (
                                     <ChevronRight className="h-3 w-3" />
@@ -635,53 +930,83 @@ export function SceneRail({
                                 <button
                                   type="button"
                                   onClick={() => onSelectGroupInScene?.(idx, group.id)}
-                                  className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] ${
-                                    groupSelected
-                                      ? 'text-indigo-200'
-                                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
-                                  }`}
+                                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-1 text-left text-[11px]"
                                 >
-                                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                                  <span className="min-w-0 flex-1 truncate">
+                                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-300/80" />
+                                  <span className="min-w-0 flex-1 truncate font-medium">
                                     {group.name || 'Grup'}
                                   </span>
-                                  <span className="shrink-0 text-[9px] text-slate-500">
+                                  <span className="shrink-0 font-mono text-[9px] text-slate-500 tabular-nums">
                                     {members.length}
                                   </span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onCopyGroup?.(group.id)}
-                                  title="Salin grup ini (beserta isinya)"
-                                  aria-label="Salin grup"
-                                  className="rounded p-1 text-slate-400 hover:bg-indigo-950 hover:text-indigo-300"
-                                >
-                                  <Copy className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onSaveGroupTemplate?.(group.id)}
-                                  title="Simpan grup ini sebagai template/aset"
-                                  aria-label="Simpan grup sebagai template"
-                                  className="rounded p-1 text-slate-400 hover:bg-amber-950 hover:text-amber-300"
-                                >
-                                  <FolderPlus className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteGroupInScene?.(group.id)}
-                                  title="Hapus grup beserta isinya"
-                                  aria-label="Hapus grup beserta isinya"
-                                  className="rounded p-1 text-slate-400 hover:bg-red-950 hover:text-red-400"
-                                >
-                                  <X className="h-3 w-3" />
-                                </button>
+                                <div className="relative shrink-0" data-scene-menu-root="true">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenSceneMenuIdx(null);
+                                      setOpenAddMenuSceneIdx(null);
+                                      setOpenActionsMenuSceneIdx(null);
+                                      setOpenGroupMenuId((cur) =>
+                                        cur === group.id ? null : group.id
+                                      );
+                                    }}
+                                    aria-label={`Opsi grup ${group.name || 'Grup'}`}
+                                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                                  >
+                                    <MoreVertical className="h-3 w-3" />
+                                  </button>
+                                  {openGroupMenuId === group.id && (
+                                    <div
+                                      role="menu"
+                                      className="absolute right-0 top-full z-40 mt-1 w-44 rounded border border-[#242938] bg-[#11141C] p-1 shadow-2xl"
+                                    >
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          onCopyGroup?.(group.id);
+                                          setOpenGroupMenuId(null);
+                                        }}
+                                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                                      >
+                                        <Copy className="h-3.5 w-3.5 text-slate-400" />
+                                        <span>Salin Grup</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          onSaveGroupTemplate?.(group.id);
+                                          setOpenGroupMenuId(null);
+                                        }}
+                                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-200 hover:bg-[#181C27]"
+                                      >
+                                        <FolderPlus className="h-3.5 w-3.5 text-amber-300" />
+                                        <span>Simpan ke Template</span>
+                                      </button>
+                                      <div className="my-1 border-t border-[#242938]" />
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          onDeleteGroupInScene?.(group.id);
+                                          setOpenGroupMenuId(null);
+                                        }}
+                                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-rose-300 hover:bg-rose-950/50"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        <span>Hapus Grup & Isi</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                               {!group.collapsed && (
-                                <div className="ml-3 space-y-0.5 border-l border-slate-700/70 pl-1.5">
+                                <div className="ml-3 space-y-0.5 border-l border-[#242938] pl-1.5">
                                   {members.length === 0 ? (
                                     <p className="px-2 py-1 text-[10px] text-slate-500">
-                                      Belum ada objek. Pilih objek lalu atur grupnya di inspector.
+                                      Grup kosong — pilih objek lalu atur grupnya di Inspector.
                                     </p>
                                   ) : (
                                     members.map((m) => (
@@ -693,7 +1018,7 @@ export function SceneRail({
                                           else if (m.type === 'text') onSelectTextInScene?.(idx, m.id);
                                           else onSelectShapeInScene?.(idx, m.id);
                                         }}
-                                        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[11px] text-slate-300 transition-colors hover:bg-slate-800/80 hover:text-slate-100"
+                                        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[11px] text-slate-300 transition-colors hover:bg-[#181C27] hover:text-slate-100"
                                       >
                                         {m.type === 'layer' ? (
                                           <Layers className="h-3 w-3 shrink-0 text-slate-400" />
@@ -703,7 +1028,7 @@ export function SceneRail({
                                           <Square className="h-3 w-3 shrink-0 text-slate-400" />
                                         )}
                                         <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                                        <span className="shrink-0 text-[9px] text-slate-500">
+                                        <span className="shrink-0 font-mono text-[9px] text-slate-500">
                                           {m.badge}
                                         </span>
                                       </button>
@@ -714,6 +1039,8 @@ export function SceneRail({
                             </div>
                           );
                         })}
+
+                        {/* Visual Layers */}
                         {scene.layers
                           .filter(
                             (layer) =>
@@ -721,59 +1048,84 @@ export function SceneRail({
                               !(scene.groups || []).some((g) => g.id === layer.groupId)
                           )
                           .map((layer) => {
-                          const selected = isActive && selectedLayerId === layer.id && activeTab === 'layers';
-                          const isOver = overObject?.sceneIdx === idx && overObject.type === 'layer' && overObject.id === layer.id;
-                          return (
-                            <button
-                              key={layer.id}
-                              type="button"
-                              draggable={Boolean(onReorderLayers)}
-                              onDragStart={(e) => {
-                                if (!onReorderLayers) return;
-                                e.stopPropagation();
-                                setDragObject({ sceneIdx: idx, type: 'layer', id: layer.id });
-                                e.dataTransfer.effectAllowed = 'move';
-                                e.dataTransfer.setData('text/plain', `layer:${layer.id}`);
-                              }}
-                              onDragOver={(e) => {
-                                if (!onReorderLayers || !dragObject || dragObject.sceneIdx !== idx || dragObject.type !== 'layer') return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                e.dataTransfer.dropEffect = 'move';
-                                setOverObject({ sceneIdx: idx, type: 'layer', id: layer.id });
-                              }}
-                              onDrop={(e) => {
-                                if (!onReorderLayers || !dragObject || dragObject.sceneIdx !== idx || dragObject.type !== 'layer') return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (dragObject.id !== layer.id) onReorderLayers(idx, dragObject.id, layer.id);
-                                setDragObject(null);
-                                setOverObject(null);
-                              }}
-                              data-object-drag="true"
-                              onDragEnd={() => { setDragObject(null); setOverObject(null); }}
-                              onClick={() => onSelectLayerInScene?.(idx, layer.id)}
-                              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
-                                selected
-                                  ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
-                                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
-                              } ${isOver ? 'ring-1 ring-indigo-400/70' : ''}`}
-                            >
-                              <GripVertical className="h-3 w-3 shrink-0 text-slate-500" />
-                              {layer.layerRole === 'background' || (layer.layerRole === undefined && layer.fitMode === 'cover') ? (
-                                <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                              ) : (
-                                <Layers className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                              )}
-                              <span className="min-w-0 flex-1 truncate">{layer.name || 'Objek'}</span>
-                              <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-500">
-                                {layer.layerRole === 'background' || (layer.layerRole === undefined && layer.fitMode === 'cover')
-                                  ? 'BG'
-                                  : 'OBJ'}
-                              </span>
-                            </button>
-                          );
-                        })}
+                            const selected =
+                              isActive && selectedLayerId === layer.id && activeTab === 'layers';
+                            const isOver =
+                              overObject?.sceneIdx === idx &&
+                              overObject.type === 'layer' &&
+                              overObject.id === layer.id;
+                            const isBg =
+                              layer.layerRole === 'background' ||
+                              (layer.layerRole === undefined && layer.fitMode === 'cover');
+                            return (
+                              <button
+                                key={layer.id}
+                                type="button"
+                                draggable={Boolean(onReorderLayers)}
+                                onDragStart={(e) => {
+                                  if (!onReorderLayers) return;
+                                  e.stopPropagation();
+                                  setDragObject({ sceneIdx: idx, type: 'layer', id: layer.id });
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', `layer:${layer.id}`);
+                                }}
+                                onDragOver={(e) => {
+                                  if (
+                                    !onReorderLayers ||
+                                    !dragObject ||
+                                    dragObject.sceneIdx !== idx ||
+                                    dragObject.type !== 'layer'
+                                  )
+                                    return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  setOverObject({ sceneIdx: idx, type: 'layer', id: layer.id });
+                                }}
+                                onDrop={(e) => {
+                                  if (
+                                    !onReorderLayers ||
+                                    !dragObject ||
+                                    dragObject.sceneIdx !== idx ||
+                                    dragObject.type !== 'layer'
+                                  )
+                                    return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (dragObject.id !== layer.id)
+                                    onReorderLayers(idx, dragObject.id, layer.id);
+                                  setDragObject(null);
+                                  setOverObject(null);
+                                }}
+                                data-object-drag="true"
+                                onDragEnd={() => {
+                                  setDragObject(null);
+                                  setOverObject(null);
+                                }}
+                                onClick={() => onSelectLayerInScene?.(idx, layer.id)}
+                                className={`flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                                  selected
+                                    ? 'bg-[#6366F1]/15 text-indigo-200 ring-1 ring-inset ring-[#6366F1]/40'
+                                    : 'text-slate-300 hover:bg-[#181C27] hover:text-slate-100'
+                                } ${isOver ? 'ring-1 ring-indigo-400/70' : ''}`}
+                              >
+                                <GripVertical className="h-3 w-3 shrink-0 text-slate-600" />
+                                {isBg ? (
+                                  <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                ) : (
+                                  <Layers className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                )}
+                                <span className="min-w-0 flex-1 truncate">
+                                  {layer.name || 'Objek'}
+                                </span>
+                                <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                                  {isBg ? 'LATAR' : 'LAYER'}
+                                </span>
+                              </button>
+                            );
+                          })}
+
+                        {/* Text Overlays */}
                         {(scene.textOverlays || [])
                           .filter(
                             (t) =>
@@ -781,258 +1133,173 @@ export function SceneRail({
                               !(scene.groups || []).some((g) => g.id === t.groupId)
                           )
                           .map((t) => {
+                            const selected =
+                              isActive && selectedTextId === t.id && activeTab === 'text';
+                            const isOver =
+                              overObject?.sceneIdx === idx &&
+                              overObject.type === 'text' &&
+                              overObject.id === t.id;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                draggable={Boolean(onReorderTextOverlays)}
+                                onDragStart={(e) => {
+                                  if (!onReorderTextOverlays) return;
+                                  e.stopPropagation();
+                                  setDragObject({ sceneIdx: idx, type: 'text', id: t.id });
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', `text:${t.id}`);
+                                }}
+                                onDragOver={(e) => {
+                                  if (
+                                    !onReorderTextOverlays ||
+                                    !dragObject ||
+                                    dragObject.sceneIdx !== idx ||
+                                    dragObject.type !== 'text'
+                                  )
+                                    return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  setOverObject({ sceneIdx: idx, type: 'text', id: t.id });
+                                }}
+                                onDrop={(e) => {
+                                  if (
+                                    !onReorderTextOverlays ||
+                                    !dragObject ||
+                                    dragObject.sceneIdx !== idx ||
+                                    dragObject.type !== 'text'
+                                  )
+                                    return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (dragObject.id !== t.id)
+                                    onReorderTextOverlays(idx, dragObject.id, t.id);
+                                  setDragObject(null);
+                                  setOverObject(null);
+                                }}
+                                data-object-drag="true"
+                                onDragEnd={() => {
+                                  setDragObject(null);
+                                  setOverObject(null);
+                                }}
+                                onClick={() => onSelectTextInScene?.(idx, t.id)}
+                                className={`flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                                  selected
+                                    ? 'bg-[#6366F1]/15 text-indigo-200 ring-1 ring-inset ring-[#6366F1]/40'
+                                    : 'text-slate-300 hover:bg-[#181C27] hover:text-slate-100'
+                                } ${isOver ? 'ring-1 ring-indigo-400/70' : ''}`}
+                              >
+                                <GripVertical className="h-3 w-3 shrink-0 text-slate-600" />
+                                <TypeIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span className="min-w-0 flex-1 truncate">
+                                  {t.name?.trim() || t.text || 'Teks'}
+                                </span>
+                                <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                                  TEKS
+                                </span>
+                              </button>
+                            );
+                          })}
+
+                        {/* Shapes */}
+                        {(scene.shapes || [])
+                          .filter(
+                            (shape) =>
+                              !shape.groupId ||
+                              !(scene.groups || []).some((g) => g.id === shape.groupId)
+                          )
+                          .map((shape) => {
+                            const selected =
+                              isActive && selectedShapeId === shape.id && activeTab === 'shape';
+                            return (
+                              <button
+                                key={shape.id}
+                                type="button"
+                                onClick={() => onSelectShapeInScene?.(idx, shape.id)}
+                                className={`flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                                  selected
+                                    ? 'bg-[#6366F1]/15 text-indigo-200 ring-1 ring-inset ring-[#6366F1]/40'
+                                    : 'text-slate-300 hover:bg-[#181C27] hover:text-slate-100'
+                                }`}
+                              >
+                                <Square className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span className="min-w-0 flex-1 truncate">
+                                  {shape.name || 'Bentuk'}
+                                </span>
+                                <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                                  {shape.shape === 'ellipse'
+                                    ? 'ELIPS'
+                                    : shape.shape === 'triangle'
+                                      ? 'SEGITIGA'
+                                      : shape.shape === 'line'
+                                        ? 'GARIS'
+                                        : 'KOTAK'}
+                                </span>
+                              </button>
+                            );
+                          })}
+
+                        {/* Audio Objects */}
+                        {(scene.audioObjects || []).map((a) => {
                           const selected =
-                            isActive &&
-                            selectedTextId === t.id &&
-                            activeTab === 'text';
-                          const isOver = overObject?.sceneIdx === idx && overObject.type === 'text' && overObject.id === t.id;
+                            isActive && selectedAudioId === a.id && activeTab === 'audio';
                           return (
                             <button
-                              key={t.id}
+                              key={a.id}
                               type="button"
-                              draggable={Boolean(onReorderTextOverlays)}
-                              onDragStart={(e) => {
-                                if (!onReorderTextOverlays) return;
-                                e.stopPropagation();
-                                setDragObject({ sceneIdx: idx, type: 'text', id: t.id });
-                                e.dataTransfer.effectAllowed = 'move';
-                                e.dataTransfer.setData('text/plain', `text:${t.id}`);
-                              }}
-                              onDragOver={(e) => {
-                                if (!onReorderTextOverlays || !dragObject || dragObject.sceneIdx !== idx || dragObject.type !== 'text') return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                e.dataTransfer.dropEffect = 'move';
-                                setOverObject({ sceneIdx: idx, type: 'text', id: t.id });
-                              }}
-                              onDrop={(e) => {
-                                if (!onReorderTextOverlays || !dragObject || dragObject.sceneIdx !== idx || dragObject.type !== 'text') return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (dragObject.id !== t.id) onReorderTextOverlays(idx, dragObject.id, t.id);
-                                setDragObject(null);
-                                setOverObject(null);
-                              }}
-                              data-object-drag="true"
-                              onDragEnd={() => { setDragObject(null); setOverObject(null); }}
-                              onClick={() => onSelectTextInScene?.(idx, t.id)}
-                              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                              onClick={() => onSelectAudioInScene?.(idx, a.id)}
+                              className={`flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
                                 selected
-                                  ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
-                                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
-                              } ${isOver ? 'ring-1 ring-indigo-400/70' : ''}`}
+                                  ? 'bg-[#6366F1]/15 text-indigo-200 ring-1 ring-inset ring-[#6366F1]/40'
+                                  : 'text-slate-300 hover:bg-[#181C27] hover:text-slate-100'
+                              }`}
                             >
-                              <GripVertical className="h-3 w-3 shrink-0 text-slate-500" />
-                              <TypeIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              <Volume2
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  a.muted ? 'text-slate-600' : 'text-emerald-400'
+                                }`}
+                              />
                               <span className="min-w-0 flex-1 truncate">
-                                {t.text || 'Teks'}
+                                {a.name || 'Audio'}
                               </span>
-                              <span className="shrink-0 text-[9px] text-slate-500">
-                                TEKS
+                              <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                                {a.kind === 'narration'
+                                  ? 'VO'
+                                  : a.kind === 'sfx'
+                                    ? 'SFX'
+                                    : a.kind === 'music'
+                                      ? 'MUSIK'
+                                      : 'AMB'}
                               </span>
                             </button>
                           );
                         })}
-                        {(scene.shapes || []).length > 0 && (
-                          <div className="mt-0.5 rounded border border-slate-800/80 bg-slate-950/40 p-0.5">
-                            <p className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
-                              Objek Bentuk
-                            </p>
-                            {(scene.shapes || [])
-                              .filter(
-                                (shape) =>
-                                  !shape.groupId ||
-                                  !(scene.groups || []).some((g) => g.id === shape.groupId)
-                              )
-                              .map((shape) => {
-                              const selected =
-                                isActive &&
-                                selectedShapeId === shape.id &&
-                                activeTab === 'shape';
-                              return (
-                                <button
-                                  key={shape.id}
-                                  type="button"
-                                  onClick={() => onSelectShapeInScene?.(idx, shape.id)}
-                                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
-                                    selected
-                                      ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
-                                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-slate-100'
-                                  }`}
-                                >
-                                  <Square className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                                  <span className="min-w-0 flex-1 truncate">
-                                    {shape.name || 'Bentuk'}
-                                  </span>
-                                  <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-500">
-                                    {shape.shape === 'ellipse'
-                                      ? 'ELIPS'
-                                      : shape.shape === 'triangle'
-                                        ? 'SEGITIGA'
-                                        : shape.shape === 'line'
-                                          ? 'GARIS'
-                                          : 'KOTAK'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
+
+                        {/* Subtitle shortcut row */}
                         <button
                           type="button"
-                          onClick={() => onAddGroupInScene?.(idx)}
-                          className="mt-0.5 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300"
-                          title="Buat grup objek baru"
+                          onClick={() => onSelectSubtitleInScene?.(idx)}
+                          className={`flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                            isActive && activeTab === 'subtitle'
+                              ? 'bg-[#6366F1]/15 text-indigo-200 ring-1 ring-inset ring-[#6366F1]/40'
+                              : 'text-slate-400 hover:bg-[#181C27] hover:text-slate-100'
+                          }`}
                         >
-                          <FolderPlus className="h-3.5 w-3.5 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate">Grup Baru</span>
+                          <TypeIcon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">Subtitle</span>
+                          <span
+                            className={`shrink-0 font-mono text-[9px] ${
+                              scene.subtitle.enabled ? 'text-emerald-400' : 'text-slate-500'
+                            }`}
+                          >
+                            {scene.subtitle.enabled ? 'AKTIF' : 'MATI'}
+                          </span>
                         </button>
-                        <div className="mt-1 flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={onCopySelection}
-                            className="flex min-w-0 flex-1 items-center gap-1 rounded px-1.5 py-1 text-[10px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300"
-                            title="Salin objek/grup yang sedang dipilih"
-                          >
-                            <Copy className="h-3 w-3 shrink-0" />
-                            <span className="truncate">Salin</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onPasteClipboardInScene?.(idx)}
-                            disabled={!clipboardHasContent}
-                            className="flex min-w-0 flex-1 items-center gap-1 rounded px-1.5 py-1 text-[10px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300 disabled:opacity-40"
-                            title="Tempel objek yang disalin ke adegan ini"
-                          >
-                            <CopyPlus className="h-3 w-3 shrink-0" />
-                            <span className="truncate">Tempel</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={onSaveObjectTemplate}
-                            className="flex min-w-0 flex-1 items-center gap-1 rounded px-1.5 py-1 text-[10px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300"
-                            title="Simpan objek/grup terpilih sebagai template aset"
-                          >
-                            <FolderPlus className="h-3 w-3 shrink-0" />
-                            <span className="truncate">Template</span>
-                          </button>
-                        </div>
-                        {(objectTemplates?.length ?? 0) > 0 && (
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              const id = e.target.value;
-                              if (id) onInsertObjectTemplateInScene?.(idx, id);
-                              e.currentTarget.value = '';
-                            }}
-                            className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[10px] text-slate-300"
-                            title="Sisipkan template objek ke adegan ini"
-                          >
-                            <option value="">Sisipkan template…</option>
-                            {objectTemplates?.map((tpl) => (
-                              <option key={tpl.id} value={tpl.id}>
-                                {tpl.name}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onAddShapeInScene?.(idx)}
-                            className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300"
-                            title="Tambah objek bentuk"
-                          >
-                            <Square className="h-3.5 w-3.5 shrink-0" />
-                            <span className="min-w-0 flex-1 truncate">Tambah Bentuk</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onAddTextInScene?.(idx)}
-                            className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300"
-                          >
-                            <Plus className="h-3.5 w-3.5 shrink-0" />
-                            <span className="min-w-0 flex-1 truncate">Tambah Objek Teks</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              objectTargetSceneRef.current = idx;
-                              objectFileRef.current?.click();
-                            }}
-                            className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-[11px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300"
-                            title="Tambah objek gambar/video"
-                          >
-                            <Upload className="h-3.5 w-3.5 shrink-0" />
-                            <span className="hidden sm:inline">Gambar/Video</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              audioTargetSceneRef.current = idx;
-                              audioFileRef.current?.click();
-                            }}
-                            className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-[11px] text-slate-400 transition-colors hover:bg-slate-800/80 hover:text-indigo-300"
-                            title="Tambah objek suara"
-                          >
-                            <Volume2 className="h-3.5 w-3.5 shrink-0" />
-                            <span className="hidden sm:inline">Suara</span>
-                          </button>
-                        </div>
                       </div>
                     </div>
                   )}
-
-                  {/* Action bar */}
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="flex items-center justify-end gap-0.5 border-t border-slate-800/80 px-1.5 py-1"
-                  >
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => onMoveScene(idx, -1)}
-                      aria-label="Naikkan adegan"
-                      className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100 disabled:opacity-30"
-                    >
-                      <ArrowUp className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === scenes.length - 1}
-                      onClick={() => onMoveScene(idx, 1)}
-                      aria-label="Turunkan adegan"
-                      className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100 disabled:opacity-30"
-                    >
-                      <ArrowDown className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDuplicateScene(idx)}
-                      aria-label="Duplikat adegan"
-                      className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100"
-                    >
-                      <Copy className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDuplicateVariant(idx)}
-                      aria-label="Duplikat varian adegan"
-                      className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-indigo-300"
-                      title="Duplikat Varian"
-                    >
-                      <CopyPlus className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={scenes.length <= 1}
-                      onClick={() => onDeleteScene(idx)}
-                      aria-label="Hapus adegan"
-                      className="rounded p-1 text-slate-400 hover:bg-red-950 hover:text-red-400 disabled:opacity-30"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
                 </div>
               );
             })}
@@ -1041,8 +1308,8 @@ export function SceneRail({
       )}
 
       {tab === 'narration' && (
-        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
-          <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
+        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+          <div className="space-y-2 rounded border border-[#242938] bg-[#181C27] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-slate-200">Narasi Lengkap Proyek</span>
               <button
@@ -1144,7 +1411,7 @@ export function SceneRail({
       )}
 
       {tab === 'templates' && (
-        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
+        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
           <p className="text-[11px] text-slate-400">
             Simpan grup sebagai template, lalu sisipkan ke adegan mana pun.
           </p>
@@ -1212,8 +1479,8 @@ export function SceneRail({
 
 
       {tab === 'assets' && (
-        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
-          <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
+        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+          <div className="space-y-2 rounded border border-[#242938] bg-[#181C27] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-slate-200">Pustaka Aset</span>
               <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800">
@@ -1374,28 +1641,28 @@ export function SceneRail({
       )}
 
       {fullNarrationOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-slate-700 bg-slate-900 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-700 px-4 py-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-[#242938] bg-[#11141C] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#242938] px-4 py-3">
               <span className="font-semibold text-slate-100">Narasi Lengkap Proyek</span>
               <button
                 type="button"
                 onClick={() => setFullNarrationOpen(false)}
                 aria-label="Tutup"
-                className="rounded px-2 py-1 text-slate-300 hover:bg-slate-800"
+                className="rounded px-2 py-1 text-slate-300 hover:bg-[#181C27]"
               >
                 ×
               </button>
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
               {project.audioSettings?.masterVoSrc && (
-                <div className="rounded border border-slate-700 bg-slate-950/70 p-3">
+                <div className="rounded border border-[#242938] bg-[#181C27] p-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <p className="text-[11px] font-semibold text-indigo-300">Suara Master (Full)</p>
                     <button
                       type="button"
                       onClick={() => masterAudioRef.current?.play().catch(() => {})}
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
+                      className="rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
                     >
                       Putar
                     </button>
@@ -1404,7 +1671,7 @@ export function SceneRail({
                 </div>
               )}
               {scenes.map((s, i) => (
-                <div key={s.id ?? i} className="rounded border border-slate-700 bg-slate-950/70 p-3">
+                <div key={s.id ?? i} className="rounded border border-[#242938] bg-[#181C27] p-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <p className="text-[11px] font-semibold text-indigo-300">
                       Adegan {i + 1}{s.title ? ` — ${s.title}` : ''}
@@ -1413,7 +1680,7 @@ export function SceneRail({
                       <button
                         type="button"
                         onClick={() => sceneAudioRefs.current[s.id]?.play().catch(() => {})}
-                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
+                        className="rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
                       >
                         Putar
                       </button>
@@ -1437,7 +1704,7 @@ export function SceneRail({
                 </div>
               ))}
             </div>
-            <div className="flex justify-end border-t border-slate-700 px-4 py-3">
+            <div className="flex justify-end border-t border-[#242938] px-4 py-3">
               <button
                 type="button"
                 onClick={() => {
@@ -1447,25 +1714,13 @@ export function SceneRail({
                     .join('\n\n');
                   navigator.clipboard?.writeText(full).catch(() => {});
                 }}
-                className="rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                className="rounded border border-[#242938] bg-[#181C27] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
               >
                 Salin Semua
               </button>
             </div>
           </div>
         </div>
-      )}
-
-      {onCollapseSidebar && (
-        <button
-          type="button"
-          onClick={onCollapseSidebar}
-          aria-label="Sembunyikan panel adegan"
-          title="Sembunyikan panel adegan"
-          className="absolute right-0 top-1/2 z-10 hidden -translate-y-1/2 translate-x-1/2 rounded-full border border-slate-700 bg-[#1E293B] p-1 text-slate-400 shadow-md transition-colors hover:text-indigo-300 lg:block"
-        >
-          <PanelLeftClose className="h-3 w-3" />
-        </button>
       )}
       <input
         ref={objectFileRef}

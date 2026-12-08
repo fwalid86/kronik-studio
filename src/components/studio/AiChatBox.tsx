@@ -272,8 +272,8 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
         </button>
       )}
       {open && (
-        <div className="fixed top-20 right-4 bottom-4 z-40 flex w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-slate-700 bg-[#1E293B] text-slate-100 shadow-2xl">
-          <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
+        <div className="fixed top-14 right-4 bottom-4 z-40 flex w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-[#242938] bg-[#11141C] text-slate-100 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-[#242938] bg-[#141824] px-3 py-2">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Bot className="h-4 w-4 text-indigo-300" />
               Asisten Kronik Studio
@@ -282,7 +282,7 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
               <button
                 type="button"
                 onClick={handleNewSession}
-                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 hover:bg-slate-800"
                 aria-label="Sesi baru"
                 title="Sesi baru"
               >
@@ -291,7 +291,7 @@ export function AiChatBox({ project, activeSceneIndex, onSend, open: openProp, o
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 hover:bg-slate-800"
                 aria-label="Tutup chat"
               >
                 <X className="h-3.5 w-3.5" />

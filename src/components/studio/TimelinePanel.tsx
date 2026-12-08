@@ -13,7 +13,6 @@ import {
   Eye,
   EyeOff,
   Flag,
-  Gauge,
   GripVertical,
   Maximize2,
   Pause,
@@ -21,8 +20,6 @@ import {
   Plus,
   Repeat,
   RotateCcw,
-  SkipBack,
-  SkipForward,
   Trash2,
   Volume2,
   VolumeX,
@@ -100,15 +97,18 @@ interface TimelinePanelProps {
   onAddGroupKeyframeAtTime?: (groupId: string, timeSec: number) => void;
   onUpdateGroupKeyframeTime?: (groupId: string, oldTime: number, newTime: number) => void;
   onDeleteGroupKeyframeAtTime?: (groupId: string, timeSec: number) => void;
+  /** Mode fokus subtitle: tampilkan hanya ruler, patokan, Narasi VO, dan track Subtitle Cue. */
+  subtitleOnly?: boolean;
 }
 
 const MIN_PX_PER_SEC = 8;
 const MAX_PX_PER_SEC = 640;
-const RULER_HEIGHT = 30;
-const LAYER_TRACK_HEIGHT = 46;
+const RULER_HEIGHT = 28;
+const LAYER_TRACK_HEIGHT = 44;
 const GROUP_ROW_HEIGHT = 26;
-const MARKER_LANE_HEIGHT = 30;
-const SUBTITLE_TRACK_HEIGHT = 58;
+const MARKER_LANE_HEIGHT = 28;
+const VO_TRACK_HEIGHT = 34;
+const SUBTITLE_TRACK_HEIGHT = 54;
 const MARKER_COLOR_OPTIONS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA'];
 
 function formatTimecode(sec: number): string {
@@ -204,11 +204,13 @@ export function TimelinePanel({
   onUpdateGroupKeyframeTime,
   onDeleteGroupKeyframeAtTime,
   onKeyframeSelect,
+  subtitleOnly = false,
 }: TimelinePanelProps) {
   const activeScene = scenes[activeSceneIndex];
   const duration = Math.max(0.2, activeSceneDuration);
   const manualSubtitle = activeScene?.subtitle?.timelineMode === 'manual';
   const cues = activeScene?.subtitle?.cues ?? [];
+  const subtitleRowHeight = subtitleOnly ? 74 : SUBTITLE_TRACK_HEIGHT;
 
   const [pxPerSec, setPxPerSec] = useState(110);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -797,34 +799,108 @@ export function TimelinePanel({
       timelineRows.push({ kind: 'object', obj, indent: false });
     }
   }
+  const hasSceneVo = Boolean(activeScene?.audio?.src);
+  const voDurationSec = Math.max(0.2, Math.min(duration, activeScene?.audio?.durationSec || duration));
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 rounded border border-slate-800 bg-[#1E293B] p-3 text-slate-200">
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5 bg-[#11141C] px-3 py-2 text-slate-200">
+      {/* Master Sequence Overview Strip (All Scenes + Global Scrub) */}
+      {totalDurationSec > 0 && spans.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="shrink-0 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+            Sekuen
+          </span>
+          <div
+            className="relative flex h-6 min-w-0 flex-1 cursor-pointer overflow-hidden rounded border border-[#242938] bg-[#090B10]"
+            title="Klik atau geser untuk melompat di seluruh proyek"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const scrub = (clientX: number) => {
+                const ratio = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+                onScrubGlobal(ratio * totalDurationSec);
+              };
+              scrub(e.clientX);
+              const onMove = (me: PointerEvent) => scrub(me.clientX);
+              const onUp = () => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+              };
+              window.addEventListener('pointermove', onMove);
+              window.addEventListener('pointerup', onUp);
+            }}
+          >
+            {spans.map((sp, i) => {
+              const sc = scenes[i];
+              const isAct = i === activeSceneIndex;
+              const widthPct = (sp.durationSec / Math.max(0.01, totalDurationSec)) * 100;
+              const tr = resolveSceneTransition(sc?.transition);
+              return (
+                <div
+                  key={sp.sceneId}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onSelectScene(i);
+                  }}
+                  style={{ width: `${widthPct}%` }}
+                  className={`relative flex h-full min-w-[14px] items-center gap-1 overflow-hidden border-r border-[#242938] px-1.5 text-[9px] transition-colors ${
+                    isAct
+                      ? 'bg-[#6366F1]/25 text-indigo-100 ring-1 ring-inset ring-[#6366F1]/70'
+                      : 'bg-[#181C27]/70 text-slate-400 hover:bg-[#1E2433] hover:text-slate-200'
+                  }`}
+                  title={`#${String(i + 1).padStart(2, '0')} ${sc?.title ?? ''} · ${sp.durationSec.toFixed(1)}s`}
+                >
+                  <span className="shrink-0 font-mono font-semibold text-indigo-300 tabular-nums">
+                    {String(i + 1).padStart(2, '0')}
+                  </span>
+                  <span className="min-w-0 truncate">{sc?.title ?? ''}</span>
+                  {tr.mode !== 'none' && i > 0 && (
+                    <span className="ml-auto shrink-0 font-mono text-[8px] text-amber-300/80">
+                      ⇄
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]"
+              style={{
+                left: `${clamp((globalTimeSec / Math.max(0.01, totalDurationSec)) * 100, 0, 100)}%`,
+              }}
+            />
+          </div>
+          <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-400">
+            {formatTimecode(globalTimeSec)} / {formatTimecode(totalDurationSec)}
+          </span>
+        </div>
+      )}
 
       {/* Zoomable local timeline editor */}
-      <div className="flex min-h-0 flex-1 flex-col border-t border-slate-800 pt-1">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-slate-300">
-            <span className="font-semibold uppercase tracking-[0.08em] text-slate-400">
-              Timeline Adegan
+      <div className="flex min-h-0 flex-1 flex-col pt-0.5">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+              Adegan #{String(activeSceneIndex + 1).padStart(2, '0')}
             </span>
-            <span className="font-mono text-[11px] text-indigo-300">
+            <span className="max-w-[160px] truncate text-[11px] font-medium text-slate-200">
               {activeScene?.title ?? ''}
             </span>
-            <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-slate-300">
-              t = {localTimeSec.toFixed(2)}s
+            <span className="border-l border-[#242938] pl-1.5 font-mono text-[10px] tabular-nums text-amber-300">
+              {localTimeSec.toFixed(2)}s / {duration.toFixed(2)}s
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
             {onUpdateSubtitleCues && (
               <button
                 type="button"
                 onClick={addCueAtPlayhead}
                 title="Tambah cue subtitle pada posisi playhead"
-                className="inline-flex min-h-[28px] items-center gap-1 rounded border border-indigo-500/50 bg-indigo-500/10 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-500/20"
+                className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-semibold text-indigo-200 hover:border-[#6366F1]/60 hover:bg-[#6366F1]/15 whitespace-nowrap"
               >
                 <Plus className="h-3 w-3" />
-                Tambah Cue
+                Cue
               </button>
             )}
             {onAddMarkerAtTime && (
@@ -832,55 +908,129 @@ export function TimelinePanel({
                 type="button"
                 onClick={() => onAddMarkerAtTime(localTimeSec)}
                 title="Tambah patokan waktu di playhead (M)"
-                className="inline-flex min-h-[28px] items-center gap-1 rounded border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-semibold text-amber-200 hover:border-amber-500/60 hover:bg-amber-500/15 whitespace-nowrap"
               >
                 <Flag className="h-3 w-3" />
                 Patokan
               </button>
             )}
-            {(selectedLayer || selectedTextId || selectedShapeId) && onAddKeyframeAtCurrent && (
+            {!subtitleOnly && (selectedLayer || selectedTextId || selectedShapeId) && onAddKeyframeAtCurrent && (
               <button
                 type="button"
                 onClick={onAddKeyframeAtCurrent}
-                className="inline-flex min-h-[28px] items-center gap-1 rounded border border-indigo-500/60 bg-indigo-500/15 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-500/25"
+                title="Tambah keyframe pada posisi playhead (K)"
+                className="inline-flex h-7 items-center gap-1 rounded border border-[#6366F1]/50 bg-[#6366F1]/15 px-2 text-[10px] font-semibold text-indigo-200 hover:bg-[#6366F1]/25 whitespace-nowrap"
               >
                 <Plus className="h-3 w-3" />
-                Keyframe di {localTimeSec.toFixed(1)}s
+                KF {localTimeSec.toFixed(1)}s
               </button>
             )}
-            {onToggleAutoKeyframe && (
+            {!subtitleOnly && onToggleAutoKeyframe && (
               <button
                 type="button"
                 onClick={onToggleAutoKeyframe}
                 title="Saklar auto-keyframe: saat ON, perubahan transform membuat keyframe otomatis di waktu aktif"
-                className={`inline-flex min-h-[28px] items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[10px] font-semibold transition-colors whitespace-nowrap ${
                   autoKeyframe
-                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
                 }`}
               >
                 Auto KF: {autoKeyframe ? 'ON' : 'OFF'}
               </button>
             )}
-            <div className="ml-1 flex items-center overflow-hidden rounded border border-slate-700 bg-slate-900">
+
+            {/* Standalone Narration Audio Audition */}
+            <div className="flex items-center gap-1 border-l border-[#242938] pl-1.5">
+              <audio
+                ref={mainNarrationRef}
+                src={activeScene?.audio?.src ?? undefined}
+                loop={narrationLoop}
+                preload="metadata"
+                className="hidden"
+                onPlay={() => setMainNarrationPlaying(true)}
+                onPause={() => setMainNarrationPlaying(false)}
+                onEnded={() => setMainNarrationPlaying(false)}
+              />
+              {activeScene?.audio?.src ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleMainNarration}
+                    title={mainNarrationPlaying ? 'Jeda narasi' : 'Dengarkan narasi saja untuk pasang patokan'}
+                    className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[10px] font-semibold whitespace-nowrap ${
+                      mainNarrationPlaying
+                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                        : 'border-[#242938] bg-[#181C27] text-emerald-300 hover:border-emerald-500/50'
+                    }`}
+                  >
+                    {mainNarrationPlaying ? (
+                      <Pause className="h-3 w-3" />
+                    ) : (
+                      <Volume2 className="h-3 w-3" />
+                    )}
+                    {mainNarrationPlaying ? 'Jeda VO' : 'Narasi'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={replayMainNarration}
+                    title="Putar ulang narasi dari awal"
+                    aria-label="Putar ulang narasi"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 hover:bg-[#1E2433]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNarrationLoop((v) => !v)}
+                    aria-pressed={narrationLoop}
+                    title={narrationLoop ? 'Matikan loop narasi' : 'Loop narasi'}
+                    aria-label="Loop narasi"
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded border ${
+                      narrationLoop
+                        ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                        : 'border-[#242938] bg-[#181C27] text-slate-400 hover:bg-[#1E2433]'
+                    }`}
+                  >
+                    <Repeat className="h-3 w-3" />
+                  </button>
+                  <select
+                    value={String(narrationRate)}
+                    onChange={(e) => setNarrationRate(Number(e.target.value))}
+                    title="Kecepatan narasi"
+                    aria-label="Kecepatan narasi"
+                    className="h-7 rounded border border-[#242938] bg-[#181C27] px-1.5 font-mono text-[10px] font-semibold text-slate-200 outline-none"
+                  >
+                    <option value="0.5" className="bg-[#11141C]">0.5x</option>
+                    <option value="0.75" className="bg-[#11141C]">0.75x</option>
+                    <option value="1" className="bg-[#11141C]">1x</option>
+                    <option value="1.25" className="bg-[#11141C]">1.25x</option>
+                    <option value="1.5" className="bg-[#11141C]">1.5x</option>
+                    <option value="2" className="bg-[#11141C]">2x</option>
+                  </select>
+                </>
+              ) : null}
+            </div>
+
+            <div className="ml-0.5 flex items-center overflow-hidden rounded border border-[#242938] bg-[#181C27]">
               <button
                 type="button"
                 onClick={() => zoomBy(1 / 1.2)}
                 disabled={pxPerSec <= MIN_PX_PER_SEC}
                 aria-label="Perkecil timeline"
-                className="inline-flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+                className="inline-flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-[#1E2433] disabled:opacity-30"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
-              <span className="w-14 text-center font-mono text-[10px] tabular-nums text-slate-400">
-                {Math.round(pxPerSec)} px/s
+              <span className="w-12 text-center font-mono text-[10px] tabular-nums text-slate-400">
+                {Math.round(pxPerSec)}px
               </span>
               <button
                 type="button"
                 onClick={() => zoomBy(1.2)}
                 disabled={pxPerSec >= MAX_PX_PER_SEC}
                 aria-label="Perbesar timeline"
-                className="inline-flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+                className="inline-flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-[#1E2433] disabled:opacity-30"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
@@ -889,7 +1039,7 @@ export function TimelinePanel({
                 onClick={fitToWidth}
                 disabled={viewportWidth <= 0}
                 title="Sesuaikan zoom dengan lebar timeline"
-                className="inline-flex h-7 items-center gap-1 border-l border-slate-700 px-2 text-[10px] font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+                className="inline-flex h-7 items-center gap-1 border-l border-[#242938] px-2 text-[10px] font-medium text-slate-300 hover:bg-[#1E2433] disabled:opacity-30"
               >
                 <Maximize2 className="h-3 w-3" />
                 Fit
@@ -898,166 +1048,39 @@ export function TimelinePanel({
           </div>
         </div>
 
-        {/* Transport pemutaran adegan + pemutar narasi mandiri */}
-        <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded border border-slate-800 bg-slate-900/60 px-2 py-1.5">
-          <button
-            type="button"
-            onClick={onTogglePlay}
-            title={isPlaying ? 'Jeda pemutaran adegan' : 'Putar adegan beserta narasi'}
-            className={`inline-flex min-h-[28px] items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold ${
-              isPlaying
-                ? 'border-indigo-400/60 bg-indigo-500/25 text-indigo-100'
-                : 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
-            }`}
-          >
-            {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            {isPlaying ? 'Jeda' : 'Putar'}
-          </button>
-          {onReplayScene && (
-            <button
-              type="button"
-              onClick={onReplayScene}
-              title="Putar ulang adegan dari awal"
-              className="inline-flex min-h-[28px] items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-800"
-            >
-              <RotateCcw className="h-3 w-3" /> Ulang
-            </button>
-          )}
-          <label
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300"
-            title="Mode pengulangan pemutaran"
-          >
-            <Repeat className="h-3 w-3 text-slate-400" />
-            <select
-              value={loopMode}
-              onChange={(e) => onChangeLoopMode(e.target.value as 'off' | 'scene' | 'all')}
-              className="bg-transparent text-[10px] font-semibold text-slate-200 outline-none"
-            >
-              <option value="off" className="bg-slate-900">Tanpa Loop</option>
-              <option value="scene" className="bg-slate-900">Loop Adegan</option>
-              <option value="all" className="bg-slate-900">Loop Semua</option>
-            </select>
-          </label>
-          {onChangePlaybackRate && (
-            <label
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300"
-              title="Kecepatan putar adegan"
-            >
-              <Gauge className="h-3 w-3 text-slate-400" />
-              <select
-                value={String(playbackRate)}
-                onChange={(e) => onChangePlaybackRate(Number(e.target.value))}
-                className="bg-transparent text-[10px] font-semibold text-slate-200 outline-none"
-              >
-                <option value="0.25" className="bg-slate-900">0.25x</option>
-                <option value="0.5" className="bg-slate-900">0.5x</option>
-                <option value="0.75" className="bg-slate-900">0.75x</option>
-                <option value="1" className="bg-slate-900">1x (Normal)</option>
-                <option value="1.25" className="bg-slate-900">1.25x</option>
-                <option value="1.5" className="bg-slate-900">1.5x</option>
-                <option value="2" className="bg-slate-900">2x</option>
-              </select>
-            </label>
-          )}
-          <span className="font-mono text-[10px] tabular-nums text-slate-400">
-            {localTimeSec.toFixed(2)}s / {duration.toFixed(2)}s
-          </span>
-
-          <div className="ml-auto flex flex-wrap items-center gap-1.5 border-l border-slate-700 pl-2">
-            <span className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
-              Narasi
-            </span>
-            <audio
-              ref={mainNarrationRef}
-              src={activeScene?.audio?.src ?? undefined}
-              loop={narrationLoop}
-              preload="metadata"
-              className="hidden"
-              onPlay={() => setMainNarrationPlaying(true)}
-              onPause={() => setMainNarrationPlaying(false)}
-              onEnded={() => setMainNarrationPlaying(false)}
-            />
-            {activeScene?.audio?.src ? (
-              <>
-                <button
-                  type="button"
-                  onClick={toggleMainNarration}
-                  title={mainNarrationPlaying ? 'Jeda narasi' : 'Putar narasi saja'}
-                  className={`inline-flex min-h-[28px] items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold ${
-                    mainNarrationPlaying
-                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
-                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
-                  }`}
-                >
-                  {mainNarrationPlaying ? (
-                    <Pause className="h-3 w-3" />
-                  ) : (
-                    <Volume2 className="h-3 w-3" />
-                  )}
-                  {mainNarrationPlaying ? 'Jeda Narasi' : 'Putar Narasi'}
-                </button>
-                <button
-                  type="button"
-                  onClick={replayMainNarration}
-                  title="Putar ulang narasi dari awal"
-                  aria-label="Putar ulang narasi"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNarrationLoop((v) => !v)}
-                  aria-pressed={narrationLoop}
-                  title={narrationLoop ? 'Matikan loop narasi' : 'Loop narasi'}
-                  aria-label="Loop narasi"
-                  className={`inline-flex h-7 w-7 items-center justify-center rounded border ${
-                    narrationLoop
-                      ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
-                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
-                  }`}
-                >
-                  <Repeat className="h-3 w-3" />
-                </button>
-                <select
-                  value={String(narrationRate)}
-                  onChange={(e) => setNarrationRate(Number(e.target.value))}
-                  title="Kecepatan narasi"
-                  aria-label="Kecepatan narasi"
-                  className="min-h-[28px] rounded border border-slate-700 bg-slate-900 px-1.5 text-[10px] font-semibold text-slate-200 outline-none"
-                >
-                  <option value="0.5" className="bg-slate-900">0.5x</option>
-                  <option value="0.75" className="bg-slate-900">0.75x</option>
-                  <option value="1" className="bg-slate-900">1x</option>
-                  <option value="1.25" className="bg-slate-900">1.25x</option>
-                  <option value="1.5" className="bg-slate-900">1.5x</option>
-                  <option value="2" className="bg-slate-900">2x</option>
-                </select>
-              </>
-            ) : (
-              <span className="text-[10px] text-slate-500">Belum ada audio narasi</span>
-            )}
-          </div>
-        </div>
-
-        <div ref={containerRef} className="studio-scroll flex min-h-0 flex-1 overflow-auto rounded border border-slate-800 bg-slate-950">
+        <div ref={containerRef} className="studio-scroll flex min-h-0 flex-1 overflow-auto rounded border border-[#242938] bg-[#090B10]">
           {/* Track labels */}
-          <div className="sticky left-0 z-40 w-44 shrink-0 border-r border-slate-700 bg-slate-900 shadow-[2px_0_8px_rgba(0,0,0,0.45)]">
+          <div className="sticky left-0 z-40 w-44 shrink-0 border-r border-[#242938] bg-[#11141C] shadow-[2px_0_8px_rgba(0,0,0,0.45)]">
             <div
-              className="sticky top-0 z-30 flex items-center border-b border-slate-800 bg-slate-900 px-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500"
+              className="sticky top-0 z-30 flex items-center justify-between border-b border-[#242938] bg-[#11141C] px-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500"
               style={{ height: RULER_HEIGHT }}
             >
-              Waktu
+              <span>Track</span>
+              <span className="font-mono text-slate-600">
+                {(subtitleOnly ? 0 : Math.max(1, timelineRows.length)) + (hasSceneVo ? 3 : 2)}
+              </span>
             </div>
             <div
-              className="flex items-center gap-1 border-b border-slate-800 bg-amber-500/5 px-2"
+              className="flex items-center gap-1 border-b border-[#242938] bg-amber-500/[0.04] px-2"
               style={{ height: MARKER_LANE_HEIGHT }}
             >
               <Flag className="h-3 w-3 shrink-0 text-amber-400" />
               <span className="truncate text-[10px] font-semibold text-amber-200/90">Patokan</span>
-              <span className="ml-auto text-[9px] text-slate-500">{markers.length}</span>
+              <span className="ml-auto font-mono text-[9px] tabular-nums text-slate-500">{markers.length}</span>
             </div>
-            {timelineRows.length === 0 ? (
+            {hasSceneVo && (
+              <div
+                className="flex items-center gap-1.5 border-b border-[#242938] bg-emerald-500/[0.04] px-2"
+                style={{ height: VO_TRACK_HEIGHT }}
+              >
+                <Volume2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                <span className="truncate text-[10px] font-semibold text-emerald-200">Narasi VO</span>
+                <span className="ml-auto font-mono text-[9px] uppercase text-emerald-400/80">
+                  {activeScene?.audio?.sourceType === 'tts' ? 'TTS' : 'VO'}
+                </span>
+              </div>
+            )}
+            {!subtitleOnly && (timelineRows.length === 0 ? (
               <div
                 className="flex flex-col justify-center border-b border-slate-800 px-2"
                 style={{ height: LAYER_TRACK_HEIGHT }}
@@ -1215,13 +1238,13 @@ export function TimelinePanel({
                     </div>
                   );
               })
-            )}
+            ))}
             <div
               className="flex flex-col justify-center px-2"
-              style={{ height: SUBTITLE_TRACK_HEIGHT }}
+              style={{ height: subtitleRowHeight }}
             >
               <span className="text-[10px] font-semibold text-slate-300">Subtitle</span>
-              <span className="truncate text-[9px] text-slate-500">
+              <span className="truncate font-mono text-[9px] tabular-nums text-slate-500">
                 {cues.length} cue
               </span>
             </div>
@@ -1368,8 +1391,46 @@ export function TimelinePanel({
                 ))}
               </div>
 
+              {/* Visual VO / Narasi Utama track */}
+              {hasSceneVo && (
+                <div
+                  onPointerDown={beginScrub}
+                  className="relative cursor-ew-resize border-b border-[#242938] bg-emerald-500/[0.03]"
+                  style={{ height: VO_TRACK_HEIGHT }}
+                  title={`Narasi utama · ${voDurationSec.toFixed(2)}s`}
+                >
+                  {rulerLine}
+                  <div
+                    style={{
+                      left: 0,
+                      width: `${Math.max(18, voDurationSec * pxPerSec)}px`,
+                    }}
+                    className="absolute bottom-1 top-1 flex items-center gap-1.5 overflow-hidden rounded border border-emerald-500/40 bg-emerald-500/20 px-2"
+                  >
+                    <span className="shrink-0 font-mono text-[9px] font-semibold text-emerald-200">
+                      {voDurationSec.toFixed(1)}s
+                    </span>
+                    <div
+                      aria-hidden="true"
+                      className="flex h-3.5 flex-1 items-center gap-[2px] overflow-hidden opacity-60"
+                    >
+                      {Array.from({ length: 48 }).map((_, idx) => {
+                        const hPct = 28 + (((idx * 37 + 13) % 10) * 7);
+                        return (
+                          <span
+                            key={idx}
+                            className="w-[2px] shrink-0 rounded-full bg-emerald-300"
+                            style={{ height: `${hPct}%` }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Object keyframe tracks */}
-              {timelineRows.length === 0 ? (
+              {!subtitleOnly && (timelineRows.length === 0 ? (
                 <div
                   className="relative cursor-ew-resize border-b border-slate-800 bg-slate-950/70"
                   style={{ height: LAYER_TRACK_HEIGHT }}
@@ -1634,7 +1695,7 @@ export function TimelinePanel({
                     </div>
                   );
                 })
-              )}
+              ))}
 
               {/* Subtitle cue track */}
               <div
@@ -1647,7 +1708,7 @@ export function TimelinePanel({
                   );
                 }}
                 className="relative cursor-ew-resize bg-slate-950/70"
-                style={{ height: SUBTITLE_TRACK_HEIGHT }}
+                style={{ height: subtitleRowHeight }}
                 title="Klik untuk pindah waktu · klik blok cue untuk membuka popup edit · geser blok untuk memindahkan · tarik tepi untuk durasi · klik dua kali untuk cue baru"
               >
                 {rulerLine}
@@ -1752,23 +1813,32 @@ export function TimelinePanel({
                 className="pointer-events-none absolute top-0 bottom-0 z-30"
                 style={{ left: `${clamp(localTimeSec, 0, duration) * pxPerSec}px` }}
               >
-                <div className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-indigo-400" />
-                <div className="absolute top-2.5 bottom-0 left-1/2 w-px -translate-x-1/2 bg-indigo-400" />
+                <div className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 rotate-45 bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)]" />
+                <div className="absolute top-2.5 bottom-0 left-1/2 w-px -translate-x-1/2 bg-amber-400" />
               </div>
             </div>
           </div>
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
-          <span>
-            Klik/geser penggaris untuk playhead · tarik diamond untuk waktu objek ·{' '}
-            <strong className="font-semibold text-slate-300">klik blok cue untuk popup edit</strong>{' '}
-            (tambah/hapus di dalamnya) · tarik blok atau tepinya untuk timing · tahan{' '}
-            <kbd className="rounded border border-slate-700 px-1">Alt</kbd> untuk snap 0.01s · tekan{' '}
-            <kbd className="rounded border border-slate-700 px-1">M</kbd> untuk menambah patokan di playhead.
-          </span>
+          {subtitleOnly ? (
+            <span>
+              Klik/geser penggaris untuk playhead ·{' '}
+              <strong className="font-semibold text-slate-300">klik blok cue untuk mengedit teks &amp; waktu</strong>{' '}
+              · klik dua kali di jalur Subtitle untuk cue baru · tarik blok atau tepinya untuk mengatur durasi · tekan{' '}
+              <kbd className="rounded border border-slate-700 px-1">M</kbd> untuk patokan VO.
+            </span>
+          ) : (
+            <span>
+              Klik/geser penggaris untuk playhead · tarik diamond untuk waktu objek ·{' '}
+              <strong className="font-semibold text-slate-300">klik blok cue untuk popup edit</strong>{' '}
+              (tambah/hapus di dalamnya) · tarik blok atau tepinya untuk timing · tahan{' '}
+              <kbd className="rounded border border-slate-700 px-1">Alt</kbd> untuk snap 0.01s · tekan{' '}
+              <kbd className="rounded border border-slate-700 px-1">M</kbd> untuk menambah patokan di playhead.
+            </span>
+          )}
           <div className="flex items-center gap-2">
-            {(() => {
+            {!subtitleOnly && (() => {
               const selectedTrack = trackObjects.find(
                 (o) =>
                   (o.type === 'layer' && selectedLayer?.id === o.id) ||
@@ -1838,7 +1908,7 @@ export function TimelinePanel({
               role="dialog"
               aria-modal="true"
               aria-label="Edit patokan waktu"
-              className="w-full max-w-xs rounded-lg border border-slate-700 bg-[#1E293B] p-4 text-slate-100 shadow-2xl"
+              className="w-full max-w-xs rounded-lg border border-[#242938] bg-[#11141C] p-4 text-slate-100 shadow-2xl"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
@@ -1976,7 +2046,7 @@ export function TimelinePanel({
             aria-label={
               cueEditor.mode === 'new' ? 'Tambah cue subtitle' : 'Edit cue subtitle'
             }
-            className="studio-scroll my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-lg border border-slate-700 bg-[#1E293B] p-4 text-slate-100 shadow-2xl sm:max-h-[calc(100dvh-2rem)]"
+            className="studio-scroll my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-lg border border-[#242938] bg-[#11141C] p-4 text-slate-100 shadow-2xl sm:max-h-[calc(100dvh-2rem)]"
           >
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>

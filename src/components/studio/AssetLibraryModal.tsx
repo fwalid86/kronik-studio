@@ -144,10 +144,10 @@ export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded border border-slate-700 bg-[#1E293B] p-6 text-slate-100 shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[#242938] bg-[#11141C] p-6 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="mb-4 flex items-center justify-between border-b border-[#242938] pb-3">
           <div>
             <h2 className="font-serif text-xl font-semibold">Pustaka Aset</h2>
             <p className="mt-0.5 text-xs text-slate-400">
@@ -157,7 +157,7 @@ export function AssetLibraryModal({ isOpen, onClose, onInsert }: Props) {
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+            className="inline-flex h-8 w-8 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 hover:bg-slate-800"
             aria-label="Tutup"
           >
             <X className="h-4 w-4" />

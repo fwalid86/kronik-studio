@@ -12,6 +12,10 @@ import {
 } from '../../utils/studioApi';
 import { buildProjectTimeline } from '../../utils/gaplessAudioScheduler';
 import { renderSceneFramePng } from '../../utils/clientSnapshot';
+import {
+  analyzeProjectReadiness,
+  hasBlockingReadinessIssues,
+} from '../../utils/projectReview';
 
 interface RenderModalProps {
   isOpen: boolean;
@@ -163,39 +167,9 @@ export function RenderModal({
       ].filter(([, ms]) => typeof ms === 'number' && ms > 0)
     : [];
 
-  const checklistIssues: string[] = [];
-  if (project.scenes.length === 0) checklistIssues.push('Proyek belum memiliki adegan.');
-  const hasAnyAudio =
-    project.audioSettings.narrationMode === 'master-vo'
-      ? Boolean(project.audioSettings.masterVoSrc)
-      : project.scenes.some((sc) => Boolean(sc.audio?.src)) || Boolean(project.audioSettings.bgmSrc);
-  if (!hasAnyAudio) {
-    checklistIssues.push('Belum ada audio. Hasil render wajib memiliki suara (buat TTS, unggah VO, atau BGM).');
-  }
-  project.scenes.forEach((sc, idx) => {
-    if (!sc.narrationText?.trim()) checklistIssues.push(`Adegan ${idx + 1}: narasi kosong.`);
-    if (!sc.audio?.src) checklistIssues.push(`Adegan ${idx + 1}: audio/TTS belum dibuat.`);
-    if (sc.subtitle?.enabled && sc.subtitle.text?.trim()) {
-      if (sc.subtitle.timelineMode === 'manual' && (!sc.subtitle.cues || sc.subtitle.cues.length === 0)) {
-        checklistIssues.push(`Adegan ${idx + 1}: mode subtitle manual tetapi cue kosong.`);
-      }
-    }
-    if (!sc.layers.some((layer) => layer.visible && layer.imageSrc)) {
-      checklistIssues.push(`Adegan ${idx + 1}: belum ada gambar/layer yang terlihat.`);
-    }
-    if (sc.durationSec <= 0) checklistIssues.push(`Adegan ${idx + 1}: durasi 0 detik.`);
-  });
-  if (project.audioSettings.bgmSrc && (project.audioSettings.bgmVolume ?? 1) <= 0) {
-    checklistIssues.push('Volume BGM diset 0 (tidak akan terdengar).');
-  }
-
-  const hasBlockingIssues = checklistIssues.some(
-    (issue) =>
-      issue.includes('audio/TTS belum dibuat') ||
-      issue.includes('narasi kosong') ||
-      issue.includes('durasi 0 detik') ||
-      issue.includes('Belum ada audio')
-  );
+  const reviewIssues = analyzeProjectReadiness(project);
+  const checklistIssues = reviewIssues.map((issue) => issue.message);
+  const hasBlockingIssues = hasBlockingReadinessIssues(reviewIssues);
 
   return (
     <div
@@ -206,10 +180,10 @@ export function RenderModal({
       onClick={onClose}
     >
       <div
-        className="my-4 max-h-[calc(100vh-2rem)] w-full max-w-xl overflow-y-auto rounded border border-slate-700 bg-[#1E293B] p-6 text-slate-100 shadow-2xl"
+        className="my-4 max-h-[calc(100vh-2rem)] w-full max-w-xl overflow-y-auto rounded-lg border border-[#242938] bg-[#11141C] p-6 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-5 flex items-center justify-between border-b border-slate-800 pb-4">
+        <div className="mb-5 flex items-center justify-between border-b border-[#242938] pb-4">
           <div>
             <h2 className="font-serif text-2xl font-semibold text-slate-100">
               Render Video Komik (Node.js + FFmpeg)
@@ -223,14 +197,14 @@ export function RenderModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup jendela render"
-            className="inline-flex h-9 w-9 items-center justify-center rounded border border-slate-700 text-slate-300 hover:bg-slate-800"
+            className="inline-flex h-9 w-9 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Project summary */}
-        <dl className="mb-5 grid grid-cols-3 gap-3 rounded border border-slate-800 bg-slate-950/70 p-3 text-xs">
+        <dl className="mb-5 grid grid-cols-3 gap-3 rounded border border-[#242938] bg-[#181C27] p-3 text-xs">
           <div>
             <dt className="text-slate-400">Format Rasio</dt>
             <dd className="mt-0.5 font-mono font-semibold text-slate-100">
