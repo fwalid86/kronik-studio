@@ -107,7 +107,11 @@ export function applyVisualToScene(
         imageSrc: url,
         mediaType,
         visible: true,
-        fitMode: isShotPlaceholderSrc(l.imageSrc) ? ('cover' as const) : l.fitMode,
+        fitMode: isShotPlaceholderSrc(l.imageSrc)
+          ? l.layerRole === 'object' || l.id.startsWith('layer-obj-')
+            ? ('contain' as const)
+            : ('cover' as const)
+          : l.fitMode,
         ...(shot && l.visibleFromSec == null
           ? { visibleFromSec: Math.round(shot.startSec * 100) / 100 }
           : {}),

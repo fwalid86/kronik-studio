@@ -1705,6 +1705,328 @@ export function chunkWords(words: string[], maxWords: number): string[][] {
   return chunks;
 }
 
+export function prefersRealPhotoForVisual(params: {
+  visualType?: string | null;
+  projectStyle?: string | null;
+}): boolean {
+  const vt = cleanText(params.visualType).toLowerCase();
+  const st = cleanText(params.projectStyle).toLowerCase();
+  if (isRealPhotoVisualType(vt)) return true;
+  if (
+    vt.includes('illustration') ||
+    vt.includes('ilustrasi') ||
+    vt.includes('reconstruction') ||
+    vt.includes('rekonstruksi') ||
+    vt.includes('infographic') ||
+    vt.includes('infografik') ||
+    vt.includes('diagram') ||
+    vt.includes('comic') ||
+    vt.includes('komik') ||
+    vt.includes('cartoon') ||
+    vt.includes('anime') ||
+    vt.includes('animated_map') ||
+    vt.includes('painting')
+  ) {
+    return false;
+  }
+  if (/(komik|comic|cartoon|kartun|anime|manga|fantasi|fantasy|gouache|watercolor)/i.test(st)) {
+    return false;
+  }
+  // Untuk dokumenter, berita, investigasi, kronologi, sejarah nyata, edukasi, atau topik umum:
+  // utamakan foto/dokumen nyata terlebih dahulu agar visual realistis.
+  return true;
+}
+
+export function sanitizeTextOverlayGeometry(params: {
+  xPct?: number;
+  yPct?: number;
+  widthPct?: number;
+  fontSize?: number;
+  aspectRatio: '9:16' | '16:9';
+  text?: string;
+}): { xPct: number; yPct: number; widthPct: number; fontSize: number } {
+  const isPortrait = params.aspectRatio !== '16:9';
+  const rawW = typeof params.widthPct === 'number' && Number.isFinite(params.widthPct)
+    ? params.widthPct
+    : isPortrait
+      ? 78
+      : 54;
+  const textLen = cleanText(params.text).length;
+  const minW = textLen > 24 ? (isPortrait ? 58 : 40) : isPortrait ? 36 : 24;
+  const maxW = isPortrait ? 86 : 74;
+  const widthPct = round2(clamp(rawW, minW, maxW));
+
+  const rawFont = typeof params.fontSize === 'number' && Number.isFinite(params.fontSize)
+    ? params.fontSize
+    : isPortrait
+      ? 24
+      : 26;
+  // TITLE_FONT_SCALE = 2: fontSize 24 => 48px di kanvas 1080p. Jaga agar tidak raksasa/terpotong.
+  const fontSize = Math.round(clamp(rawFont, 16, isPortrait ? 34 : 38));
+
+  const halfW = widthPct / 2;
+  const minX = Math.min(48, Math.max(8, halfW + 4));
+  const maxX = Math.max(52, Math.min(92, 96 - halfW));
+  const rawX = typeof params.xPct === 'number' && Number.isFinite(params.xPct) ? params.xPct : 50;
+  const xPct = round2(clamp(rawX, minX, maxX));
+
+  const rawY = typeof params.yPct === 'number' && Number.isFinite(params.yPct) ? params.yPct : 20;
+  // Hindari zona subtitle di bagian bawah frame (yPct ~ 74..96) & margin atas (< 11)
+  const yPct = round2(rawY > 68 ? (isPortrait ? 65 : 67) : clamp(rawY, 12, 68));
+
+  return { xPct, yPct, widthPct, fontSize };
+}
+
+export function sanitizeShapeGeometry(params: {
+  shape: SceneShapeKind;
+  xPct?: number;
+  yPct?: number;
+  widthPct?: number;
+  heightPct?: number;
+  scale?: number;
+  aspectRatio: '9:16' | '16:9';
+}): { xPct: number; yPct: number; widthPct: number; heightPct: number; scale: number } {
+  const isPortrait = params.aspectRatio !== '16:9';
+  const rawScale = typeof params.scale === 'number' && Number.isFinite(params.scale) ? params.scale : 1;
+  const scale = round2(clamp(rawScale, 0.2, 2.5));
+
+  if (params.shape === 'line') {
+    const widthPct = round2(
+      clamp(typeof params.widthPct === 'number' && Number.isFinite(params.widthPct) ? params.widthPct : isPortrait ? 62 : 44, 14, 84)
+    );
+    const heightPct = round2(
+      clamp(typeof params.heightPct === 'number' && Number.isFinite(params.heightPct) ? params.heightPct : 1.5, 0.4, 3)
+    );
+    const halfW = (widthPct * Math.min(scale, 1.4)) / 2;
+    const minX = Math.min(48, Math.max(6, halfW + 4));
+    const maxX = Math.max(52, Math.min(94, 96 - halfW));
+    const xPct = round2(clamp(typeof params.xPct === 'number' ? params.xPct : 50, minX, maxX));
+    const rawY = typeof params.yPct === 'number' ? params.yPct : 32;
+    const yPct = round2(rawY > 71 ? (isPortrait ? 68 : 70) : clamp(rawY, 8, 71));
+    return { xPct, yPct, widthPct, heightPct, scale };
+  }
+
+  let widthPct = clamp(
+    typeof params.widthPct === 'number' && Number.isFinite(params.widthPct)
+      ? params.widthPct
+      : isPortrait
+        ? 44
+        : 28,
+    10,
+    isPortrait ? 84 : 70
+  );
+  let heightPct = clamp(
+    typeof params.heightPct === 'number' && Number.isFinite(params.heightPct)
+      ? params.heightPct
+      : isPortrait
+        ? 22
+        : 30,
+    6,
+    isPortrait ? 52 : 64
+  );
+
+  // Jika AI menulis lingkaran (ellipse) dengan persen lebar & tinggi yang sama, koreksi agar tidak lonjong
+  if (params.shape === 'ellipse' && Math.abs(widthPct - heightPct) <= 3) {
+    heightPct = isPortrait
+      ? clamp(widthPct * (9 / 16), 6, 48)
+      : clamp(widthPct * (16 / 9), 10, 62);
+  }
+
+  widthPct = round2(widthPct);
+  heightPct = round2(heightPct);
+
+  const halfW = (widthPct * Math.min(scale, 1.3)) / 2;
+  const minX = Math.min(48, Math.max(6, halfW + 4));
+  const maxX = Math.max(52, Math.min(94, 96 - halfW));
+  const xPct = round2(clamp(typeof params.xPct === 'number' ? params.xPct : 50, minX, maxX));
+
+  const halfH = (heightPct * Math.min(scale, 1.3)) / 2;
+  const minY = Math.min(45, Math.max(8, halfH + 6));
+  const maxY = Math.max(46, Math.min(68, 72 - halfH));
+  const rawY = typeof params.yPct === 'number' ? params.yPct : 44;
+  const yPct = round2(rawY > 70 ? maxY : clamp(rawY, minY, maxY));
+
+  return { xPct, yPct, widthPct, heightPct, scale };
+}
+
+export function sanitizeLayerGeometry(params: {
+  x?: number;
+  y?: number;
+  scale?: number;
+  layerRole: 'background' | 'object';
+  fitMode: 'cover' | 'contain';
+  aspectRatio: '9:16' | '16:9';
+}): { x: number; y: number; scale: number } {
+  const isBg = params.layerRole === 'background' || params.fitMode === 'cover';
+  if (isBg) {
+    return {
+      x: round2(clamp(typeof params.x === 'number' && Number.isFinite(params.x) ? params.x : 50, 35, 65)),
+      y: round2(clamp(typeof params.y === 'number' && Number.isFinite(params.y) ? params.y : 50, 35, 65)),
+      scale: round2(clamp(typeof params.scale === 'number' && Number.isFinite(params.scale) ? params.scale : 1, 0.85, 2.2)),
+    };
+  }
+  const isPortrait = params.aspectRatio !== '16:9';
+  const defaultObjScale = isPortrait ? 0.58 : 0.48;
+  const rawScale = typeof params.scale === 'number' && Number.isFinite(params.scale) ? params.scale : defaultObjScale;
+  // Layer object memiliki kotak dasar 78%: skala 1 hampir memenuhi layar, jadi clamp ke rentang wajar
+  const normalizedScale = rawScale >= 0.95 ? defaultObjScale : clamp(rawScale, 0.25, 0.85);
+  return {
+    x: round2(clamp(typeof params.x === 'number' && Number.isFinite(params.x) ? params.x : 50, 18, 82)),
+    y: round2(clamp(typeof params.y === 'number' && Number.isFinite(params.y) ? params.y : 42, 16, 66)),
+    scale: round2(normalizedScale),
+  };
+}
+
+export function normalizeAnchoredKeyframes(params: {
+  rawKfs: unknown;
+  idPrefix: string;
+  fallback: { x: number; y: number; scale: number; rotation: number; opacity: number };
+  windowFromSec: number;
+  windowToSec: number | null;
+  sceneDurationSec: number;
+  clampMode?: 'background' | 'object' | 'text' | 'shape' | 'none';
+  aspectRatio?: '9:16' | '16:9';
+}): LayerKeyframe[] {
+  const { rawKfs, idPrefix, fallback } = params;
+  if (!Array.isArray(rawKfs) || rawKfs.length === 0) return [];
+
+  const sceneDur = Math.max(0.5, params.sceneDurationSec || 7);
+  const fromSec = round2(Math.max(0, Math.min(sceneDur - 0.1, params.windowFromSec || 0)));
+  const toSec = round2(
+    typeof params.windowToSec === 'number' && Number.isFinite(params.windowToSec)
+      ? Math.max(fromSec + 0.12, Math.min(sceneDur, params.windowToSec))
+      : sceneDur
+  );
+  const spanSec = Math.max(0.12, toSec - fromSec);
+
+  const parsedTimes = rawKfs.map((k: any, ki: number) => {
+    const t = typeof k?.time === 'number' && Number.isFinite(k.time) ? Math.max(0, k.time) : ki * 0.4;
+    return t;
+  });
+  const minRaw = Math.min(...parsedTimes);
+  const maxRaw = Math.max(...parsedTimes);
+
+  // Deteksi apakah AI menulis keyframe dalam waktu relatif (0..durasiShot) meski objek baru muncul di fromSec > 0
+  const looksRelativeToZero = fromSec > 0.15 && minRaw < fromSec - 0.1 && maxRaw <= spanSec + 0.5;
+  const isPortrait = params.aspectRatio !== '16:9';
+
+  const mapped: LayerKeyframe[] = rawKfs.map((k: any, ki: number) => {
+    const rawT = parsedTimes[ki];
+    let t = looksRelativeToZero ? fromSec + rawT : rawT;
+    t = round2(clamp(t, fromSec, toSec));
+
+    let x = typeof k?.x === 'number' && Number.isFinite(k.x) ? k.x : fallback.x;
+    let y = typeof k?.y === 'number' && Number.isFinite(k.y) ? k.y : fallback.y;
+    let scale = typeof k?.scale === 'number' && Number.isFinite(k.scale) ? clamp(k.scale, 0, 10) : fallback.scale;
+
+    if (params.clampMode === 'text') {
+      x = round2(clamp(x, 10, 90));
+      y = round2(y > 68 ? (isPortrait ? 65 : 67) : clamp(y, 10, 68));
+      scale = round2(clamp(scale, 0, 2.2));
+    } else if (params.clampMode === 'shape') {
+      x = round2(clamp(x, 6, 94));
+      y = round2(y > 71 ? (isPortrait ? 68 : 70) : clamp(y, 8, 71));
+      scale = round2(clamp(scale, 0, 3));
+    } else if (params.clampMode === 'object') {
+      x = round2(clamp(x, 10, 90));
+      y = round2(clamp(y, 12, 72));
+      if (scale > 0.95) scale = round2(fallback.scale);
+    } else if (params.clampMode === 'background') {
+      x = round2(clamp(x, 30, 70));
+      y = round2(clamp(y, 30, 70));
+      scale = round2(clamp(scale, 0.75, 2.5));
+    }
+
+    const easingRaw = cleanText(k?.easing);
+    const easing: KeyframeEasing =
+      easingRaw === 'linear' ||
+      easingRaw === 'easeInOut' ||
+      easingRaw === 'easeOut' ||
+      easingRaw === 'easeIn' ||
+      easingRaw === 'bezier'
+        ? easingRaw
+        : 'easeInOut';
+
+    return {
+      id: `${idPrefix}-kf-${ki}-${Date.now()}`,
+      time: t,
+      x,
+      y,
+      scale,
+      ...(typeof k?.scaleX === 'number' ? { scaleX: clamp(k.scaleX, 0, 10) } : {}),
+      ...(typeof k?.scaleY === 'number' ? { scaleY: clamp(k.scaleY, 0, 10) } : {}),
+      rotation: typeof k?.rotation === 'number' && Number.isFinite(k.rotation) ? clamp(k.rotation, -360, 360) : fallback.rotation,
+      opacity: typeof k?.opacity === 'number' && Number.isFinite(k.opacity) ? clamp(k.opacity, 0, 1) : fallback.opacity,
+      easing,
+      ...(typeof k?.animation === 'string' ? { animation: k.animation as LayerKeyframe['animation'] } : {}),
+    };
+  });
+
+  mapped.sort((a, b) => a.time - b.time);
+
+  // Deduplikasi timestamp identik sambil menjaga keyframe awal & akhir
+  const deduped: LayerKeyframe[] = [];
+  for (const kf of mapped) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && Math.abs(prev.time - kf.time) < 0.03) {
+      deduped[deduped.length - 1] = { ...kf, time: prev.time };
+    } else {
+      deduped.push(kf);
+    }
+  }
+  return deduped;
+}
+
+export function buildAnchoredEntranceKeyframes(params: {
+  idPrefix: string;
+  x: number;
+  y: number;
+  scale: number;
+  rotation?: number;
+  fromSec: number;
+  toSec: number | null;
+  sceneDurationSec: number;
+  style?: 'pop' | 'slide-up' | 'fade-scale';
+}): LayerKeyframe[] {
+  const sceneDur = Math.max(0.5, params.sceneDurationSec || 7);
+  const fromSec = round2(Math.max(0, Math.min(sceneDur - 0.15, params.fromSec || 0)));
+  const toSec = round2(
+    typeof params.toSec === 'number' && Number.isFinite(params.toSec)
+      ? Math.max(fromSec + 0.15, Math.min(sceneDur, params.toSec))
+      : sceneDur
+  );
+  const settleTime = round2(Math.min(toSec, fromSec + Math.min(0.35, Math.max(0.14, (toSec - fromSec) * 0.3))));
+  const rot = params.rotation ?? 0;
+  const style = params.style ?? 'pop';
+  return [
+    {
+      id: `${params.idPrefix}-kf-0`,
+      time: fromSec,
+      x: params.x,
+      y: style === 'slide-up' ? round2(clamp(params.y + 4, 10, 70)) : params.y,
+      scale: style === 'pop' ? round2(Math.max(0.7, params.scale * 0.78)) : round2(Math.max(0.88, params.scale * 0.92)),
+      rotation: rot,
+      opacity: 0,
+      easing: 'easeOut',
+    },
+    {
+      id: `${params.idPrefix}-kf-1`,
+      time: settleTime,
+      x: params.x,
+      y: params.y,
+      scale: params.scale,
+      rotation: rot,
+      opacity: 1,
+      easing: 'easeInOut',
+    },
+  ];
+}
+
+export function pickDefaultShotMotionPreset(shotIndex: number): LayerMotionPreset {
+  const presets: LayerMotionPreset[] = ['ken-zoom-in', 'pan-right', 'ken-zoom-out', 'pan-left'];
+  return presets[Math.abs(shotIndex) % presets.length];
+}
+
 function cleanText(value: unknown): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 }

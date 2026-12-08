@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -11,20 +11,22 @@ import {
   Loader2,
   Mic,
   Music,
+  Pause,
   PenLine,
   Play,
+  RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Square,
 } from 'lucide-react';
 import type { AspectRatioMode, ProviderStatus } from '../../shared/comicTypes';
 
 export type QuickPipelineStageId =
   | 'narration'
-  | 'animation'
   | 'voiceover'
   | 'subtitle'
-  | 'audio'
-  | 'render';
+  | 'animation'
+  | 'audio';
 
 export type QuickStageStatus = 'pending' | 'running' | 'done' | 'error' | 'cancelled';
 
@@ -36,6 +38,9 @@ export interface QuickPipelineStageState {
   status: QuickStageStatus;
   percent: number;
   detail: string;
+  activity?: string;
+  progressLabel?: string;
+  elapsedSec?: number;
 }
 
 export interface QuickCreateConfig {
@@ -43,8 +48,16 @@ export interface QuickCreateConfig {
   style: string;
   aspectRatio: AspectRatioMode;
   sceneCount: number;
-  format: 'mp4' | 'webm';
-  quality: 'standard' | 'hd';
+}
+
+export interface QuickPreviewStats {
+  sceneCount: number;
+  shotCount: number;
+  visualReadyCount: number;
+  visualTotalCount: number;
+  ttsReadyCount: number;
+  ttsTotalCount: number;
+  hasBgm: boolean;
 }
 
 interface QuickCreatePaneProps {
@@ -55,11 +68,30 @@ interface QuickCreatePaneProps {
   elapsedSec: number;
   errorMessage: string | null;
   createdProjectTitle: string | null;
+  previewReady: boolean;
+  previewStats: QuickPreviewStats | null;
+  previewStageNode: ReactNode;
+  previewAspectRatio: AspectRatioMode;
+  isPlaying: boolean;
+  globalTimeSec: number;
+  totalDurationSec: number;
+  sceneLabels: Array<{ index: number; title: string; startSec: number }>;
+  activeSceneIndex: number;
+  repairingMissing: boolean;
+  renderRunning: boolean;
+  renderProgress: number;
+  renderMessage: string | null;
+  renderEtaSec: number | null;
   resultVideoUrl: string | null;
-  resultAspectRatio: AspectRatioMode;
   resultFormat: 'mp4' | 'webm';
   onStartPipeline: (config: QuickCreateConfig) => void;
   onCancelPipeline: () => void;
+  onTogglePlay: () => void;
+  onSeekGlobal: (sec: number) => void;
+  onSelectScene: (index: number) => void;
+  onRepairMissing: () => void;
+  onStartManualRender: (format: 'mp4' | 'webm', quality: 'standard' | 'hd') => void;
+  onCancelManualRender: () => void;
   onOpenInStudio: () => void;
   onDownloadSrt: () => void;
 }
@@ -75,17 +107,20 @@ const STYLE_OPTIONS = [
 const TOPIC_EXAMPLES = [
   {
     label: 'Investigatif',
-    topic: 'Kronologi lengkap kasus pencurian lukisan Mona Lisa tahun 1911 beserta fakta dan rute penyelundupannya',
+    topic:
+      'Kronologi lengkap kasus pencurian lukisan Mona Lisa tahun 1911 beserta fakta dan rute penyelundupannya',
     style: 'investigatif',
   },
   {
     label: 'Sejarah',
-    topic: 'Bagaimana pala dari Kepulauan Banda memicu perebutan kekuasaan dunia pada abad ke-17',
+    topic:
+      'Bagaimana pala dari Kepulauan Banda memicu perebutan kekuasaan dunia pada abad ke-17',
     style: 'sejarah',
   },
   {
     label: 'Edukasi Data',
-    topic: 'Mengapa palung Mariana lebih dalam dari tinggi Gunung Everest dan fakta ekstrem di dasarnya',
+    topic:
+      'Mengapa palung Mariana lebih dalam dari tinggi Gunung Everest dan fakta ekstrem di dasarnya',
     style: 'edukasi',
   },
 ];
@@ -97,20 +132,25 @@ function formatDurationClock(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
+function formatPreciseClock(sec: number): string {
+  const safe = Math.max(0, sec);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')}`;
+}
+
 function StageIcon({ id }: { id: QuickPipelineStageId }) {
   switch (id) {
     case 'narration':
       return <PenLine className="h-4 w-4" />;
-    case 'animation':
-      return <Clapperboard className="h-4 w-4" />;
     case 'voiceover':
       return <Mic className="h-4 w-4" />;
     case 'subtitle':
       return <Captions className="h-4 w-4" />;
+    case 'animation':
+      return <Clapperboard className="h-4 w-4" />;
     case 'audio':
       return <Music className="h-4 w-4" />;
-    case 'render':
-      return <Film className="h-4 w-4" />;
   }
 }
 
@@ -137,11 +177,30 @@ export function QuickCreatePane({
   elapsedSec,
   errorMessage,
   createdProjectTitle,
+  previewReady,
+  previewStats,
+  previewStageNode,
+  previewAspectRatio,
+  isPlaying,
+  globalTimeSec,
+  totalDurationSec,
+  sceneLabels,
+  activeSceneIndex,
+  repairingMissing,
+  renderRunning,
+  renderProgress,
+  renderMessage,
+  renderEtaSec,
   resultVideoUrl,
-  resultAspectRatio,
   resultFormat,
   onStartPipeline,
   onCancelPipeline,
+  onTogglePlay,
+  onSeekGlobal,
+  onSelectScene,
+  onRepairMissing,
+  onStartManualRender,
+  onCancelManualRender,
   onOpenInStudio,
   onDownloadSrt,
 }: QuickCreatePaneProps) {
@@ -149,50 +208,63 @@ export function QuickCreatePane({
   const [style, setStyle] = useState('');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('9:16');
   const [sceneCount, setSceneCount] = useState(4);
-  const [format, setFormat] = useState<'mp4' | 'webm'>('mp4');
-  const [quality, setQuality] = useState<'standard' | 'hd'>('standard');
   const [showOptions, setShowOptions] = useState(false);
 
-  const hasStarted =
-    running || stages.some((st) => st.status !== 'pending') || Boolean(resultVideoUrl);
+  const [renderFormat, setRenderFormat] = useState<'mp4' | 'webm'>('mp4');
+  const [renderQuality, setRenderQuality] = useState<'standard' | 'hd'>('standard');
+  const [previewTab, setPreviewTab] = useState<'live' | 'rendered'>('live');
 
-  const canSubmit = topic.trim().length >= 3 && !running;
+  const hasStarted =
+    running || stages.some((st) => st.status !== 'pending') || previewReady || Boolean(resultVideoUrl);
+
+  const canSubmit = topic.trim().length >= 3 && !running && !renderRunning && !repairingMissing;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
+    setPreviewTab('live');
     onStartPipeline({
       topic: topic.trim(),
       style,
       aspectRatio,
       sceneCount,
-      format,
-      quality,
     });
   };
 
   const activeStage = stages.find((st) => st.status === 'running');
   const aiConfigured = providers?.aiWriterConfigured ?? true;
 
+  const missingVisuals = previewStats
+    ? Math.max(0, previewStats.visualTotalCount - previewStats.visualReadyCount)
+    : 0;
+  const missingTts = previewStats
+    ? Math.max(0, previewStats.ttsTotalCount - previewStats.ttsReadyCount)
+    : 0;
+  const hasPartialMissing = missingVisuals > 0 || missingTts > 0;
+
+  const showRenderedPlayer = Boolean(resultVideoUrl) && previewTab === 'rendered';
+
   return (
     <div className="studio-scroll flex-1 overflow-y-auto bg-[#090B10] px-4 py-6 sm:px-8 lg:py-8">
-      <div className="mx-auto max-w-[1280px]">
+      <div className="mx-auto max-w-[1320px]">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
-          {/* Left Column: Simple 1-Click Topic Form */}
+          {/* Left Column: Simple Topic Form */}
           <section
-            aria-label="Buat video otomatis dari topik"
+            aria-label="Buat preview video otomatis dari topik"
             className="rounded-xl border border-[#242938] bg-[#11141C] p-6 sm:p-7 lg:col-span-5"
           >
             <div className="space-y-2">
-              <p className="text-xs font-medium text-indigo-300">Mode Simpel · Otomatisasi Penuh</p>
+              <p className="text-xs font-medium text-indigo-300">
+                Mode Simpel · Otomatis hingga Preview
+              </p>
               <h1
                 style={{ textWrap: 'balance' }}
                 className="font-serif text-3xl font-semibold tracking-tight text-slate-50 sm:text-[34px] sm:leading-[1.12]"
               >
-                Satu Topik, Jadi Video Utuh.
+                Satu Topik, Siap Dipreview.
               </h1>
               <p className="text-sm leading-relaxed text-slate-400">
-                Masukkan topik cerita atau investigasi yang ingin dibuat. Sistem akan menulis narasi, menyusun animasi dan visual, mengisi voiceover, menyinkronkan subtitle, memasang musik latar, lalu merender video siap unduh.
+                Masukkan topik cerita atau investigasi. Sistem akan menulis narasi, membuat voiceover, menyinkronkan subtitle, mengisi visual dan animasi, lalu memasang musik latar agar Anda bisa memutar preview dulu sebelum memutuskan render.
               </p>
             </div>
 
@@ -276,13 +348,13 @@ export function QuickCreatePane({
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-300 transition-colors hover:bg-[#181C27] hover:text-slate-100 whitespace-nowrap shrink-0"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
-                    <span>{showOptions ? 'Sembunyikan Opsi' : 'Opsi Gaya & Render'}</span>
+                    <span>{showOptions ? 'Sembunyikan Opsi' : 'Opsi Gaya & Adegan'}</span>
                   </button>
                 </div>
 
                 {showOptions && (
                   <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
-                    <div className="sm:col-span-2">
+                    <div>
                       <label
                         htmlFor="quick-style-select"
                         className="mb-1.5 block text-xs font-medium text-slate-400"
@@ -324,34 +396,6 @@ export function QuickCreatePane({
                         <option value={8}>8 Adegan (± 75 detik)</option>
                       </select>
                     </div>
-
-                    <div>
-                      <label
-                        htmlFor="quick-render-format"
-                        className="mb-1.5 block text-xs font-medium text-slate-400"
-                      >
-                        Format & Kualitas
-                      </label>
-                      <select
-                        id="quick-render-format"
-                        value={`${format}:${quality}`}
-                        onChange={(e) => {
-                          const [f, q] = e.target.value.split(':') as [
-                            'mp4' | 'webm',
-                            'standard' | 'hd',
-                          ];
-                          setFormat(f);
-                          setQuality(q);
-                        }}
-                        disabled={running}
-                        className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
-                      >
-                        <option value="mp4:standard">MP4 · Standar (720p)</option>
-                        <option value="mp4:hd">MP4 · HD (1080p)</option>
-                        <option value="webm:standard">WebM · Standar (720p)</option>
-                        <option value="webm:hd">WebM · HD (1080p)</option>
-                      </select>
-                    </div>
                   </div>
                 )}
               </div>
@@ -366,12 +410,12 @@ export function QuickCreatePane({
                   {running ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Sedang Memproses Video...</span>
+                      <span>Menyiapkan Preview...</span>
                     </>
                   ) : (
                     <>
                       <Play className="h-4 w-4" />
-                      <span>Buat & Render Video</span>
+                      <span>Buat Preview Video</span>
                     </>
                   )}
                 </button>
@@ -392,17 +436,17 @@ export function QuickCreatePane({
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <span>{sceneCount} adegan</span>
                   <span aria-hidden="true">·</span>
-                  <span>{format.toUpperCase()} {quality === 'hd' ? '1080p' : '720p'}</span>
+                  <span>Voiceover & musik latar otomatis</span>
                   <span aria-hidden="true">·</span>
-                  <span>Musik latar & subtitle otomatis</span>
+                  <span>Render manual setelah preview</span>
                 </div>
               )}
             </form>
           </section>
 
-          {/* Right Column: Live 6-Stage Progress + Preview/Download */}
+          {/* Right Column: Live 5-Stage Progress + Interactive Preview + On-Demand Render */}
           <section
-            aria-label="Progres pembuatan video otomatis"
+            aria-label="Progres dan preview video"
             className="rounded-xl border border-[#242938] bg-[#11141C] lg:col-span-7"
           >
             {/* Overall Progress Header */}
@@ -415,11 +459,13 @@ export function QuickCreatePane({
                   <h2 className="mt-1 truncate text-lg font-semibold text-slate-100">
                     {resultVideoUrl
                       ? 'Video Selesai Dirender'
-                      : activeStage
-                        ? `${activeStage.order}. ${activeStage.title}`
-                        : hasStarted
-                          ? 'Proses Dihentikan'
-                          : 'Siap Memproses 6 Tahap'}
+                      : previewReady
+                        ? 'Preview Siap Diputar'
+                        : activeStage
+                          ? `${activeStage.order}. ${activeStage.title}`
+                          : hasStarted
+                            ? 'Proses Dihentikan'
+                            : 'Siap Memproses 5 Tahap'}
                   </h2>
                 </div>
 
@@ -446,7 +492,7 @@ export function QuickCreatePane({
                   className={`h-full rounded-full transition-[width] duration-300 ${
                     errorMessage
                       ? 'bg-rose-500'
-                      : resultVideoUrl
+                      : previewReady || resultVideoUrl
                         ? 'bg-emerald-500'
                         : 'bg-[#6366F1]'
                   }`}
@@ -465,22 +511,38 @@ export function QuickCreatePane({
               )}
             </div>
 
-            {/* 6-Stage Stepper */}
+            {/* 5-Stage Stepper */}
             <div className="divide-y divide-[#242938]">
               {stages.map((stage) => {
                 const isRunning = stage.status === 'running';
                 const isDone = stage.status === 'done';
                 const isError = stage.status === 'error';
+                const isCancelled = stage.status === 'cancelled';
+                const safePercent = isDone ? 100 : Math.max(0, Math.min(100, Math.round(stage.percent)));
+                const barWidth = isDone
+                  ? 100
+                  : isRunning
+                    ? Math.max(8, safePercent)
+                    : isError || isCancelled
+                      ? Math.max(4, safePercent)
+                      : 0;
+                const activityMessage = isRunning
+                  ? stage.activity || stage.detail || stage.subtitle
+                  : stage.detail || (hasStarted && stage.status === 'pending' ? `Menunggu: ${stage.subtitle}` : stage.subtitle);
 
                 return (
                   <div
                     key={stage.id}
                     className={`px-6 py-4 transition-colors ${
-                      isRunning ? 'bg-[#161B28]' : ''
+                      isRunning
+                        ? 'bg-[#161B28]'
+                        : isError
+                          ? 'bg-rose-950/10'
+                          : ''
                     }`}
                   >
                     <div className="flex items-start justify-between gap-4">
-                      <div className="flex min-w-0 items-start gap-3.5">
+                      <div className="flex min-w-0 flex-1 items-start gap-3.5">
                         <div
                           className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
                             isDone
@@ -489,7 +551,9 @@ export function QuickCreatePane({
                                 ? 'border-[#6366F1]/60 bg-[#6366F1]/15 text-indigo-300'
                                 : isError
                                   ? 'border-rose-500/40 bg-rose-950/40 text-rose-400'
-                                  : 'border-[#242938] bg-[#090B10] text-slate-500'
+                                  : isCancelled
+                                    ? 'border-amber-500/40 bg-amber-950/30 text-amber-400'
+                                    : 'border-[#242938] bg-[#090B10] text-slate-500'
                           }`}
                         >
                           {isDone ? (
@@ -503,115 +567,388 @@ export function QuickCreatePane({
                           )}
                         </div>
 
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="font-mono text-xs text-slate-500 tabular-nums">
                               {stage.order}
                             </span>
                             <h3 className="text-sm font-semibold text-slate-100">
                               {stage.title}
                             </h3>
+                            {stage.progressLabel && (
+                              <span className="rounded border border-[#242938] bg-[#090B10] px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-300 tabular-nums">
+                                {stage.progressLabel}
+                              </span>
+                            )}
                           </div>
-                          <p className="mt-0.5 text-xs text-slate-400">
-                            {stage.detail || stage.subtitle}
-                          </p>
+
+                          <div className="mt-1 flex items-start gap-2 text-xs">
+                            {isRunning && (
+                              <span
+                                aria-hidden="true"
+                                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400 animate-pulse"
+                              />
+                            )}
+                            <p
+                              className={`leading-relaxed ${
+                                isRunning
+                                  ? 'text-indigo-200'
+                                  : isDone
+                                    ? 'text-emerald-300/90'
+                                    : isError
+                                      ? 'text-rose-300'
+                                      : isCancelled
+                                        ? 'text-amber-300'
+                                        : 'text-slate-400'
+                              }`}
+                            >
+                              {activityMessage}
+                            </p>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-3 pt-0.5 text-xs">
+                      <div className="flex shrink-0 items-center gap-2.5 pt-0.5 text-xs">
+                        {(stage.elapsedSec ?? 0) > 0 && (
+                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                            {formatDurationClock(stage.elapsedSec ?? 0)}
+                          </span>
+                        )}
                         <span
-                          className={`font-medium whitespace-nowrap ${
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
                             isDone
-                              ? 'text-emerald-400'
+                              ? 'border-emerald-500/30 bg-emerald-950/35 text-emerald-300'
                               : isRunning
-                                ? 'text-indigo-300'
+                                ? 'border-[#6366F1]/40 bg-[#6366F1]/15 text-indigo-200'
                                 : isError
-                                  ? 'text-rose-400'
-                                  : 'text-slate-500'
+                                  ? 'border-rose-500/35 bg-rose-950/35 text-rose-300'
+                                  : isCancelled
+                                    ? 'border-amber-500/35 bg-amber-950/30 text-amber-300'
+                                    : 'border-[#242938] bg-[#090B10] text-slate-500'
                           }`}
                         >
                           {statusTextLabel(stage.status)}
                         </span>
-                        <span className="w-9 text-right font-mono text-slate-400 tabular-nums">
-                          {Math.round(stage.percent)}%
+                        <span className="w-9 text-right font-mono font-semibold text-slate-200 tabular-nums">
+                          {safePercent}%
                         </span>
                       </div>
                     </div>
 
-                    {isRunning && (
-                      <div className="mt-3 ml-[46px] h-1 overflow-hidden rounded-full bg-[#090B10]">
-                        <div
-                          className="h-full rounded-full bg-[#6366F1] transition-[width] duration-200"
-                          style={{ width: `${Math.max(8, Math.min(100, stage.percent))}%` }}
-                        />
-                      </div>
-                    )}
+                    {/* Per-Stage Progress Bar (selalu tampil untuk semua tahap) */}
+                    <div
+                      role="progressbar"
+                      aria-label={`Progres ${stage.title}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={safePercent}
+                      className="mt-2.5 ml-[46px] h-1.5 overflow-hidden rounded-full border border-[#1E2331] bg-[#090B10]"
+                    >
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-300 ${
+                          isDone
+                            ? 'bg-emerald-500'
+                            : isRunning
+                              ? 'bg-[#6366F1]'
+                              : isError
+                                ? 'bg-rose-500'
+                                : isCancelled
+                                  ? 'bg-amber-500'
+                                  : 'bg-slate-700/40'
+                        }`}
+                        style={{ width: `${barWidth}%` }}
+                      />
+                    </div>
                   </div>
                 );
               })}
             </div>
 
-            {/* Video Preview & Download Result */}
-            {resultVideoUrl && (
-              <div className="border-t border-[#242938] bg-[#0D1018] p-6">
-                <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-                  <div
-                    className={`overflow-hidden rounded-lg border border-[#242938] bg-black shrink-0 ${
-                      resultAspectRatio === '9:16'
-                        ? 'mx-auto w-[180px] aspect-[9/16] sm:mx-0'
-                        : 'w-full sm:w-[280px] aspect-video'
-                    }`}
-                  >
-                    <video
-                      src={resultVideoUrl}
-                      controls
-                      playsInline
-                      className="h-full w-full object-contain"
-                    />
+            {/* Interactive Preview + Manual Render Section */}
+            {(previewReady || resultVideoUrl) && (
+              <div className="border-t border-[#242938] bg-[#0D1018] p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-emerald-400">
+                      {resultVideoUrl
+                        ? `Preview Siap · Hasil ${resultFormat.toUpperCase()} Tersedia`
+                        : 'Preview Interaktif Siap'}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      Periksa visual, pelafalan suara, dan subtitle sebelum melakukan render akhir.
+                    </p>
                   </div>
 
-                  <div className="min-w-0 flex-1 space-y-4">
-                    <div>
-                      <p className="text-xs font-medium text-emerald-400">
-                        Siap Unduh · {resultFormat.toUpperCase()}
-                      </p>
-                      <h3 className="mt-1 text-base font-semibold text-slate-100">
-                        {createdProjectTitle || 'Video Kronik'}
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                        Anda dapat langsung mengunduh video hasil render, mengunduh file subtitle, atau membuka proyek ini di Mode Studio jika ingin menyempurnakan detail adegan.
-                      </p>
+                  {resultVideoUrl && (
+                    <div className="flex items-center gap-1 rounded-lg border border-[#242938] bg-[#090B10] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('live')}
+                        className={`min-h-[30px] rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          previewTab === 'live'
+                            ? 'bg-[#1B2030] text-slate-100'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Preview Live
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('rendered')}
+                        className={`min-h-[30px] rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          previewTab === 'rendered'
+                            ? 'bg-[#1B2030] text-slate-100'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Video {resultFormat.toUpperCase()}
+                      </button>
                     </div>
+                  )}
+                </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <a
-                        href={resultVideoUrl}
-                        download={`${(createdProjectTitle || 'kronik-video')
-                          .toLowerCase()
-                          .replace(/[^a-z0-9]+/g, '-')}.${resultFormat}`}
-                        className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#6366F1] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#4F46E5] whitespace-nowrap shrink-0"
+                {/* Live Stage or Rendered Video Frame */}
+                <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+                  <div className="flex flex-col items-center gap-3 shrink-0">
+                    {showRenderedPlayer && resultVideoUrl ? (
+                      <div
+                        className={`overflow-hidden rounded-lg border border-[#242938] bg-black ${
+                          previewAspectRatio === '9:16'
+                            ? 'w-[220px] aspect-[9/16]'
+                            : 'w-full sm:w-[360px] aspect-video'
+                        }`}
                       >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>Download Video</span>
-                      </a>
+                        <video
+                          src={resultVideoUrl}
+                          controls
+                          playsInline
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        className={`relative flex overflow-hidden rounded-lg border border-[#242938] bg-[#090B10] ${
+                          previewAspectRatio === '9:16'
+                            ? 'w-[220px] h-[391px]'
+                            : 'w-full sm:w-[360px] h-[203px]'
+                        }`}
+                      >
+                        {previewStageNode}
+                      </div>
+                    )}
+                  </div>
 
-                      <button
-                        type="button"
-                        onClick={onDownloadSrt}
-                        className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#242938] bg-[#181C27] px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-[#6366F1]/50 hover:text-slate-100 whitespace-nowrap shrink-0"
-                      >
-                        <FileText className="h-3.5 w-3.5 text-slate-400" />
-                        <span>Unduh SRT</span>
-                      </button>
+                  {/* Transport Controls, Completeness & Manual Render Controls */}
+                  <div className="min-w-0 flex-1 space-y-4">
+                    {/* Transport Controls (for Live Preview) */}
+                    {!showRenderedPlayer && (
+                      <div className="space-y-3 border-b border-[#242938] pb-4">
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={onTogglePlay}
+                            className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#1B2030] px-3.5 py-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-[#242A3E] whitespace-nowrap shrink-0"
+                          >
+                            {isPlaying ? (
+                              <>
+                                <Pause className="h-3.5 w-3.5 text-indigo-300" />
+                                <span>Jeda</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-3.5 w-3.5 text-indigo-300" />
+                                <span>Putar Preview</span>
+                              </>
+                            )}
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={onOpenInStudio}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#242938] bg-[#11141C] px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-[#181C27] hover:text-slate-100 whitespace-nowrap shrink-0"
+                          <button
+                            type="button"
+                            onClick={() => onSeekGlobal(0)}
+                            title="Putar ulang dari awal"
+                            aria-label="Putar ulang dari awal"
+                            className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-[#242938] bg-[#11141C] text-slate-300 transition-colors hover:bg-[#181C27] hover:text-slate-100 shrink-0"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+
+                          <span className="ml-auto font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap">
+                            {formatPreciseClock(globalTimeSec)} / {formatPreciseClock(totalDurationSec)}
+                          </span>
+                        </div>
+
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(0.1, totalDurationSec)}
+                          step={0.05}
+                          value={Math.min(globalTimeSec, Math.max(0.1, totalDurationSec))}
+                          onChange={(e) => onSeekGlobal(Number(e.target.value))}
+                          aria-label="Posisi waktu preview"
+                          className="h-1.5 w-full cursor-pointer accent-[#6366F1]"
+                        />
+
+                        {sceneLabels.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {sceneLabels.map((sc) => (
+                              <button
+                                key={sc.index}
+                                type="button"
+                                onClick={() => onSelectScene(sc.index)}
+                                title={sc.title}
+                                className={`min-h-[28px] rounded-md px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                  activeSceneIndex === sc.index
+                                    ? 'bg-[#6366F1]/20 text-indigo-200 border border-[#6366F1]/50'
+                                    : 'border border-[#242938] bg-[#11141C] text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                Adegan {sc.index + 1}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Partial Completeness Warning & Quick Repair */}
+                    {previewStats && hasPartialMissing && (
+                      <div
+                        role="status"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-950/25 px-3.5 py-2.5 text-xs text-amber-200"
                       >
-                        <span>Edit di Mode Studio</span>
-                        <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-                      </button>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="font-semibold text-amber-100">
+                            Ada bagian yang belum lengkap
+                          </p>
+                          <p className="text-[11px] text-amber-200/80 tabular-nums">
+                            {previewStats.visualReadyCount}/{previewStats.visualTotalCount} visual ·{' '}
+                            {previewStats.ttsReadyCount}/{previewStats.ttsTotalCount} voiceover
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={repairingMissing || running || renderRunning}
+                          onClick={onRepairMissing}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          {repairingMissing ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span>Melengkapi...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>Lengkapi yang Kosong</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Manual On-Demand Render Controls */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <select
+                          aria-label="Format dan kualitas render"
+                          value={`${renderFormat}:${renderQuality}`}
+                          disabled={renderRunning || running}
+                          onChange={(e) => {
+                            const [f, q] = e.target.value.split(':') as [
+                              'mp4' | 'webm',
+                              'standard' | 'hd',
+                            ];
+                            setRenderFormat(f);
+                            setRenderQuality(q);
+                          }}
+                          className="h-10 rounded-lg border border-[#242938] bg-[#11141C] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                        >
+                          <option value="mp4:standard">MP4 · Standar (720p)</option>
+                          <option value="mp4:hd">MP4 · HD (1080p)</option>
+                          <option value="webm:standard">WebM · Standar (720p)</option>
+                          <option value="webm:hd">WebM · HD (1080p)</option>
+                        </select>
+
+                        {!renderRunning ? (
+                          <button
+                            type="button"
+                            disabled={running || repairingMissing}
+                            onClick={() => {
+                              setPreviewTab('rendered');
+                              onStartManualRender(renderFormat, renderQuality);
+                            }}
+                            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#6366F1] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#4F46E5] disabled:opacity-50 whitespace-nowrap shrink-0"
+                          >
+                            <Film className="h-3.5 w-3.5" />
+                            <span>{resultVideoUrl ? 'Render Ulang Video' : 'Render & Unduh Video'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={onCancelManualRender}
+                            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-4 py-2 text-xs font-semibold text-rose-200 transition-colors hover:bg-rose-900/50 whitespace-nowrap shrink-0"
+                          >
+                            <Square className="h-3.5 w-3.5" />
+                            <span>Batalkan Render</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {renderRunning && (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="truncate text-indigo-200">
+                              {renderMessage || 'Merender video di server...'}
+                              {typeof renderEtaSec === 'number' && renderEtaSec > 1
+                                ? ` · ± ${Math.round(renderEtaSec)} dtk`
+                                : ''}
+                            </span>
+                            <span className="font-mono font-semibold text-indigo-300 tabular-nums shrink-0">
+                              {Math.round(renderProgress)}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#090B10]">
+                            <div
+                              className="h-full rounded-full bg-[#6366F1] transition-[width] duration-200"
+                              style={{ width: `${Math.max(5, Math.min(100, renderProgress))}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Secondary Actions & Download Link */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {resultVideoUrl && (
+                          <a
+                            href={resultVideoUrl}
+                            download={`${(createdProjectTitle || 'kronik-video')
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, '-')}.${resultFormat}`}
+                            className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 whitespace-nowrap shrink-0"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download {resultFormat.toUpperCase()}</span>
+                          </a>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={onDownloadSrt}
+                          className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-[#242938] bg-[#181C27] px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-[#6366F1]/50 hover:text-slate-100 whitespace-nowrap shrink-0"
+                        >
+                          <FileText className="h-3.5 w-3.5 text-slate-400" />
+                          <span>Unduh SRT</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={onOpenInStudio}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#242938] bg-[#11141C] px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-[#181C27] hover:text-slate-100 whitespace-nowrap shrink-0"
+                        >
+                          <span>Edit di Mode Studio</span>
+                          <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

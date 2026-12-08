@@ -2514,6 +2514,12 @@ export function StageViewport({
           const mediaBoxH = mediaAspect
             ? (mediaAspect >= boxAspect ? (boxAspect / mediaAspect) * 100 : 100).toFixed(4)
             : '100';
+          const isFloatingObject =
+            layer.layerRole === 'object' ||
+            (layer.layerRole === undefined && layer.fitMode === 'contain');
+          const objectShadowFilter = isFloatingObject
+            ? 'drop-shadow(0 16px 32px rgba(2, 6, 23, 0.62)) drop-shadow(0 3px 10px rgba(0, 0, 0, 0.45))'
+            : undefined;
           const mediaStyle: CSSProperties =
             layer.fitMode === 'cover'
               ? {
@@ -2527,8 +2533,14 @@ export function StageViewport({
                   transform: `translate(-50%, -50%) scale(${coverScale.toFixed(5)})`,
                   transformOrigin: 'center',
                   imageRendering: 'auto',
+                  ...(objectShadowFilter ? { filter: objectShadowFilter } : {}),
                 }
-              : { width: '100%', height: '100%', imageRendering: 'auto' };
+              : {
+                  width: '100%',
+                  height: '100%',
+                  imageRendering: 'auto',
+                  ...(objectShadowFilter ? { filter: objectShadowFilter } : {}),
+                };
 
           return (
             <div

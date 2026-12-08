@@ -8,9 +8,20 @@ import type {
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const rawText = await res.text().catch(() => '');
+  let data: (T & { error?: string }) | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as T & { error?: string };
+    } catch {
+      data = null;
+    }
+  }
   if (!res.ok) {
-    throw new Error(data.error || `Permintaan gagal (${res.status}).`);
+    throw new Error(data?.error || `Permintaan gagal (${res.status}).`);
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('Respons server tidak valid atau terputus sebelum selesai.');
   }
   return data;
 }
@@ -238,9 +249,12 @@ export async function generateAutoBgmOnServer(params: {
 
 export async function searchFreeImageOnServer(params: {
   query: string;
+  keywords?: string;
   projectId?: string;
   sceneId?: string;
-}): Promise<{ imageUrl: string; candidates?: string[] }> {
+  excludeUrls?: string[];
+  aspectRatio?: AspectRatioMode;
+}): Promise<{ imageUrl: string; sourceUrl?: string; candidates?: string[] }> {
   return apiJson('/api/ai/search-free-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -268,6 +282,7 @@ export async function generateStoryboardOnServer(params: {
   topic: string;
   sceneCount: number;
   style?: string;
+  aspectRatio?: AspectRatioMode;
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;
@@ -304,13 +319,18 @@ export async function generateStoryboardOnServer(params: {
       narration: string;
       subtitlePhrases?: string[];
       visualPrompt: string;
+      searchKeywords?: string;
       visualType?: string;
+      layerRole?: 'background' | 'object';
       cameraMovement?: string;
       motionPreset?: string;
       fitMode?: 'cover' | 'contain';
-      transitionOut?: string;
+      transitionIn?: string | { mode?: string; durationSec?: number };
+      transitionOut?: string | { mode?: string; durationSec?: number };
       keyframes?: Array<Record<string, unknown>>;
+      overlayObjects?: Array<Record<string, unknown>>;
     }>;
+    overlayObjects?: Array<Record<string, unknown>>;
     textOverlays?: Array<Record<string, unknown>>;
     shapes?: Array<Record<string, unknown>>;
   }>;
@@ -453,11 +473,14 @@ export interface AssistantAction {
     narration?: string;
     visualDescription?: string;
     visualPrompt?: string;
+    searchKeywords?: string;
     visualType?: string;
+    layerRole?: 'background' | 'object';
     cameraMovement?: string;
     motionPreset?: string;
     fitMode?: 'cover' | 'contain';
-    transitionOut?: string;
+    transitionIn?: string | { mode?: string; durationSec?: number };
+    transitionOut?: string | { mode?: string; durationSec?: number };
     cueIndices?: number[];
     cueIds?: string[];
     keyframes?: Array<{
@@ -471,7 +494,9 @@ export interface AssistantAction {
       opacity?: number;
       easing?: string;
     }>;
+    overlayObjects?: Array<Record<string, unknown>>;
   }>;
+  overlayObjects?: Array<Record<string, unknown>>;
   splitMode?: 'sentence' | 'words' | 'manual';
   maxWords?: number;
   createShots?: boolean;
@@ -479,6 +504,7 @@ export interface AssistantAction {
   cueGroups?: Array<{
     cueIndices: number[];
     visualDescription?: string;
+    searchKeywords?: string;
     visualType?: string;
     cameraMovement?: string;
     motionPreset?: string;
@@ -488,6 +514,10 @@ export interface AssistantAction {
   }>;
   cueIndex?: number;
   cueId?: string;
+  shotIndex?: number;
+  shotId?: string;
+  searchKeywords?: string;
+  searchQuery?: string;
   templateId?: string;
   templateName?: string;
   aspectRatio?: '9:16' | '16:9';

@@ -112,6 +112,8 @@ export interface SceneLayer {
   groupId?: string | null;
   /** ID pecahan subtitle yang menjadi jangkar waktu tampil objek ini (opsional). */
   cueId?: string | null;
+  /** ID shot yang menjadi jangkar waktu tampil objek ini (opsional). */
+  shotId?: string | null;
   mediaType?: LayerMediaType;
   visible: boolean;
   /** Waktu tampil (detik) dalam adegan. Default 0. */
@@ -127,6 +129,10 @@ export interface SceneLayer {
   motionPreset: LayerMotionPreset;
   motionIntensity: number;
   blendMode: 'normal' | 'multiply' | 'screen' | 'overlay';
+  /** Deskripsi visual, kata kunci pencarian foto nyata, dan jenis visual khusus layer ini. */
+  visualDescription?: string;
+  searchKeywords?: string;
+  visualType?: string;
   keyframes: LayerKeyframe[];
 }
 
@@ -178,6 +184,8 @@ export interface SceneTextOverlay extends TitleConfig {
   id: string;
   /** Grup objek adegan tempat teks ini bergabung (opsional). */
   groupId?: string | null;
+  /** ID shot yang menjadi jangkar waktu tampil teks ini (opsional). */
+  shotId?: string | null;
 }
 
 /** Grup objek untuk merapikan layer, teks, dan bentuk di treeview. */
@@ -210,6 +218,8 @@ export interface SceneShotPlan {
   endSec: number;
   narration: string;
   visualDescription: string;
+  /** Kata kunci ringkas khusus pencarian foto nyata/arsip (2-4 kata). */
+  searchKeywords?: string;
   visualType?: string;
   cameraMovement?: string;
   transitionOut?: string;
@@ -253,6 +263,8 @@ export interface SceneShapeOverlay {
   visibleToSec?: number | null;
   /** ID pecahan subtitle yang menjadi jangkar waktu tampil bentuk ini (opsional). */
   cueId?: string | null;
+  /** ID shot yang menjadi jangkar waktu tampil bentuk ini (opsional). */
+  shotId?: string | null;
   transitionIn?: ObjectTransitionConfig;
   transitionOut?: ObjectTransitionConfig;
 }

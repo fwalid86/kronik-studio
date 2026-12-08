@@ -1,12 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentResponse } from '@google/genai';
 import type {
   AiImageProviderId,
   AspectRatioMode,
 } from '../src/shared/comicTypes.ts';
 import { getProjectMediaDir } from './storage.ts';
-import { getApiKeys, withKeyRotation } from './apiKeyPool.ts';
+import {
+  getApiKeys,
+  isRateLimitError,
+  isTransientServerError,
+  withKeyRotation,
+} from './apiKeyPool.ts';
+
+const GEMINI_TEXT_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+const GEMINI_TEXT_TIMEOUT_MS = 45_000;
 
 function createGeminiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
@@ -17,6 +25,59 @@ function createGeminiClient(apiKey: string): GoogleGenAI {
       },
     },
   });
+}
+
+function withRequestTimeout<T>(promise: Promise<T>, ms: number, model: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Permintaan model ${model} melebihi batas waktu (${Math.round(ms / 1000)}s).`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function generateContentWithModelFallback(
+  runWithModel: (ai: GoogleGenAI, model: string) => Promise<GenerateContentResponse>,
+  onStatus?: (message: string) => void
+): Promise<GenerateContentResponse> {
+  let lastError: unknown;
+  for (let i = 0; i < GEMINI_TEXT_MODELS.length; i += 1) {
+    const model = GEMINI_TEXT_MODELS[i];
+    try {
+      return await withKeyRotation(
+        'GEMINI_API_KEY',
+        async (key) =>
+          withRequestTimeout(
+            runWithModel(createGeminiClient(key), model),
+            GEMINI_TEXT_TIMEOUT_MS,
+            model
+          ),
+        onStatus
+      );
+    } catch (err) {
+      lastError = err;
+      const canFallback =
+        i < GEMINI_TEXT_MODELS.length - 1 &&
+        (isTransientServerError(err) || isRateLimitError(err));
+      if (!canFallback) {
+        throw err;
+      }
+      const nextModel = GEMINI_TEXT_MODELS[i + 1];
+      onStatus?.(
+        `Model ${model} sedang mengalami lonjakan trafik (503/limit), beralih ke ${nextModel}...`
+      );
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 export interface GenerateComicImageParams {
@@ -104,6 +165,89 @@ function normalizeImageProvider(provider: string | undefined): AiImageProviderId
   return 'pollinations-flux';
 }
 
+async function generateWithPollinations(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  const width = params.aspectRatio === '9:16' ? 768 : 1344;
+  const height = params.aspectRatio === '9:16' ? 1344 : 768;
+  const seed = Math.floor(Math.random() * 999999);
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+    fullPrompt
+  )}?width=${width}&height=${height}&nologo=true&seed=${seed}&model=flux`;
+
+  const buf = await fetchPollinationsImage(url);
+  const filename = `ai-${safeScene}-${stamp}.jpg`;
+  const filePath = path.resolve(mediaDir, filename);
+  fs.writeFileSync(filePath, buf);
+
+  return {
+    imageUrl: `/api/media/${encodeURIComponent(params.projectId)}/${encodeURIComponent(filename)}`,
+    provider: 'pollinations-flux',
+  };
+}
+
+async function generateWithGeminiImage(
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  if (getApiKeys('GEMINI_API_KEY').length === 0) {
+    throw new Error(
+      'GEMINI_API_KEY belum dikonfigurasi di Secrets. Gunakan Flux Comic Generator (Gratis) atau atur GEMINI_API_KEY.'
+    );
+  }
+
+  const { foundBase64, foundMime } = await withKeyRotation(
+    'GEMINI_API_KEY',
+    async (key) => {
+      const ai = createGeminiClient(key);
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite-image',
+        contents: {
+          parts: [{ text: fullPrompt }],
+        },
+        config: {
+          imageConfig: {
+            aspectRatio: params.aspectRatio,
+          },
+        },
+      });
+
+      let foundBase64: string | null = null;
+      let foundMime = 'image/png';
+      for (const part of response.candidates?.[0]?.content?.parts ?? []) {
+        if ((part as { thought?: boolean }).thought) continue;
+        if (part.inlineData?.data) {
+          foundBase64 = part.inlineData.data;
+          foundMime = part.inlineData.mimeType ?? 'image/png';
+          break;
+        }
+      }
+
+      if (!foundBase64) {
+        throw new Error('Gemini Image tidak mengembalikan gambar.');
+      }
+      return { foundBase64, foundMime };
+    }
+  );
+
+  const ext = foundMime.includes('jpeg') || foundMime.includes('jpg') ? 'jpg' : 'png';
+  const filename = `ai-${safeScene}-${stamp}.${ext}`;
+  const filePath = path.resolve(mediaDir, filename);
+  fs.writeFileSync(filePath, Buffer.from(foundBase64, 'base64'));
+
+  return {
+    imageUrl: `/api/media/${encodeURIComponent(params.projectId)}/${encodeURIComponent(filename)}`,
+    provider: 'gemini-image',
+  };
+}
+
 export async function generateComicImage(
   params: GenerateComicImageParams
 ): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
@@ -117,76 +261,34 @@ export async function generateComicImage(
     throw new Error('Isi narasi atau deskripsi visual terlebih dahulu.');
   }
 
-  const fullPrompt = `${params.stylePrompt}. Scene depiction: ${subject}. Vertical or widescreen framing suited for ${params.aspectRatio}, rich atmospheric depth, no embedded text, no speech bubbles, no watermarks.`;
+  const fullPrompt = `${params.stylePrompt}. Scene depiction: ${subject}. Framing suited for ${params.aspectRatio}, rich atmospheric depth, sharp focal subject, no embedded text, no speech bubbles, no watermarks.`;
 
   if (provider === 'pollinations-flux') {
-    const width = params.aspectRatio === '9:16' ? 768 : 1344;
-    const height = params.aspectRatio === '9:16' ? 1344 : 768;
-    const seed = Math.floor(Math.random() * 999999);
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      fullPrompt
-    )}?width=${width}&height=${height}&nologo=true&seed=${seed}&model=flux`;
-
-    const buf = await fetchPollinationsImage(url);
-    const filename = `ai-${safeScene}-${stamp}.jpg`;
-    const filePath = path.resolve(mediaDir, filename);
-    fs.writeFileSync(filePath, buf);
-
-    return {
-      imageUrl: `/api/media/${encodeURIComponent(params.projectId)}/${encodeURIComponent(filename)}`,
-      provider: 'pollinations-flux',
-    };
+    try {
+      return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp);
+    } catch (pollinationsErr) {
+      if (getApiKeys('GEMINI_API_KEY').length > 0) {
+        try {
+          return await generateWithGeminiImage(fullPrompt, params, mediaDir, safeScene, stamp + 1);
+        } catch {
+          // Lempar error awal jika cadangan juga gagal
+        }
+      }
+      throw pollinationsErr;
+    }
   }
 
   if (provider === 'gemini-image') {
-    if (getApiKeys('GEMINI_API_KEY').length === 0) {
-      throw new Error(
-        'GEMINI_API_KEY belum dikonfigurasi di Secrets. Gunakan Flux Comic Generator (Gratis) atau atur GEMINI_API_KEY.'
-      );
-    }
-
-    const { foundBase64, foundMime } = await withKeyRotation(
-      'GEMINI_API_KEY',
-      async (key) => {
-        const ai = createGeminiClient(key);
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite-image',
-          contents: {
-            parts: [{ text: fullPrompt }],
-          },
-          config: {
-            imageConfig: {
-              aspectRatio: params.aspectRatio,
-            },
-          },
-        });
-
-        let foundBase64: string | null = null;
-        let foundMime = 'image/png';
-        for (const part of response.candidates?.[0]?.content?.parts ?? []) {
-          if (part.inlineData?.data) {
-            foundBase64 = part.inlineData.data;
-            foundMime = part.inlineData.mimeType ?? 'image/png';
-            break;
-          }
-        }
-
-        if (!foundBase64) {
-          throw new Error('Gemini Image tidak mengembalikan gambar.');
-        }
-        return { foundBase64, foundMime };
+    try {
+      return await generateWithGeminiImage(fullPrompt, params, mediaDir, safeScene, stamp);
+    } catch (geminiErr) {
+      try {
+        return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp + 1);
+      } catch {
+        // Lempar error awal jika cadangan juga gagal
       }
-    );
-
-    const ext = foundMime.includes('jpeg') || foundMime.includes('jpg') ? 'jpg' : 'png';
-    const filename = `ai-${safeScene}-${stamp}.${ext}`;
-    const filePath = path.resolve(mediaDir, filename);
-    fs.writeFileSync(filePath, Buffer.from(foundBase64, 'base64'));
-
-    return {
-      imageUrl: `/api/media/${encodeURIComponent(params.projectId)}/${encodeURIComponent(filename)}`,
-      provider: 'gemini-image',
-    };
+      throw geminiErr;
+    }
   }
 
   if (provider === 'openai-image') {
@@ -300,17 +402,37 @@ export interface GeneratedStoryShapeDraft {
   keyframes?: GeneratedStoryKeyframeDraft[];
 }
 
+export interface GeneratedStoryOverlayObjectDraft {
+  name?: string;
+  visualPrompt: string;
+  searchKeywords: string;
+  visualType?: string;
+  shotIndex?: number;
+  cueIndex?: number;
+  xPct?: number;
+  yPct?: number;
+  scale?: number;
+  rotationDeg?: number;
+  motionPreset?: string;
+  transitionIn?: string | { mode?: string; durationSec?: number };
+  transitionOut?: string | { mode?: string; durationSec?: number };
+  keyframes?: GeneratedStoryKeyframeDraft[];
+}
+
 export interface GeneratedStoryShotDraft {
   narration: string;
   visualPrompt: string;
+  searchKeywords?: string;
   visualType?: string;
+  layerRole?: 'background' | 'object';
   cameraMovement?: string;
   motionPreset?: string;
   fitMode?: 'cover' | 'contain';
-  transitionIn?: string;
-  transitionOut?: string;
+  transitionIn?: string | { mode?: string; durationSec?: number };
+  transitionOut?: string | { mode?: string; durationSec?: number };
   subtitlePhrases?: string[];
   keyframes?: GeneratedStoryKeyframeDraft[];
+  overlayObjects?: GeneratedStoryOverlayObjectDraft[];
 }
 
 export interface GeneratedStorySceneDraft {
@@ -334,6 +456,7 @@ export interface GeneratedStorySceneDraft {
   };
   subtitleCues?: Array<{ start: number; end: number; text: string }>;
   shots?: GeneratedStoryShotDraft[];
+  overlayObjects?: GeneratedStoryOverlayObjectDraft[];
   textOverlays?: GeneratedStoryTextOverlayDraft[];
   shapes?: GeneratedStoryShapeDraft[];
 }
@@ -393,11 +516,14 @@ export interface AssistantAction {
     narration?: string;
     visualDescription?: string;
     visualPrompt?: string;
+    searchKeywords?: string;
     visualType?: string;
+    layerRole?: 'background' | 'object';
     cameraMovement?: string;
     motionPreset?: string;
     fitMode?: 'cover' | 'contain';
-    transitionOut?: string;
+    transitionIn?: string | { mode?: string; durationSec?: number };
+    transitionOut?: string | { mode?: string; durationSec?: number };
     cueIndices?: number[];
     cueIds?: string[];
     keyframes?: Array<{
@@ -412,7 +538,9 @@ export interface AssistantAction {
       easing?: string;
       animation?: string;
     }>;
+    overlayObjects?: GeneratedStoryOverlayObjectDraft[];
   }>;
+  overlayObjects?: GeneratedStoryOverlayObjectDraft[];
   splitMode?: 'sentence' | 'words' | 'manual';
   maxWords?: number;
   createShots?: boolean;
@@ -420,12 +548,17 @@ export interface AssistantAction {
   cueGroups?: Array<{
     cueIndices: number[];
     visualDescription?: string;
+    searchKeywords?: string;
     visualType?: string;
     cameraMovement?: string;
     transitionOut?: string;
   }>;
   cueIndex?: number;
   cueId?: string;
+  shotIndex?: number;
+  shotId?: string;
+  searchKeywords?: string;
+  searchQuery?: string;
   templateId?: string;
   templateName?: string;
   aspectRatio?: '9:16' | '16:9';
@@ -646,25 +779,41 @@ MODEL DATA & KEMAMPUAN LENGKAP KRONIK STUDIO:
 - textOverlays[]: kartu tanggal kronologi, badge bukti, angka statistik/data, lower-third narasumber (id,text,kicker,cueId?,xPct,yPct,widthPct,fontSize,fontFamily,textAlign,textColor,accentColor,bgColor,bgOpacity,borderColor,borderWidth,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
 - shapes[]: bentuk dekoratif (rectangle|ellipse|triangle|line) untuk garis timeline, kotak/lingkaran sorotan merah pada foto bukti, panel scrim data (id,shape,cueId?,xPct,yPct,widthPct,heightPct,rotationDeg,scale,fillColor,fillOpacity,strokeColor,strokeWidth,strokeOpacity,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
 
-ATURAN KREATIVITAS & KONTEKS KANVAS:
-- Koordinat posisi x,y (atau xPct/yPct) dalam persen 0-100: (0,0)=kiri-atas, (50,50)=tengah, (100,100)=kanan-bawah.
-- Layer object memakai kotak dasar 78% kanvas (fitMode 'contain'); pakai scale 0.25-0.55 untuk objek overlay agar proporsional, atau 1.0-1.2 untuk background cover.
-- Saat user minta dibuatkan adegan/proyek kreatif (apalagi gaya investigatif/kronologi/dokumenter/komik/edukasi), JANGAN hanya mengubah teks datar: rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan visualType campuran foto nyata & ilustrasi, grading warna, atmosfer, keyframe kamera, kartu teks kronologi/data beranimasi (textOverlays + keyframes), shape sorotan/timeline beranimasi (shapes + keyframes), dan gaya subtitle (bgStyle 'line'/'box' + wordByWord)!
+ATURAN KREATIVITAS, POSISI LAYAR, UKURAN, KEYFRAME & FOTO NYATA:
+- ZONA AMAN KANVAS (wajib patuhi aspectRatio proyek: 9:16 potret 1080×1920 atau 16:9 lanskap 1920×1080):
+  * Subtitle berada di zona bawah layar (yPct: 74..96). DILARANG menaruh textOverlays, shapes, atau titik pusat object di yPct > 68!
+  * Posisi aman textOverlays & kartu info: yPct: 14..26 (atas) atau yPct: 54..66 (tengah-bawah di atas subtitle); xPct: 24..76; widthPct: 56..82 untuk 9:16 atau 36..58 untuk 16:9.
+- SKALA FONT & SHAPE YANG PROPORSIONAL:
+  * textOverlays[].fontSize dirender 2× di kanvas 1080p! Pakai fontSize: 18..24 untuk badge/kartu fakta/angka dan 26..34 untuk headline. Jangan pernah > 38 agar tidak memakan layar!
+  * shapes[]: pada kanvas 9:16, jika ingin ellipse bulat jangan isi widthPct === heightPct, pakai heightPct ≈ widthPct * 9 / 16 (mis. widthPct: 36, heightPct: 20). Pada 16:9, pakai heightPct ≈ widthPct * 16 / 9. Untuk line, heightPct: 0.8..1.8.
+- UKURAN LAYER & FOTO MELAYANG DI DALAM SHOT (background vs overlayObjects):
+  * Shot utama full-screen WAJIB layerRole: 'background', fitMode: 'cover', x: 50, y: 50, scale: 1 agar memenuhi layar tanpa pinggiran hitam.
+  * Untuk menampilkan foto bukti, potret tokoh, dokumen, artefak, atau peta yang MELAYANG DI ATAS LATAR SHOT sesuai narasi:
+    - Di add_scene / update_scene / set_shots, gunakan overlayObjects[] (di level adegan dengan shotIndex & cueIndex, atau di dalam shots[].overlayObjects[]).
+    - Atau gunakan aksi add_layer dengan layerRole: 'object', fitMode: 'contain', shotIndex + cueIndex (tepat di frasa kata kuncinya!), x: 30..70, y: 26..56 (aman dari header & subtitle), scale: 0.36..0.56, rotation: -4..4, motionPreset: 'float'|'sway'|'ken-zoom-in', transitionIn: {mode:'zoom-in'|'slide-up'|'slide-left'|'slide-right'|'wipe-left'|'fade', durationSec:0.35}, transitionOut: {mode:'fade'|'zoom-out'|'slide-down', durationSec:0.26}, serta minimal 2 keyframes!
+    - Berikan searchKeywords pada foto melayang yang BERBEDA & LEBIH SPESIFIK dari shot background-nya (mis. background adalah lokasi kejadian, objek melayang adalah potret tokoh / foto dokumen / peta / artefak).
+- KEYFRAME & GERAK PRESISI:
+  * keyframes[].time pada layer/textOverlay/shape selalu waktu lokal adegan (0..durationSec), sedangkan untuk overlayObjects di dalam shots[]/overlayObjects[] pakai waktu lokal mulai 0 sejak objek masuk.
+  * Setiap object melayang WAJIB memiliki transitionIn/transitionOut hidup + motionPreset ('float' | 'sway' | 'ken-zoom-in') + minimal 2 keyframe agar terasa mengambang, masuk dinamis tepat saat kata narasinya disebut, lalu keluar rapi di akhir shot.
+- FOTO NYATA & searchKeywords BERSIH:
+  * Prioritaskan **foto/arsip nyata** (visualType: "real_photo" | "archival_photography" | "documentary_photography" | "evidence_photo" | "news_photo") untuk topik nyata/sejarah/dokumenter/berita/tempat/tokoh, kecuali user meminta gaya komik/kartun/fantasi.
+  * Wajib sertakan searchKeywords berisi **2–4 kata benda/tokoh/lokasi spesifik tanpa kata pengisi** (contoh BAIK: "Banda Neira fort", "Soekarno 1945 Jakarta"; contoh BURUK: "Close-up dramatic archival photograph of").
+- Saat user minta dibuatkan adegan/proyek kreatif, rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan foto nyata + ilustrasi, overlayObjects (foto melayang beranimasi di dalam shot!), grading warna, atmosfer, kamera, textOverlays & shapes beranimasi di zona aman, dan gaya subtitle!
 
 DAFTAR AKSI:
-- create_project(title?, topic?, style?, aspectRatio?, sceneCount?) — isi topic (dan style mis. 'investigative_documentary'|'historical_epic'|'explainer_data'|'comic_drama') agar AI langsung membangun proyek lengkap dengan adegan, shot campuran foto/ilustrasi, overlay data/kronologi beranimasi, subtitle cues, TTS & visual otomatis!
-- add_scene(sceneCount?, title?, text?, narrationText?, yearLocation?, visualDescription?, shots?), select_scene, duplicate_scene, delete_scene, move_scene(direction:-1|1).
-- update_scene(sceneIndex?, patch:{title,yearLocation,narrationText,durationSec,atmosphere,transition,cameraMotionPreset,vignetteIntensity,colorGrading}, visualDescription?, shots?) & update_all_scenes(patch).
+- create_project(title?, topic?, style?, aspectRatio?, sceneCount?) — isi topic (dan style mis. 'investigative_documentary'|'historical_epic'|'explainer_data'|'comic_drama') agar AI langsung membangun proyek lengkap dengan adegan, shot campuran foto/ilustrasi, foto melayang overlayObjects, overlay data/kronologi beranimasi, subtitle cues, TTS & visual otomatis!
+- add_scene(sceneCount?, title?, text?, narrationText?, yearLocation?, visualDescription?, shots?, overlayObjects?), select_scene, duplicate_scene, delete_scene, move_scene(direction:-1|1).
+- update_scene(sceneIndex?, patch:{title,yearLocation,narrationText,durationSec,atmosphere,transition,cameraMotionPreset,vignetteIntensity,colorGrading}, visualDescription?, shots?, overlayObjects?) & update_all_scenes(patch).
 - split_subtitles(sceneIndex?, splitMode?:'sentence'|'words'|'manual', maxWords?, cues?, createShots?:boolean).
-- set_shots_from_cues(sceneIndex?, cueGroups?) & set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,visualType?,cameraMovement?,motionPreset?,fitMode?,transitionOut?,cueIndices?,cueIds?,keyframes?}]).
+- set_shots_from_cues(sceneIndex?, cueGroups?) & set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,searchKeywords?,visualType?,layerRole?,cameraMovement?,motionPreset?,fitMode?,transitionIn?,transitionOut?,cueIndices?,cueIds?,keyframes?,overlayObjects?}], overlayObjects?).
 - insert_template(sceneIndex?, templateId?, templateName?, cueIndex?, cueId?, visibleFromSec?, visibleToSec?).
 - set_camera(sceneIndex?, camera?, cameraKeyframes?, cameraMotionPreset?).
 - set_narration, set_subtitle, set_title, update_subtitle(patch:{bgStyle,wordByWord,activeWordColor,bgColor,bgOpacity,fontSize,fontFamily,...}), update_title_card(patch), set_subtitle_position, set_title_position.
-- add_layer(sceneIndex?, title?, imageSrc?, topic?, visualMode?:'ai'|'free-stock', layerRole?, cueIndex?, cueId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
-- add_text(sceneIndex?, text, kicker?, title?, cueIndex?, cueId?, xPct?, yPct?, widthPct?, fontSize?, fontFamily?, textAlign?, textColor?, accentColor?, bgColor?, bgOpacity?, borderColor?, borderWidth?, borderRadius?, bold?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_text(textId, patch), delete_text(textId).
-- add_shape(sceneIndex?, shape, label?, cueIndex?, cueId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
+- add_layer(sceneIndex?, title?, imageSrc?, topic?, searchKeywords?, visualMode?:'auto'|'ai'|'free-stock', layerRole?, cueIndex?, cueId?, shotIndex?, shotId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
+- add_text(sceneIndex?, text, kicker?, title?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, fontSize?, fontFamily?, textAlign?, textColor?, accentColor?, bgColor?, bgOpacity?, borderColor?, borderWidth?, borderRadius?, bold?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_text(textId, patch), delete_text(textId).
+- add_shape(sceneIndex?, shape, label?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
 - add_marker, delete_marker.
-- generate_tts, batch_generate_tts, generate_image, search_free_image, batch_generate_visuals(visualMode?:'auto'|'ai'|'free-stock' — gunakan 'auto' untuk memadukan foto nyata pada shot archival/documentary/real_photo dan ilustrasi AI pada shot ilustrasi/rekonstruksi!), sync_subtitles_tts.
+- generate_tts, batch_generate_tts, generate_image, search_free_image(text?, searchKeywords?), batch_generate_visuals(visualMode?:'auto'|'ai'|'free-stock'), sync_subtitles_tts.
 - Bahasa Indonesia, ringkas, jelas. Jangan mengarang aksi jika hanya tanya jawab.`;
 
   const keyframeSchema = {
@@ -691,6 +840,30 @@ DAFTAR AKSI:
     },
   };
 
+  const overlayObjectSchema = {
+    type: Type.OBJECT,
+    properties: {
+      name: { type: Type.STRING },
+      visualPrompt: { type: Type.STRING },
+      searchKeywords: { type: Type.STRING },
+      visualType: { type: Type.STRING },
+      shotIndex: { type: Type.NUMBER },
+      cueIndex: { type: Type.NUMBER },
+      xPct: { type: Type.NUMBER },
+      yPct: { type: Type.NUMBER },
+      scale: { type: Type.NUMBER },
+      rotationDeg: { type: Type.NUMBER },
+      motionPreset: { type: Type.STRING },
+      transitionIn: transitionSchema,
+      transitionOut: transitionSchema,
+      keyframes: {
+        type: Type.ARRAY,
+        items: keyframeSchema,
+      },
+    },
+    required: ['visualPrompt', 'searchKeywords'],
+  };
+
   const contents = [
     { role: 'user' as const, parts: [{ text: `${system}\n\nKONTEKS APLIKASI (JSON):\n${JSON.stringify(params.context).slice(0, 24000)}` }] },
     ...params.messages.slice(-16).map((m) => ({
@@ -699,14 +872,13 @@ DAFTAR AKSI:
     })),
   ];
 
-  const response = await withKeyRotation(
-      'GEMINI_API_KEY',
-      async (key) => {
-        const ai = createGeminiClient(key);
-        return await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents,
+  const response = await generateContentWithModelFallback(
+    async (ai, model) =>
+      ai.models.generateContent({
+        model,
+        contents,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -734,10 +906,13 @@ DAFTAR AKSI:
                         narration: { type: Type.STRING },
                         visualDescription: { type: Type.STRING },
                         visualPrompt: { type: Type.STRING },
+                        searchKeywords: { type: Type.STRING },
                         visualType: { type: Type.STRING },
+                        layerRole: { type: Type.STRING },
                         cameraMovement: { type: Type.STRING },
                         motionPreset: { type: Type.STRING },
                         fitMode: { type: Type.STRING },
+                        transitionIn: { type: Type.STRING },
                         transitionOut: { type: Type.STRING },
                         cueIndices: {
                           type: Type.ARRAY,
@@ -751,8 +926,16 @@ DAFTAR AKSI:
                           type: Type.ARRAY,
                           items: keyframeSchema,
                         },
+                        overlayObjects: {
+                          type: Type.ARRAY,
+                          items: overlayObjectSchema,
+                        },
                       },
                     },
+                  },
+                  overlayObjects: {
+                    type: Type.ARRAY,
+                    items: overlayObjectSchema,
                   },
                   splitMode: { type: Type.STRING },
                   maxWords: { type: Type.NUMBER },
@@ -779,6 +962,7 @@ DAFTAR AKSI:
                           items: { type: Type.NUMBER },
                         },
                         visualDescription: { type: Type.STRING },
+                        searchKeywords: { type: Type.STRING },
                         visualType: { type: Type.STRING },
                         cameraMovement: { type: Type.STRING },
                         transitionOut: { type: Type.STRING },
@@ -788,6 +972,10 @@ DAFTAR AKSI:
                   },
                   cueIndex: { type: Type.NUMBER },
                   cueId: { type: Type.STRING },
+                  shotIndex: { type: Type.NUMBER },
+                  shotId: { type: Type.STRING },
+                  searchKeywords: { type: Type.STRING },
+                  searchQuery: { type: Type.STRING },
                   templateId: { type: Type.STRING },
                   templateName: { type: Type.STRING },
                   aspectRatio: { type: Type.STRING },
@@ -971,9 +1159,8 @@ DAFTAR AKSI:
           required: ['reply', 'actions'],
         },
       },
-    });
-  },
-  (msg) => statusLog.push(msg)
+    }),
+    (msg) => statusLog.push(msg)
   );
 
   const raw = (response.text ?? '{}').trim();
@@ -1016,6 +1203,7 @@ export async function generateStoryboardFromTopic(params: {
   topic: string;
   sceneCount: number;
   style?: string;
+  aspectRatio?: AspectRatioMode;
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;
@@ -1030,9 +1218,14 @@ export async function generateStoryboardFromTopic(params: {
   }
 
   const count = Math.max(1, Math.min(12, Math.round(params.sceneCount || 4)));
+  const ratio: AspectRatioMode = params.aspectRatio === '16:9' ? '16:9' : '9:16';
+  const ratioDesc =
+    ratio === '16:9'
+      ? '16:9 lanskap widescreen (1920x1080)'
+      : '9:16 potret vertikal (1080x1920)';
   const styleInstruction = params.style?.trim()
     ? `Gaya video yang dipilih: "${params.style.trim()}".`
-    : 'Deteksi gaya video terbaik secara otomatis dari topik (misal investigasi kronologi penuh data & foto nyata, dokumenter sejarah, edukasi/explainer, atau komik dramatis).';
+    : 'Deteksi gaya video terbaik secara otomatis dari topik (prioritaskan gaya dokumenter/investigasi dengan foto nyata kecuali topik meminta gaya komik/kartun/fantasi).';
 
   const keyframeSchema = {
     type: Type.OBJECT,
@@ -1047,41 +1240,105 @@ export async function generateStoryboardFromTopic(params: {
     },
   };
 
-  const response = await withKeyRotation('GEMINI_API_KEY', async (key) => {
-    const ai = createGeminiClient(key);
-    return await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+  const transitionSchema = {
+    type: Type.OBJECT,
+    properties: {
+      mode: { type: Type.STRING },
+      durationSec: { type: Type.NUMBER },
+    },
+  };
+
+  const overlayObjectSchema = {
+    type: Type.OBJECT,
+    properties: {
+      name: { type: Type.STRING },
+      visualPrompt: { type: Type.STRING },
+      searchKeywords: { type: Type.STRING },
+      visualType: { type: Type.STRING },
+      shotIndex: { type: Type.NUMBER },
+      cueIndex: { type: Type.NUMBER },
+      xPct: { type: Type.NUMBER },
+      yPct: { type: Type.NUMBER },
+      scale: { type: Type.NUMBER },
+      rotationDeg: { type: Type.NUMBER },
+      motionPreset: { type: Type.STRING },
+      transitionIn: transitionSchema,
+      transitionOut: transitionSchema,
+      keyframes: {
+        type: Type.ARRAY,
+        items: keyframeSchema,
+      },
+    },
+    required: ['visualPrompt', 'searchKeywords'],
+  };
+
+  const response = await generateContentWithModelFallback(async (ai, model) =>
+    ai.models.generateContent({
+      model,
       contents: `Kamu adalah sutradara kreatif & motion designer Kronik Studio. Buatlah produksi video narasi dalam Bahasa Indonesia tentang topik: "${params.topic}".
+Rasio kanvas target: ${ratioDesc}.
 ${styleInstruction}
 Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur memikat sejak detik pertama.
 
-ARAHAN KREATIF SESUAI GAYA & NARASI:
-1. GAYA INVESTIGATIF / KRONOLOGI / KASUS NYATA / DATA / BERITA:
-   - Gunakan BANYAK shot cepat per adegan (3 hingga 8 shot per adegan, tiap data/fakta/kronologi ganti visual!).
-   - WAJIB padukan foto nyata/arsip ("real_photo", "archival_photography", "documentary_photography", "evidence_photo", "news_photo") dengan ilustrasi rekonstruksi/infografik/peta ("historical_reconstruction", "data_infographic", "animated_map", "historical_illustration").
-   - Sertakan "textOverlays" (stempel jam/tanggal kronologi, angka data/statistik, label bukti, lower-third dengan kicker, fontFamily:"mono"|"sans", bgColor, bgOpacity, borderColor, & animasi keyframes pop-in mis. scale 0 -> 1 saat fakta disebut!).
-   - Sertakan "shapes" (kotak/lingkaran sorotan merah pada bukti, atau garis timeline, lengkap dengan animasi keyframes!).
-   - Atur colorGrading agak tegas/kontras (mis. contrast 1.12, saturation 0.85, temperature -0.12) & subtitleStyle { bgStyle: "line", wordByWord: true, activeWordColor: "#FACC15" }.
-2. GAYA SEJARAH EPIK / KOMIK / CERITA DRAMATIS:
-   - 2–4 shot sinematik per adegan dengan dominan "historical_illustration", "cinematic_documentary", "historical_reconstruction" + atmosphere (dust/embers/rain/sunbeams), transisi dissolve/iris/page-turn, dan animasi kamera/layer halus.
+ARAHAN KREATIVITAS SESUAI GAYA & NARASI:
+1. GAYA INVESTIGATIF / KRONOLOGI / KASUS NYATA / SEJARAH NYATA / DATA / BERITA (PRIORITAS FOTO NYATA):
+   - Gunakan BANYAK shot cepat per adegan (3 hingga 7 shot per adegan, tiap fakta/lokasi/kronologi ganti visual!).
+   - UTAMAKAN foto nyata/arsip nyata ("real_photo", "archival_photography", "documentary_photography", "evidence_photo", "news_photo") pada mayoritas shot (minimal 60–80% shot bila topik dunia nyata/sejarah/kasus/tempat/tokoh), dan padukan dengan rekonstruksi/peta/infografik ("historical_reconstruction", "animated_map", "data_infographic") untuk hal yang tak ada fotonya.
+   - Sertakan "textOverlays" (stempel tanggal/jam kronologi, angka data/statistik, label bukti, lower-third dengan kicker, fontFamily:"mono"|"sans", bgColor, bgOpacity, borderColor, & animasi keyframes pop-in!).
+   - Sertakan "shapes" (kotak/lingkaran sorotan pada bukti, atau garis timeline, lengkap dengan animasi keyframes!).
+   - Atur colorGrading agak tegas/kontras (mis. contrast 1.1, saturation 0.88, temperature -0.1) & subtitleStyle { bgStyle: "line", wordByWord: true, activeWordColor: "#FACC15" }.
+2. GAYA KOMIK / KARTUN / FANTASI / FIKSI (HANYA JIKA TOPIK/GAYA MEMINTA):
+   - 2–4 shot sinematik per adegan dengan "historical_illustration" / "ai_illustration" + atmosphere (dust/embers/rain/sunbeams), transisi dissolve/iris/page-turn, dan gerak kamera/layer halus.
 3. GAYA EDUKASI / EXPLAINER:
-   - Pacing terstruktur (2–5 shot), infografik/diagram + kartu poin kunci beranimasi (textOverlays + shapes) yang muncul selaras dengan shot/cue.
+   - Pacing terstruktur (2–5 shot), campuran foto nyata objek/tempat + diagram/infografik + kartu poin kunci beranimasi (textOverlays + shapes) yang muncul selaras shot/cue.
+
+ATURAN PRESISI LAYOUT, UKURAN, KEYFRAME & PENCARIAN FOTO (WAJIB DIPATUHI):
+- ZONA AMAN LAYAR (${ratio}):
+  * Subtitle berada di zona bawah (yPct 74..96). DILARANG menaruh textOverlays atau shapes di yPct > 68!
+  * Kartu header/badge tanggal di atas: xPct 50 (atau 28..72), yPct 14..24, widthPct ${ratio === '9:16' ? '62..82' : '38..58'}.
+  * Kartu info tengah/lower-third aman: xPct 28..72, yPct 54..66.
+- UKURAN TEKS & BENTUK:
+  * textOverlays.fontSize dirender 2× lebih besar pada kanvas 1080p! Pakai fontSize 18..24 untuk badge/info data dan 26..32 untuk headline utama. JANGAN gunakan fontSize >= 40!
+  * shapes pada ${ratio}: ${ratio === '9:16' ? 'untuk lingkaran (ellipse) bulat di kanvas potret 9:16, heightPct harus ≈ widthPct * 9 / 16 (mis. widthPct: 36, heightPct: 20)' : 'untuk lingkaran (ellipse) bulat di kanvas 16:9, heightPct harus ≈ widthPct * 16 / 9 (mis. widthPct: 18, heightPct: 32)'}. Untuk shape "line", pakai heightPct 0.8..1.8.
+- SHOT LAYER, OBJEK MELAYANG DI DALAM SHOT (overlayObjects) & MOTION:
+  * Setiap shot utama full-screen WAJIB layerRole: "background", fitMode: "cover" agar latar belakang memenuhi layar tanpa celah hitam.
+  * JANGAN hanya membuat 1 layer datar per shot! Di setiap adegan, WAJIB sertakan 1 hingga 3 "overlayObjects[]" (foto melayang / potret tokoh / bukti dokumen / artefak / peta) yang muncul tepat di atas background shot selaras dengan kata kunci narasi!
+  * Aturan penempatan, ukuran & animasi overlayObjects[]:
+    - Kaitkan via shotIndex (0-based) dan cueIndex (0-based frasa subtitle ke-berapa di adegan saat objek itu disebut narator) sehingga objek muncul tepat saat kata kuncinya diucapkan dan bertahan sampai akhir shot!
+    - Posisi aman: xPct 30..70 (variasikan posisi kiri/tengah/kanan antar objek mis. 36, 64, atau 50), yPct 26..56 (WAJIB di atas subtitle yPct > 68 dan di bawah header yPct < 22).
+    - Ukuran proporsional: scale 0.36..0.56 (jangan >= 0.8), rotationDeg halus -4..4 (mis. -2.5 atau 2.5 agar seperti kartu/foto dokumenter hidup).
+    - Transisi & gerak melayang WAJIB hidup: isi transitionIn (pilih bervariasi: "zoom-in" | "slide-up" | "slide-left" | "slide-right" | "wipe-left" | "fade", durationSec: 0.35), transitionOut ("fade" | "zoom-out" | "slide-down", durationSec: 0.26), motionPreset ("float" | "sway" | "ken-zoom-in"), DAN minimal 2 keyframes lokal (time mulai 0, mis. t=0 {y: y+3, scale: scale*0.86, opacity: 0.9} -> t=0.35 {y, scale, opacity: 1} -> t=2.2 {y: y-1.5, scale: scale*1.04, opacity: 1}).
+    - searchKeywords pada overlayObjects[] WAJIB berbeda dan lebih spesifik daripada searchKeywords shot background-nya (mis. background adalah lokasi kejadian/suasana, overlayObjects adalah foto tokoh/dokumen/peta/benda yang dibahas narator).
+  * Tiap background shot juga wajib mengisi motionPreset (ken-zoom-in | ken-zoom-out | pan-left | pan-right | pan-up | float) ATAU keyframes (x/y/scale/opacity) dengan >= 2 titik mulus. Untuk keyframes di dalam shot/overlayObject/textOverlay/shape, tulis waktu mulai dari 0 (detik awal kemunculan item itu) lalu 0.35 atau 2.2.
+- KATA KUNCI FOTO NYATA (searchKeywords):
+  * WAJIB isi searchKeywords pada setiap shot dan setiap overlayObject dengan **2–4 kata benda/nama tokoh/nama lokasi/peristiwa konkret dalam Bahasa Inggris atau Indonesia** tanpa kata sifat/kamera seperti "close-up", "cinematic", "dramatic", "archival photograph of" (contoh BAIK: "Banda Neira fort", "Louvre Mona Lisa", "Jakarta proclamation 1945", "Puncak Jaya Papua").
 
 DETAIL FIELD YANG HARUS DIHASILKAN:
 - projectTitle, stylePreset, comicStylePrompt (prompt gaya visual global Bahasa Inggris, no text)
 - subtitleStyle: { bgStyle ('box'|'line'), bgColor, bgOpacity, wordByWord, activeWordColor, fontFamily }
-- Setiap adegan (scenes[]):
-  * title, yearLocation (konteks tanggal/jam/tempat yang kuat), narrationText (2–4 kalimat mengalir), comicCaption (maks 22 kata), visualPrompt, atmosphere, transition, cameraMotionPreset, vignetteIntensity (0..1)
+- scenes[]:
+  * title, yearLocation, narrationText (2–4 kalimat mengalir), comicCaption (maks 22 kata), visualPrompt, atmosphere, transition, cameraMotionPreset, vignetteIntensity (0..1)
   * colorGrading: { brightness, contrast, saturation, temperature, tint }
-  * shots[]: WAJIB berisi shot berurutan (1–8 shot sesuai ritme gaya!). Tiap shot punya:
+  * shots[]: WAJIB berisi shot berurutan (2–7 shot!). Tiap shot punya:
     - narration, subtitlePhrases (1–4 frasa <=6 kata; gabungan semua subtitlePhrases sama persis dengan shot.narration, dan gabungan semua shot.narration = scene.narrationText),
-    - visualPrompt (deskripsi jelas & spesifik objek/latar/sudut kamera tanpa teks untuk pencari foto nyata atau generator gambar AI),
-    - visualType (gunakan 'real_photo'/'documentary_photography'/'archival_photography'/'evidence_photo' untuk foto nyata, atau 'historical_illustration'/'historical_reconstruction'/'animated_map'/'data_infographic'/'cinematic_documentary' untuk ilustrasi AI),
-    - cameraMovement, motionPreset, fitMode ('cover'|'contain'), transitionOut,
-    - keyframes (opsional, animasi gerak/zoom objek shot selaras narasi, misal scale 1 -> 1.25 atau pop-in dari scale 0 -> 1!).
-  * textOverlays[] (opsional tapi sangat dianjurkan untuk investigasi/data/kronologi): kartu tanggal/fakta/angka, koordinat xPct/yPct (0..100), shotIndex (0-based ke shots[] agar sinkron waktu shot!), cueIndex (opsional 0-based), styling (kicker, text, fontSize, fontFamily, textColor, bgColor, bgOpacity, borderColor, borderWidth), & keyframes[] (misal t=0 scale=0 opacity=0 -> t=0.3 scale=1 opacity=1).
-  * shapes[] (opsional): rectangle/ellipse/line penanda sorotan atau garis timeline, shotIndex (0-based), xPct/yPct/widthPct/heightPct, fillColor/fillOpacity/strokeColor/strokeWidth, & keyframes[].`,
+    - visualPrompt (deskripsi visual detail tanpa teks untuk fallback ilustrasi AI),
+    - searchKeywords (2–4 kata kunci bersih untuk mencari foto nyata di Wikipedia/Wikimedia/Openverse!),
+    - visualType ('real_photo'|'documentary_photography'|'archival_photography'|'evidence_photo'|'news_photo' untuk foto nyata, atau 'historical_illustration'|'historical_reconstruction'|'animated_map'|'data_infographic'|'cinematic_documentary'),
+    - layerRole ('background'), fitMode ('cover'),
+    - cameraMovement, motionPreset, transitionIn, transitionOut,
+    - keyframes (opsional, animasi gerak/zoom shot selaras narasi).
+  * overlayObjects[]: WAJIB berisi 1–3 foto/potret/dokumen/peta melayang per adegan yang muncul di dalam shot! Tiap item punya:
+    - name, visualPrompt, searchKeywords (berbeda dari background shot!), visualType ('real_photo'|'evidence_photo'|'archival_photography'|'animated_map'|'data_infographic'),
+    - shotIndex (0-based), cueIndex (0-based indeks frasa subtitle seadegan saat objek muncul),
+    - xPct (30..70), yPct (26..56), scale (0.36..0.56), rotationDeg (-4..4),
+    - motionPreset ('float'|'sway'|'ken-zoom-in'),
+    - transitionIn ({mode:'zoom-in'|'slide-up'|'slide-left'|'slide-right'|'wipe-left'|'fade', durationSec:0.35}),
+    - transitionOut ({mode:'fade'|'zoom-out'|'slide-down', durationSec:0.26}),
+    - keyframes[] (>= 2 titik animasi mulai time: 0).
+  * textOverlays[]: kartu tanggal/fakta/angka di zona aman (yPct <= 66, fontSize 18..32), shotIndex (0-based), cueIndex (opsional), styling lengkap, & keyframes[] (mis. t=0 scale=0.82 opacity=0 -> t=0.3 scale=1 opacity=1).
+  * shapes[]: rectangle/ellipse/line penanda sorotan/timeline di zona aman (yPct <= 68), shotIndex (0-based), xPct/yPct/widthPct/heightPct, fillColor/fillOpacity/strokeColor/strokeWidth, & keyframes[].`,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1135,18 +1392,29 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                           items: { type: Type.STRING },
                         },
                         visualPrompt: { type: Type.STRING },
+                        searchKeywords: { type: Type.STRING },
                         visualType: { type: Type.STRING },
+                        layerRole: { type: Type.STRING },
                         cameraMovement: { type: Type.STRING },
                         motionPreset: { type: Type.STRING },
                         fitMode: { type: Type.STRING },
+                        transitionIn: { type: Type.STRING },
                         transitionOut: { type: Type.STRING },
                         keyframes: {
                           type: Type.ARRAY,
                           items: keyframeSchema,
                         },
+                        overlayObjects: {
+                          type: Type.ARRAY,
+                          items: overlayObjectSchema,
+                        },
                       },
-                      required: ['narration', 'subtitlePhrases', 'visualPrompt'],
+                      required: ['narration', 'subtitlePhrases', 'visualPrompt', 'searchKeywords'],
                     },
+                  },
+                  overlayObjects: {
+                    type: Type.ARRAY,
+                    items: overlayObjectSchema,
                   },
                   textOverlays: {
                     type: Type.ARRAY,
@@ -1228,6 +1496,7 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                   'comicCaption',
                   'visualPrompt',
                   'shots',
+                  'overlayObjects',
                 ],
               },
             },
@@ -1235,8 +1504,8 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
           required: ['projectTitle', 'scenes'],
         },
       },
-    });
-  });
+    })
+  );
 
   const raw = (response.text ?? '{}').trim();
   const parsed = JSON.parse(raw) as {
@@ -1250,8 +1519,16 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
     throw new Error('Model AI tidak menghasilkan daftar adegan yang valid.');
   }
 
+  const resolvedProjectTitle =
+    String(
+      parsed.projectTitle ||
+        (parsed as { title?: string }).title ||
+        params.topic ||
+        'Proyek Kronik AI'
+    ).trim() || 'Proyek Kronik AI';
+
   return {
-    projectTitle: parsed.projectTitle || params.topic,
+    projectTitle: resolvedProjectTitle,
     stylePreset: parsed.stylePreset,
     comicStylePrompt: parsed.comicStylePrompt,
     subtitleStyle: parsed.subtitleStyle,

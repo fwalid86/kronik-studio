@@ -679,6 +679,15 @@ async function executeRenderJob(
         }
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
+        const isFloatingObject =
+          layer.layerRole === 'object' ||
+          (layer.layerRole === undefined && layer.fitMode === 'contain');
+        if (isFloatingObject) {
+          ctx.shadowColor = 'rgba(2, 6, 23, 0.6)';
+          ctx.shadowBlur = Math.max(8, Math.round(height * 0.022));
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = Math.max(3, Math.round(height * 0.009));
+        }
         ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
 
         ctx.restore();

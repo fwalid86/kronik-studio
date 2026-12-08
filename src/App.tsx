@@ -41,6 +41,7 @@ import {
   FileText,
 } from 'lucide-react';
 import type {
+  AiImageProviderId,
   AspectRatioMode,
   CameraKeyframe,
   CameraRig,
@@ -63,14 +64,21 @@ import { isVideoSrc } from './shared/layerMedia';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
 import {
   blueprintToProject,
+  buildAnchoredEntranceKeyframes,
   buildCameraKeyframesFromShots,
   chunkWords,
   isRealPhotoVisualType,
   isShotPlaceholderSrc,
   isStoryBlueprint,
+  normalizeAnchoredKeyframes,
   normalizeAtmosphere,
   normalizeSceneTransitionMode,
   objectTransitionForShot,
+  pickDefaultShotMotionPreset,
+  prefersRealPhotoForVisual,
+  sanitizeLayerGeometry,
+  sanitizeShapeGeometry,
+  sanitizeTextOverlayGeometry,
   shotPlaceholderLayer,
   BLUEPRINT_MARKER_COLORS,
 } from './shared/storyBlueprint';
@@ -127,6 +135,7 @@ import {
   type QuickCreateConfig,
   type QuickPipelineStageId,
   type QuickPipelineStageState,
+  type QuickPreviewStats,
 } from './components/studio/QuickCreatePane';
 import { applyVisualToScene } from './utils/prepChecklist';
 import {
@@ -172,62 +181,57 @@ function createInitialQuickStages(): QuickPipelineStageState[] {
       status: 'pending',
       percent: 0,
       detail: '',
-    },
-    {
-      id: 'animation',
-      order: '02',
-      title: 'Animasi & Visual',
-      subtitle: 'Mengatur keyframe, koreografi kamera, foto nyata & ilustrasi AI.',
-      status: 'pending',
-      percent: 0,
-      detail: '',
+      elapsedSec: 0,
     },
     {
       id: 'voiceover',
-      order: '03',
-      title: 'Voiceover',
-      subtitle: 'Menghasilkan audio narasi TTS natural untuk setiap adegan.',
+      order: '02',
+      title: 'Voiceover (TTS)',
+      subtitle: 'Menghasilkan audio narasi TTS dan durasi suara asli per adegan.',
       status: 'pending',
       percent: 0,
       detail: '',
+      elapsedSec: 0,
     },
     {
       id: 'subtitle',
-      order: '04',
-      title: 'Subtitle',
-      subtitle: 'Menyelaraskan timing kata dan pecahan subtitle dengan audio.',
+      order: '03',
+      title: 'Subtitle & Timing Shot',
+      subtitle: 'Menyelaraskan timing kata, pecahan subtitle, dan batas shot ke durasi suara.',
       status: 'pending',
       percent: 0,
       detail: '',
+      elapsedSec: 0,
+    },
+    {
+      id: 'animation',
+      order: '04',
+      title: 'Visual & Animasi',
+      subtitle: 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai timing yang pasti.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+      elapsedSec: 0,
     },
     {
       id: 'audio',
       order: '05',
-      title: 'Audio & Musik Latar',
+      title: 'Musik Latar & Mixing',
       subtitle: 'Memasang musik latar otomatis dengan ducking suara narasi.',
       status: 'pending',
       percent: 0,
       detail: '',
-    },
-    {
-      id: 'render',
-      order: '06',
-      title: 'Render & Download',
-      subtitle: 'Merender video final MP4/WebM di server hingga siap unduh.',
-      status: 'pending',
-      percent: 0,
-      detail: '',
+      elapsedSec: 0,
     },
   ];
 }
 
 const QUICK_STAGE_WEIGHTS: Record<QuickPipelineStageId, number> = {
   narration: 15,
-  animation: 30,
-  voiceover: 20,
-  subtitle: 10,
-  audio: 5,
-  render: 20,
+  voiceover: 25,
+  subtitle: 15,
+  animation: 35,
+  audio: 10,
 };
 
 /** Baca pilihan layout aplikasi terakhir dari localStorage. */
@@ -404,11 +408,19 @@ export default function App() {
   const batchCancelRef = useRef(false);
   const [quickRunning, setQuickRunning] = useState(false);
   const quickCancelRef = useRef(false);
+  const quickRenderCancelRef = useRef(false);
   const quickRenderJobIdRef = useRef<string | null>(null);
   const [quickStages, setQuickStages] = useState<QuickPipelineStageState[]>(createInitialQuickStages);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickElapsedSec, setQuickElapsedSec] = useState(0);
+  const [quickCreatedProjectId, setQuickCreatedProjectId] = useState<string | null>(null);
   const [quickCreatedProjectTitle, setQuickCreatedProjectTitle] = useState<string | null>(null);
+  const [quickPreviewReady, setQuickPreviewReady] = useState(false);
+  const [quickRepairingMissing, setQuickRepairingMissing] = useState(false);
+  const [quickRenderRunning, setQuickRenderRunning] = useState(false);
+  const [quickRenderProgress, setQuickRenderProgress] = useState(0);
+  const [quickRenderMessage, setQuickRenderMessage] = useState<string | null>(null);
+  const [quickRenderEtaSec, setQuickRenderEtaSec] = useState<number | null>(null);
   const [quickResultVideoUrl, setQuickResultVideoUrl] = useState<string | null>(null);
   const [quickResultAspectRatio, setQuickResultAspectRatio] = useState<AspectRatioMode>('9:16');
   const [quickResultFormat, setQuickResultFormat] = useState<'mp4' | 'webm'>('mp4');
@@ -419,6 +431,11 @@ export default function App() {
     if (!quickRunning) return;
     const timer = window.setInterval(() => {
       setQuickElapsedSec((prev) => prev + 1);
+      setQuickStages((prev) =>
+        prev.map((st) =>
+          st.status === 'running' ? { ...st, elapsedSec: (st.elapsedSec ?? 0) + 1 } : st
+        )
+      );
     }, 1000);
     return () => window.clearInterval(timer);
   }, [quickRunning]);
@@ -4630,6 +4647,113 @@ export default function App() {
     }));
   };
 
+  const resolveVisualWithCascade = async (opts: {
+    projectId: string;
+    sceneId: string;
+    narrationText: string;
+    prompt: string;
+    keywords?: string;
+    stylePrompt: string;
+    aspectRatio: AspectRatioMode;
+    provider: AiImageProviderId;
+    preferRealPhoto: boolean;
+    strictMode?: 'ai' | 'free-stock';
+    excludeSourceUrls?: string[];
+    fallbackTitle?: string;
+  }): Promise<{ imageUrl: string; usedFallback: boolean }> => {
+    const cleanPrompt = (opts.prompt || opts.keywords || opts.fallbackTitle || opts.narrationText || '').trim();
+    const excludeList = opts.excludeSourceUrls;
+
+    const tryFreeSearch = async (queryText: string, kwText?: string, useExcludes = true): Promise<string> => {
+      if (!queryText && !kwText) return '';
+      const free = await searchFreeImageOnServer({
+        query: queryText || kwText || '',
+        keywords: kwText,
+        projectId: opts.projectId,
+        sceneId: opts.sceneId,
+        excludeUrls: useExcludes ? excludeList : undefined,
+        aspectRatio: opts.aspectRatio,
+      });
+      if (free?.sourceUrl && excludeList && !excludeList.includes(free.sourceUrl)) {
+        excludeList.push(free.sourceUrl);
+      }
+      return free?.imageUrl || '';
+    };
+
+    const tryAiGen = async (): Promise<string> => {
+      const aiRes = await generateComicImageOnServer({
+        projectId: opts.projectId,
+        sceneId: opts.sceneId,
+        narrationText: opts.narrationText,
+        customVisualPrompt: cleanPrompt,
+        stylePrompt: opts.stylePrompt,
+        aspectRatio: opts.aspectRatio,
+        provider: opts.provider,
+      });
+      return aiRes?.imageUrl || '';
+    };
+
+    const preferPhoto =
+      opts.strictMode === 'free-stock'
+        ? true
+        : opts.strictMode === 'ai'
+          ? false
+          : opts.preferRealPhoto;
+
+    if (preferPhoto) {
+      try {
+        const url = await tryFreeSearch(cleanPrompt, opts.keywords, true);
+        if (url) return { imageUrl: url, usedFallback: false };
+      } catch {
+        // Coba judul lebih luas atau cadangan AI
+      }
+      if (opts.fallbackTitle && opts.fallbackTitle.trim() && opts.fallbackTitle.trim() !== cleanPrompt) {
+        try {
+          const url = await tryFreeSearch(opts.fallbackTitle.trim(), opts.keywords, true);
+          if (url) return { imageUrl: url, usedFallback: false };
+        } catch {
+          // Lanjut ke AI
+        }
+      }
+      try {
+        const url = await tryAiGen();
+        if (url) return { imageUrl: url, usedFallback: true };
+      } catch {
+        // Coba pencarian ulang tanpa daftar eksklusi sebagai langkah terakhir
+      }
+      try {
+        const url = await tryFreeSearch(opts.keywords || opts.fallbackTitle || cleanPrompt, undefined, false);
+        if (url) return { imageUrl: url, usedFallback: true };
+      } catch {
+        // Tidak tersedia
+      }
+      return { imageUrl: '', usedFallback: false };
+    }
+
+    // Preferensi ilustrasi AI -> cadangan foto nyata gratis jika gagal/limit
+    try {
+      const url = await tryAiGen();
+      if (url) return { imageUrl: url, usedFallback: false };
+    } catch {
+      // Lanjut ke pencarian foto nyata gratis
+    }
+    try {
+      const url = await tryFreeSearch(cleanPrompt, opts.keywords, true);
+      if (url) return { imageUrl: url, usedFallback: true };
+    } catch {
+      // Coba judul lebih luas
+    }
+    if (opts.fallbackTitle && opts.fallbackTitle.trim()) {
+      try {
+        const url = await tryFreeSearch(opts.fallbackTitle.trim(), undefined, false);
+        if (url) return { imageUrl: url, usedFallback: true };
+      } catch {
+        // Tidak tersedia
+      }
+    }
+    return { imageUrl: '', usedFallback: false };
+  };
+
   const handleGenerateVisualForLayer = async (
     layerId: string,
     mode: 'ai' | 'free-stock' = 'ai',
@@ -4656,6 +4780,7 @@ export default function App() {
         ? (targetScene.shots || []).find(
             (sh) =>
               sh.placeholderLayerId === layerId ||
+              (targetLayer.shotId && sh.id === targetLayer.shotId) ||
               targetLayer.name.startsWith(`Shot ${sh.label}`)
           )
         : undefined);
@@ -4671,31 +4796,24 @@ export default function App() {
     setErrorMessage(null);
     setBusyMessage(
       mode === 'free-stock'
-        ? `Mencari gambar gratis untuk ${targetDisplayName}...`
+        ? `Mencari foto nyata untuk ${targetDisplayName}...`
         : `Membuat visual AI untuk ${targetDisplayName}...`
     );
     try {
-      let imageUrl = '';
-      if (mode === 'free-stock') {
-        const free = await searchFreeImageOnServer({
-          query: promptSubject,
-          projectId: projNow.id,
-          sceneId: targetScene.id,
-        });
-        imageUrl = free.imageUrl;
-      } else {
-        const aiRes = await generateComicImageOnServer({
-          projectId: projNow.id,
-          sceneId: targetScene.id,
-          narrationText: targetScene.narrationText,
-          customVisualPrompt: promptSubject,
-          stylePrompt: projNow.comicStylePrompt,
-          aspectRatio: projNow.aspectRatio,
-          provider: projNow.aiImageProvider,
-        });
-        imageUrl = aiRes.imageUrl;
-      }
-      if (!imageUrl) throw new Error('Tidak memperoleh gambar.');
+      const { imageUrl } = await resolveVisualWithCascade({
+        projectId: projNow.id,
+        sceneId: targetScene.id,
+        narrationText: targetScene.narrationText,
+        prompt: promptSubject,
+        keywords: matchedShot?.searchKeywords,
+        stylePrompt: projNow.comicStylePrompt,
+        aspectRatio: projNow.aspectRatio,
+        provider: projNow.aiImageProvider,
+        preferRealPhoto: mode === 'free-stock',
+        strictMode: mode,
+        fallbackTitle: targetScene.title,
+      });
+      if (!imageUrl) throw new Error('Tidak memperoleh gambar atau foto yang sesuai.');
       updateActiveProject((proj) => ({
         ...proj,
         scenes: proj.scenes.map((sc) =>
@@ -4924,6 +5042,7 @@ export default function App() {
       sceneTitle: string;
       layerId: string | null;
       prompt: string;
+      keywords?: string;
       narration: string;
       visualType?: string;
     };
@@ -4932,16 +5051,28 @@ export default function App() {
       const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
       if (phLayers.length > 0) {
         for (const l of phLayers) {
-          const matchedShot = (sc.shots || []).find(
-            (sh) => sh.placeholderLayerId === l.id || l.name.startsWith(`Shot ${sh.label}`)
-          );
+          const isFloatingObj = l.layerRole === 'object' || l.id.startsWith('layer-obj-');
+          const matchedShot = isFloatingObj
+            ? (sc.shots || []).find((sh) => sh.placeholderLayerId === l.id)
+            : (sc.shots || []).find(
+                (sh) =>
+                  sh.placeholderLayerId === l.id ||
+                  (l.shotId && sh.id === l.shotId) ||
+                  l.name.startsWith(`Shot ${sh.label}`)
+              );
           tasks.push({
             sceneId: sc.id,
             sceneTitle: sc.title,
             layerId: l.id,
-            prompt: matchedShot?.visualDescription || matchedShot?.narration || sc.narrationText || sc.title,
+            prompt:
+              l.visualDescription ||
+              matchedShot?.visualDescription ||
+              matchedShot?.narration ||
+              sc.narrationText ||
+              sc.title,
+            keywords: l.searchKeywords || matchedShot?.searchKeywords,
             narration: sc.narrationText,
-            visualType: matchedShot?.visualType,
+            visualType: l.visualType || matchedShot?.visualType,
           });
         }
       } else if (sc.layers.length === 0 && (sc.narrationText?.trim() || sc.title?.trim())) {
@@ -4966,92 +5097,52 @@ export default function App() {
     let doneCount = 0;
     let fallbackCount = 0;
     let failCount = 0;
+    const excludeSourceUrls: string[] = [];
 
     try {
       for (let i = 0; i < tasks.length; i++) {
         if (batchCancelRef.current) break;
         const task = tasks[i];
-        const taskMode: 'ai' | 'free-stock' =
-          mode === 'auto'
-            ? isRealPhotoVisualType(task.visualType)
-              ? 'free-stock'
-              : 'ai'
-            : mode;
+        const latestProj = activeProjectRef.current ?? projNow;
+        const preferRealPhoto =
+          mode === 'free-stock'
+            ? true
+            : mode === 'ai'
+              ? false
+              : prefersRealPhotoForVisual({
+                  visualType: task.visualType,
+                  projectStyle: latestProj.comicStylePrompt,
+                });
         setBusyState({
           message:
-            taskMode === 'free-stock'
+            preferRealPhoto
               ? `Mencari foto nyata (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
               : `Membuat ilustrasi AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
           percent: Math.round((i / tasks.length) * 100),
           current: i + 1,
           total: tasks.length,
         });
-        const latestProj = activeProjectRef.current ?? projNow;
-        let imageUrl = '';
-        if (taskMode === 'free-stock') {
-          try {
-            const free = await searchFreeImageOnServer({
-              query: task.prompt,
-              projectId: latestProj.id,
-              sceneId: task.sceneId,
-            });
-            imageUrl = free.imageUrl;
-          } catch {
-            if (mode === 'auto') {
-              try {
-                const aiRes = await generateComicImageOnServer({
-                  projectId: latestProj.id,
-                  sceneId: task.sceneId,
-                  narrationText: task.narration,
-                  customVisualPrompt: task.prompt,
-                  stylePrompt: latestProj.comicStylePrompt,
-                  aspectRatio: latestProj.aspectRatio,
-                  provider: latestProj.aiImageProvider,
-                });
-                imageUrl = aiRes.imageUrl;
-                fallbackCount += 1;
-              } catch {
-                failCount += 1;
-                continue;
-              }
-            } else {
-              failCount += 1;
-              continue;
-            }
-          }
-        } else {
-          try {
-            const aiRes = await generateComicImageOnServer({
-              projectId: latestProj.id,
-              sceneId: task.sceneId,
-              narrationText: task.narration,
-              customVisualPrompt: task.prompt,
-              stylePrompt: latestProj.comicStylePrompt,
-              aspectRatio: latestProj.aspectRatio,
-              provider: latestProj.aiImageProvider,
-            });
-            imageUrl = aiRes.imageUrl;
-          } catch {
-            // Fallback ke foto gratis jika provider AI limit/gagal
-            try {
-              const free = await searchFreeImageOnServer({
-                query: task.prompt,
-                projectId: latestProj.id,
-                sceneId: task.sceneId,
-              });
-              imageUrl = free.imageUrl;
-              fallbackCount += 1;
-            } catch {
-              failCount += 1;
-              continue;
-            }
-          }
-        }
+
+        const { imageUrl, usedFallback } = await resolveVisualWithCascade({
+          projectId: latestProj.id,
+          sceneId: task.sceneId,
+          narrationText: task.narration,
+          prompt: task.prompt,
+          keywords: task.keywords,
+          stylePrompt: latestProj.comicStylePrompt,
+          aspectRatio: latestProj.aspectRatio,
+          provider: latestProj.aiImageProvider,
+          preferRealPhoto,
+          strictMode: mode === 'auto' ? undefined : mode,
+          excludeSourceUrls,
+          fallbackTitle: task.sceneTitle,
+        });
 
         if (!imageUrl) {
           failCount += 1;
           continue;
         }
+        if (usedFallback) fallbackCount += 1;
 
         updateActiveProject((proj) => ({
           ...proj,
@@ -5067,11 +5158,10 @@ export default function App() {
                         imageSrc: imageUrl,
                         mediaType: 'image',
                         visible: true,
-                        fitMode: isShotPlaceholderSrc(l.imageSrc)
-                          ? l.id.startsWith('layer-obj-')
+                        fitMode:
+                          l.layerRole === 'object' || l.id.startsWith('layer-obj-')
                             ? 'contain'
-                            : 'cover'
-                          : l.fitMode,
+                            : 'cover',
                       }
                     : l
                 ),
@@ -5082,7 +5172,7 @@ export default function App() {
               `Visual (${sc.title})`,
               imageUrl,
               'cover',
-              'none',
+              pickDefaultShotMotionPreset(i),
               'background'
             );
             return { ...sc, layers: [newLayer, ...sc.layers] };
@@ -5091,7 +5181,7 @@ export default function App() {
         doneCount += 1;
         setBusyState({
           message:
-            taskMode === 'free-stock'
+            preferRealPhoto
               ? `Mencari foto nyata (${i + 1}/${tasks.length}): ${task.sceneTitle}...`
               : `Membuat ilustrasi AI (${i + 1}/${tasks.length}): ${task.sceneTitle}...`,
           percent: Math.round(((i + 1) / tasks.length) * 100),
@@ -5099,14 +5189,14 @@ export default function App() {
           total: tasks.length,
         });
 
-        if (taskMode === 'ai' && i < tasks.length - 1 && !batchCancelRef.current) {
-          await new Promise((r) => setTimeout(r, 900));
+        if (!preferRealPhoto && i < tasks.length - 1 && !batchCancelRef.current) {
+          await new Promise((r) => setTimeout(r, 700));
         }
       }
 
       if (fallbackCount > 0 || failCount > 0) {
         setErrorMessage(
-          `Batch visual selesai: ${doneCount} terisi (${fallbackCount} memakai foto gratis cadangan, ${failCount} gagal).`
+          `Batch visual selesai: ${doneCount} terisi (${fallbackCount} memakai cadangan otomatis, ${failCount} gagal).`
         );
       }
     } finally {
@@ -6047,38 +6137,293 @@ export default function App() {
   const normalizeAiKeyframes = (
     rawKfs: unknown,
     idPrefix: string,
-    fallback: { x: number; y: number; scale: number; rotation: number; opacity: number }
+    fallback: { x: number; y: number; scale: number; rotation: number; opacity: number },
+    options?: {
+      windowFromSec?: number;
+      windowToSec?: number | null;
+      sceneDurationSec?: number;
+      clampMode?: 'background' | 'object' | 'text' | 'shape' | 'none';
+      aspectRatio?: AspectRatioMode;
+    }
   ): LayerKeyframe[] => {
-    if (!Array.isArray(rawKfs) || rawKfs.length === 0) return [];
-    return rawKfs
-      .map((k: any, ki: number) => ({
-        id: `${idPrefix}-kf-${ki}-${Date.now()}`,
-        time: typeof k?.time === 'number' ? Math.max(0, k.time) : ki,
-        x: typeof k?.x === 'number' ? k.x : fallback.x,
-        y: typeof k?.y === 'number' ? k.y : fallback.y,
+    const ratio: '9:16' | '16:9' = options?.aspectRatio === '16:9' ? '16:9' : '9:16';
+    return normalizeAnchoredKeyframes({
+      rawKfs,
+      idPrefix,
+      fallback,
+      windowFromSec: options?.windowFromSec ?? 0,
+      windowToSec: options?.windowToSec ?? null,
+      sceneDurationSec: options?.sceneDurationSec ?? 120,
+      clampMode: options?.clampMode ?? 'none',
+      aspectRatio: ratio,
+    });
+  };
+
+  const buildFloatingObjectLayersFromDraft = (opts: {
+    idSeed: string;
+    sceneDurationSec: number;
+    aspectRatio: AspectRatioMode;
+    cues: SubtitleCueItem[];
+    shots: NonNullable<ComicScene['shots']>;
+    sceneOverlayObjects?: unknown;
+    perShotRawShots?: unknown[];
+  }): SceneLayer[] => {
+    const { idSeed, sceneDurationSec, aspectRatio, cues, shots, sceneOverlayObjects, perShotRawShots } = opts;
+    const safeRatio: '9:16' | '16:9' = aspectRatio === '16:9' ? '16:9' : '9:16';
+    const dur = Math.max(0.5, sceneDurationSec || 7);
+
+    const rawItems: Array<{ raw: any; forcedShotIndex?: number }> = [];
+    if (Array.isArray(sceneOverlayObjects)) {
+      sceneOverlayObjects.forEach((raw) => {
+        if (raw && typeof raw === 'object') rawItems.push({ raw });
+      });
+    }
+    if (Array.isArray(perShotRawShots)) {
+      perShotRawShots.forEach((sh: any, si: number) => {
+        if (Array.isArray(sh?.overlayObjects)) {
+          sh.overlayObjects.forEach((raw: any) => {
+            if (raw && typeof raw === 'object') rawItems.push({ raw, forcedShotIndex: si });
+          });
+        }
+      });
+    }
+    if (rawItems.length === 0) return [];
+
+    const cueById = new Map(cues.map((c) => [c.id, c]));
+    const defaultInModes: Array<SceneLayer['transitionIn']> = [
+      { mode: 'zoom-in', durationSec: 0.35 },
+      { mode: 'slide-up', durationSec: 0.35 },
+      { mode: 'slide-left', durationSec: 0.35 },
+      { mode: 'slide-right', durationSec: 0.35 },
+      { mode: 'wipe-left', durationSec: 0.35 },
+    ];
+    const defaultOutModes: Array<SceneLayer['transitionOut']> = [
+      { mode: 'fade', durationSec: 0.26 },
+      { mode: 'zoom-out', durationSec: 0.26 },
+      { mode: 'slide-down', durationSec: 0.26 },
+    ];
+    const defaultMotionPresets: Array<SceneLayer['motionPreset']> = [
+      'float',
+      'sway',
+      'ken-zoom-in',
+    ];
+    const defaultPositionsX = [38, 62, 50];
+    const defaultPositionsY = [38, 42, 34];
+    const defaultRotations = [-2.4, 2.4, -1.5];
+
+    return rawItems.map(({ raw, forcedShotIndex }, oi) => {
+      const targetShotIdx =
+        typeof forcedShotIndex === 'number'
+          ? forcedShotIndex
+          : typeof raw?.shotIndex === 'number' && Number.isFinite(raw.shotIndex)
+            ? Math.round(raw.shotIndex)
+            : oi;
+      const matchedShot =
+        shots.length > 0
+          ? shots[Math.max(0, Math.min(shots.length - 1, targetShotIdx))]
+          : undefined;
+
+      let cueTarget: SubtitleCueItem | undefined;
+      if (typeof raw?.cueIndex === 'number' && Number.isFinite(raw.cueIndex) && cues.length > 0) {
+        const ci = Math.max(0, Math.round(raw.cueIndex));
+        const shotCueIds = matchedShot?.cueIds || [];
+        const sceneCue = cues[Math.min(cues.length - 1, ci)];
+        if (
+          matchedShot &&
+          shotCueIds.length > 0 &&
+          ci < shotCueIds.length &&
+          (!sceneCue || !shotCueIds.includes(sceneCue.id))
+        ) {
+          cueTarget = cueById.get(shotCueIds[ci]) ?? sceneCue;
+        } else {
+          cueTarget = sceneCue;
+        }
+      }
+
+      const rawFrom =
+        typeof raw?.visibleFromSec === 'number' && Number.isFinite(raw.visibleFromSec)
+          ? raw.visibleFromSec
+          : cueTarget
+            ? Math.max(matchedShot?.startSec ?? 0, cueTarget.start)
+            : matchedShot?.startSec ?? 0;
+      const fromSec = Math.round(Math.max(0, Math.min(dur - 0.2, rawFrom)) * 100) / 100;
+
+      const rawEnd =
+        typeof raw?.visibleToSec === 'number' && Number.isFinite(raw.visibleToSec)
+          ? raw.visibleToSec
+          : matchedShot
+            ? Math.max(fromSec + 0.4, matchedShot.endSec)
+            : cueTarget
+              ? Math.max(fromSec + 0.5, Math.min(dur, cueTarget.end + 1.8))
+              : dur;
+      const endSec = Math.round(Math.max(fromSec + 0.25, Math.min(dur, rawEnd)) * 100) / 100;
+      const toSec = endSec >= dur - 0.02 ? null : endSec;
+
+      const geom = sanitizeLayerGeometry({
+        x:
+          typeof raw?.xPct === 'number'
+            ? raw.xPct
+            : typeof raw?.x === 'number'
+              ? raw.x
+              : defaultPositionsX[oi % defaultPositionsX.length],
+        y:
+          typeof raw?.yPct === 'number'
+            ? raw.yPct
+            : typeof raw?.y === 'number'
+              ? raw.y
+              : defaultPositionsY[oi % defaultPositionsY.length],
         scale:
-          typeof k?.scale === 'number'
-            ? Math.max(0, Math.min(10, k.scale))
-            : fallback.scale,
-        ...(typeof k?.scaleX === 'number'
-          ? { scaleX: Math.max(0, Math.min(10, k.scaleX)) }
+          typeof raw?.scale === 'number' && Number.isFinite(raw.scale)
+            ? Math.max(0.28, Math.min(0.68, raw.scale))
+            : safeRatio === '9:16'
+              ? 0.48
+              : 0.44,
+        layerRole: 'object',
+        fitMode: 'contain',
+        aspectRatio: safeRatio,
+      });
+
+      const rot =
+        typeof raw?.rotationDeg === 'number' && Number.isFinite(raw.rotationDeg)
+          ? Math.max(-12, Math.min(12, raw.rotationDeg))
+          : typeof raw?.rotation === 'number' && Number.isFinite(raw.rotation)
+            ? Math.max(-12, Math.min(12, raw.rotation))
+            : defaultRotations[oi % defaultRotations.length];
+
+      const layerId = `layer-obj-${idSeed}-${oi + 1}`;
+      const normalizedKfs = normalizeAnchoredKeyframes({
+        rawKfs: raw?.keyframes,
+        idPrefix: layerId,
+        fallback: { x: geom.x, y: geom.y, scale: geom.scale, rotation: rot, opacity: 1 },
+        windowFromSec: fromSec,
+        windowToSec: toSec,
+        sceneDurationSec: dur,
+        clampMode: 'object',
+        aspectRatio: safeRatio,
+      });
+
+      const settleTime =
+        Math.round(
+          Math.min(endSec, fromSec + Math.min(0.35, Math.max(0.14, (endSec - fromSec) * 0.25))) * 100
+        ) / 100;
+      const driftEndTime = Math.round(Math.max(settleTime + 0.1, endSec - 0.08) * 100) / 100;
+      const finalKfs: LayerKeyframe[] =
+        normalizedKfs.length >= 2
+          ? normalizedKfs
+          : [
+              {
+                id: `${layerId}-kf-0`,
+                time: fromSec,
+                x: geom.x,
+                y: Math.min(64, Math.round((geom.y + 2.5) * 100) / 100),
+                scale: Math.round(Math.max(0.24, geom.scale * 0.86) * 100) / 100,
+                rotation: rot,
+                opacity: 0.88,
+                easing: 'easeOut',
+              },
+              {
+                id: `${layerId}-kf-1`,
+                time: settleTime,
+                x: geom.x,
+                y: geom.y,
+                scale: geom.scale,
+                rotation: rot,
+                opacity: 1,
+                easing: 'easeInOut',
+              },
+              {
+                id: `${layerId}-kf-2`,
+                time: driftEndTime,
+                x: geom.x,
+                y: Math.max(16, Math.round((geom.y - 1.5) * 100) / 100),
+                scale: Math.round(Math.min(0.72, geom.scale * 1.04) * 100) / 100,
+                rotation: Math.round((rot + (oi % 2 === 0 ? 1.2 : -1.2)) * 100) / 100,
+                opacity: 1,
+                easing: 'easeInOut',
+              },
+            ];
+
+      const rawMotion = typeof raw?.motionPreset === 'string' ? raw.motionPreset.trim() : '';
+      const validMotions = new Set([
+        'ken-zoom-in',
+        'ken-zoom-out',
+        'pan-left',
+        'pan-right',
+        'pan-up',
+        'float',
+        'sway',
+      ]);
+      const motionPreset = (
+        validMotions.has(rawMotion)
+          ? rawMotion
+          : defaultMotionPresets[oi % defaultMotionPresets.length]
+      ) as SceneLayer['motionPreset'];
+
+      const trInParsed = raw?.transitionIn ? objectTransitionForShot(raw.transitionIn) : null;
+      const transitionIn =
+        trInParsed && trInParsed.mode !== 'none'
+          ? trInParsed
+          : defaultInModes[oi % defaultInModes.length];
+
+      const trOutParsed = raw?.transitionOut ? objectTransitionForShot(raw.transitionOut) : null;
+      const transitionOut =
+        trOutParsed && trOutParsed.mode !== 'none'
+          ? trOutParsed
+          : defaultOutModes[oi % defaultOutModes.length];
+
+      const visualDesc = String(raw?.visualPrompt || raw?.visualDescription || raw?.name || '').trim();
+      const searchKw =
+        typeof raw?.searchKeywords === 'string' && raw.searchKeywords.trim()
+          ? raw.searchKeywords.trim()
+          : undefined;
+      const cleanName =
+        typeof raw?.name === 'string' && raw.name.trim()
+          ? raw.name.trim().slice(0, 60)
+          : searchKw
+            ? `Objek · ${searchKw.slice(0, 44)}`
+            : `Foto Objek ${oi + 1}`;
+
+      const baseLayer = shotPlaceholderLayer({
+        id: layerId,
+        shotNo: matchedShot?.label || String(oi + 1).padStart(2, '0'),
+        visualLabel: isRealPhotoVisualType(raw?.visualType) ? 'Foto Objek' : 'Objek AI',
+        description: visualDesc || cleanName,
+        accent: BLUEPRINT_MARKER_COLORS[(oi + 1) % BLUEPRINT_MARKER_COLORS.length],
+        aspectRatio: safeRatio,
+        startSec: fromSec,
+        endSec,
+        sceneDurationSec: dur,
+        transitionIn,
+        transitionOut,
+        motionPreset,
+        motionIntensity: 0.9,
+        layerRole: 'object',
+        fitMode: 'contain',
+        keyframes: finalKfs,
+        nameOverride: cleanName,
+      });
+
+      return {
+        ...baseLayer,
+        ...(matchedShot ? { shotId: matchedShot.id } : {}),
+        ...(cueTarget ? { cueId: cueTarget.id } : {}),
+        ...(visualDesc ? { visualDescription: visualDesc } : {}),
+        ...(searchKw ? { searchKeywords: searchKw } : {}),
+        ...(typeof raw?.visualType === 'string' && raw.visualType.trim()
+          ? { visualType: raw.visualType.trim() }
           : {}),
-        ...(typeof k?.scaleY === 'number'
-          ? { scaleY: Math.max(0, Math.min(10, k.scaleY)) }
-          : {}),
-        rotation: typeof k?.rotation === 'number' ? k.rotation : fallback.rotation,
-        opacity:
-          typeof k?.opacity === 'number'
-            ? Math.max(0, Math.min(1, k.opacity))
-            : fallback.opacity,
-        easing: (typeof k?.easing === 'string' ? k.easing : 'easeInOut') as KeyframeEasing,
-        ...(typeof k?.animation === 'string' ? { animation: k.animation as any } : {}),
-      }))
-      .sort((a, b) => a.time - b.time);
+      };
+    });
   };
 
   const buildProjectFromStoryboardDraft = (draft: any, ratio: AspectRatioMode): ComicProject => {
-    const proj = createBlankProject(draft.projectTitle, ratio);
+    if (!draft || !Array.isArray(draft.scenes) || draft.scenes.length === 0) {
+      throw new Error('Hasil naskah AI tidak lengkap atau belum berisi daftar adegan.');
+    }
+    const safeRatio: '9:16' | '16:9' = ratio === '16:9' ? '16:9' : '9:16';
+    const resolvedTitle =
+      String(draft.projectTitle ?? draft.title ?? '').trim() || 'Proyek Kronik AI';
+    const proj = createBlankProject(resolvedTitle, ratio);
     proj.globalSubtitleEnabled = true;
     if (typeof draft.comicStylePrompt === 'string' && draft.comicStylePrompt.trim()) {
       proj.comicStylePrompt = draft.comicStylePrompt.trim();
@@ -6088,7 +6433,7 @@ export default function App() {
     }
     const subStyle = draft.subtitleStyle;
     proj.scenes = draft.scenes.map((s: any, idx: number) => {
-      const sc = createBlankScene(idx, s.title ?? `Adegan ${idx + 1}`);
+      const sc = createBlankScene(idx, String(s?.title ?? '').trim() || `Adegan ${idx + 1}`);
       sc.yearLocation = s.yearLocation ?? '';
       sc.narrationText = s.narrationText ?? '';
       sc.subtitle.text = s.comicCaption ?? s.narrationText?.slice(0, 120) ?? '';
@@ -6160,6 +6505,7 @@ export default function App() {
             ? sc.durationSec
             : Math.round(Math.min(sc.durationSec - 0.3, cursor + Math.max(1.2, (sc.durationSec * sw) / totalShotWords)) * 100) / 100;
           const shotNo = String(si + 1).padStart(2, '0');
+          const shotId = `shot-${idx + 1}-${si + 1}`;
           const layerId = `layer-shot-${idx + 1}-${si + 1}`;
           const accent = BLUEPRINT_MARKER_COLORS[si % BLUEPRINT_MARKER_COLORS.length];
 
@@ -6200,13 +6546,19 @@ export default function App() {
             });
           }
 
+          const cleanKeywords =
+            typeof rawShot?.searchKeywords === 'string' && rawShot.searchKeywords.trim()
+              ? rawShot.searchKeywords.trim()
+              : undefined;
+
           plans.push({
-            id: `shot-${idx + 1}-${si + 1}`,
+            id: shotId,
             label: shotNo,
             startSec: cursor,
             endSec,
             narration: String(rawShot?.narration || ''),
             visualDescription: String(rawShot?.visualPrompt || s.visualPrompt || ''),
+            ...(cleanKeywords ? { searchKeywords: cleanKeywords } : {}),
             visualType: rawShot?.visualType,
             cameraMovement: rawShot?.cameraMovement,
             transitionOut: rawShot?.transitionOut,
@@ -6214,32 +6566,87 @@ export default function App() {
             ...(shotCueIds.length > 0 ? { cueIds: shotCueIds } : {}),
           });
 
-          const shotKeyframes = normalizeAiKeyframes(rawShot?.keyframes, layerId, {
+          const layerRole: 'background' | 'object' =
+            rawShot?.layerRole === 'object' ? 'object' : 'background';
+          const fitMode: 'cover' | 'contain' =
+            rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain'
+              ? rawShot.fitMode
+              : layerRole === 'object'
+                ? 'contain'
+                : 'cover';
+          const baseGeom = sanitizeLayerGeometry({
             x: 50,
             y: 50,
-            scale: 1,
-            rotation: 0,
-            opacity: 1,
+            scale: layerRole === 'object' ? 0.56 : 1,
+            layerRole,
+            fitMode,
+            aspectRatio: safeRatio,
           });
+          const shotKeyframes = normalizeAnchoredKeyframes({
+            rawKfs: rawShot?.keyframes,
+            idPrefix: layerId,
+            fallback: {
+              x: baseGeom.x,
+              y: baseGeom.y,
+              scale: baseGeom.scale,
+              rotation: 0,
+              opacity: 1,
+            },
+            windowFromSec: cursor,
+            windowToSec: isLast ? sc.durationSec : endSec,
+            sceneDurationSec: sc.durationSec,
+            clampMode: layerRole === 'object' ? 'object' : 'background',
+            aspectRatio: safeRatio,
+          });
+          const hasExplicitCameraMove =
+            typeof rawShot?.cameraMovement === 'string' &&
+            rawShot.cameraMovement.trim() !== '' &&
+            rawShot.cameraMovement.trim().toLowerCase() !== 'none' &&
+            rawShot.cameraMovement.trim().toLowerCase() !== 'static';
+          const motionPreset =
+            typeof rawShot?.motionPreset === 'string' &&
+            rawShot.motionPreset.trim() &&
+            rawShot.motionPreset !== 'none'
+              ? (rawShot.motionPreset as any)
+              : shotKeyframes.length >= 2 || hasExplicitCameraMove
+                ? 'none'
+                : pickDefaultShotMotionPreset(si);
 
-          layers.push(
-            shotPlaceholderLayer({
+          layers.push({
+            ...shotPlaceholderLayer({
               id: layerId,
               shotNo,
               visualLabel: isRealPhotoVisualType(rawShot?.visualType) ? 'Foto Nyata' : 'Visual AI',
               description: String(rawShot?.visualPrompt || s.visualPrompt || ''),
               accent,
-              aspectRatio: ratio,
+              aspectRatio: safeRatio,
               startSec: cursor,
               endSec,
               sceneDurationSec: sc.durationSec,
               transitionIn: si > 0 ? { mode: 'fade', durationSec: 0.25 } : { mode: 'none', durationSec: 0 },
               transitionOut: !isLast ? objectTransitionForShot(rawShot?.transitionOut) : { mode: 'none', durationSec: 0 },
-              motionPreset: typeof rawShot?.motionPreset === 'string' ? (rawShot.motionPreset as any) : 'none',
-              fitMode: rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain' ? rawShot.fitMode : 'contain',
-              keyframes: shotKeyframes.length > 0 ? shotKeyframes : undefined,
-            })
-          );
+              motionPreset,
+              motionIntensity: 0.85,
+              layerRole,
+              fitMode,
+              keyframes:
+                shotKeyframes.length > 0
+                  ? shotKeyframes
+                  : [
+                      {
+                        id: `${layerId}-kf-0`,
+                        time: cursor,
+                        x: baseGeom.x,
+                        y: baseGeom.y,
+                        scale: baseGeom.scale,
+                        rotation: 0,
+                        opacity: 1,
+                        easing: 'easeInOut',
+                      },
+                    ],
+            }),
+            shotId,
+          });
           if (cursor > 0.05 && cursor < sc.durationSec - 0.05) {
             markers.push({
               id: `marker-shot-${idx + 1}-${si + 1}`,
@@ -6260,6 +6667,18 @@ export default function App() {
           sc.subtitle.cues = generatedCues;
           sc.markers = rebuildSubtitleMarkers(sc, generatedCues, sc.durationSec);
         }
+        const floatingObjLayers = buildFloatingObjectLayersFromDraft({
+          idSeed: `${idx + 1}`,
+          sceneDurationSec: sc.durationSec,
+          aspectRatio: safeRatio,
+          cues: sc.subtitle.cues || [],
+          shots: plans,
+          sceneOverlayObjects: s.overlayObjects,
+          perShotRawShots: s.shots,
+        });
+        if (floatingObjLayers.length > 0) {
+          sc.layers = [...sc.layers, ...floatingObjLayers];
+        }
         const kfs = buildCameraKeyframesFromShots(plans, sc.durationSec);
         if (kfs.length > 0) {
           sc.cameraKeyframes = kfs;
@@ -6268,11 +6687,12 @@ export default function App() {
       } else if (typeof s.visualPrompt === 'string' && s.visualPrompt.trim()) {
         const wordCount = Math.max(1, (sc.narrationText || '').split(/\s+/).filter(Boolean).length);
         sc.durationSec = Math.max(4, Math.round((wordCount / 2.4 + 0.6) * 10) / 10);
+        const shotId = `shot-${idx + 1}-1`;
         const layerId = `layer-shot-${idx + 1}-1`;
         const desc = s.visualPrompt.trim();
         sc.shots = [
           {
-            id: `shot-${idx + 1}-1`,
+            id: shotId,
             label: '01',
             startSec: 0,
             endSec: sc.durationSec,
@@ -6282,19 +6702,26 @@ export default function App() {
           },
         ];
         sc.layers = [
-          shotPlaceholderLayer({
-            id: layerId,
-            shotNo: '01',
-            visualLabel: 'Visual AI',
-            description: desc,
-            accent: BLUEPRINT_MARKER_COLORS[0],
-            aspectRatio: ratio,
-            startSec: 0,
-            endSec: sc.durationSec,
-            sceneDurationSec: sc.durationSec,
-            transitionIn: { mode: 'none', durationSec: 0 },
-            transitionOut: { mode: 'none', durationSec: 0 },
-          }),
+          {
+            ...shotPlaceholderLayer({
+              id: layerId,
+              shotNo: '01',
+              visualLabel: 'Foto Nyata',
+              description: desc,
+              accent: BLUEPRINT_MARKER_COLORS[0],
+              aspectRatio: safeRatio,
+              startSec: 0,
+              endSec: sc.durationSec,
+              sceneDurationSec: sc.durationSec,
+              layerRole: 'background',
+              fitMode: 'cover',
+              motionPreset: pickDefaultShotMotionPreset(idx),
+              motionIntensity: 0.85,
+              transitionIn: { mode: 'none', durationSec: 0 },
+              transitionOut: { mode: 'none', durationSec: 0 },
+            }),
+            shotId,
+          },
         ];
       }
 
@@ -6331,39 +6758,84 @@ export default function App() {
         }
       }
 
-      // Materialisasi textOverlays[] kreatif (kronologi, angka data, badge bukti, dsb.)
+      if (
+        (!Array.isArray(s.shots) || s.shots.length === 0) &&
+        Array.isArray(s.overlayObjects) &&
+        s.overlayObjects.length > 0
+      ) {
+        const fallbackObjs = buildFloatingObjectLayersFromDraft({
+          idSeed: `${idx + 1}`,
+          sceneDurationSec: sc.durationSec,
+          aspectRatio: safeRatio,
+          cues: sc.subtitle.cues || [],
+          shots: sc.shots || [],
+          sceneOverlayObjects: s.overlayObjects,
+        });
+        if (fallbackObjs.length > 0) {
+          sc.layers = [...sc.layers, ...fallbackObjs];
+        }
+      }
+
+      // Materialisasi textOverlays[] kreatif (kronologi, angka data, badge bukti) dengan sanitasi posisi/ukuran & keyframe berjangkar
       if (Array.isArray(s.textOverlays) && s.textOverlays.length > 0) {
         const sceneCues = sc.subtitle?.cues || [];
         const scenePlans = sc.shots || [];
         const aiTexts: SceneTextOverlay[] = s.textOverlays.map((ov: any, oi: number) => {
-          const base = createDefaultTextOverlay(String(ov?.text || 'Info'), String(ov?.kicker || ''));
+          const textStr = String(ov?.text || 'Info');
+          const base = createDefaultTextOverlay(textStr, String(ov?.kicker || ''));
           const cueTarget = typeof ov?.cueIndex === 'number' ? sceneCues[ov.cueIndex] : undefined;
           const shotTarget = typeof ov?.shotIndex === 'number' ? scenePlans[ov.shotIndex] : undefined;
-          const fromSec =
+          const rawFromSec =
             typeof ov?.visibleFromSec === 'number'
               ? ov.visibleFromSec
               : cueTarget?.start ?? shotTarget?.startSec ?? 0;
+          const fromSec = Math.max(0, Math.min(sc.durationSec - 0.2, rawFromSec));
           const toSec =
             typeof ov?.visibleToSec === 'number'
               ? ov.visibleToSec
               : cueTarget?.end ?? (shotTarget ? (shotTarget.endSec >= sc.durationSec - 0.02 ? null : shotTarget.endSec) : null);
-          const xPct = typeof ov?.xPct === 'number' ? ov.xPct : 50;
-          const yPct = typeof ov?.yPct === 'number' ? ov.yPct : 18;
-          const borderWidth = typeof ov?.borderWidth === 'number' ? ov.borderWidth : 1;
-          const kfs = normalizeAiKeyframes(ov?.keyframes, `text-ai-${idx}-${oi}`, {
-            x: xPct,
-            y: yPct,
-            scale: 1,
-            rotation: 0,
-            opacity: 1,
+
+          const geom = sanitizeTextOverlayGeometry({
+            xPct: ov?.xPct,
+            yPct: ov?.yPct,
+            widthPct: ov?.widthPct,
+            fontSize: ov?.fontSize,
+            aspectRatio: safeRatio,
+            text: textStr,
           });
+          const borderWidth = typeof ov?.borderWidth === 'number' ? Math.max(0, Math.min(8, ov.borderWidth)) : 1;
+          const textId = `text-ai-${idx}-${oi}`;
+          const normalizedKfs = normalizeAnchoredKeyframes({
+            rawKfs: ov?.keyframes,
+            idPrefix: textId,
+            fallback: { x: geom.xPct, y: geom.yPct, scale: 1, rotation: 0, opacity: 1 },
+            windowFromSec: fromSec,
+            windowToSec: toSec,
+            sceneDurationSec: sc.durationSec,
+            clampMode: 'text',
+            aspectRatio: safeRatio,
+          });
+          const finalKfs =
+            normalizedKfs.length >= 2
+              ? normalizedKfs
+              : buildAnchoredEntranceKeyframes({
+                  idPrefix: textId,
+                  x: geom.xPct,
+                  y: geom.yPct,
+                  scale: 1,
+                  fromSec,
+                  toSec,
+                  sceneDurationSec: sc.durationSec,
+                  style: 'slide-up',
+                });
+
           return {
             ...base,
             name: typeof ov?.name === 'string' && ov.name.trim() ? ov.name.trim() : base.name,
-            xPct,
-            yPct,
-            widthPct: typeof ov?.widthPct === 'number' ? ov.widthPct : 82,
-            fontSize: typeof ov?.fontSize === 'number' ? ov.fontSize : 30,
+            xPct: geom.xPct,
+            yPct: geom.yPct,
+            widthPct: geom.widthPct,
+            fontSize: geom.fontSize,
             fontFamily:
               ov?.fontFamily === 'serif' || ov?.fontFamily === 'mono' || ov?.fontFamily === 'sans'
                 ? ov.fontFamily
@@ -6380,81 +6852,99 @@ export default function App() {
             borderWidth,
             borderEnabled: borderWidth > 0,
             borderOpacity: borderWidth > 0 ? 0.65 : 0,
-            borderRadius: typeof ov?.borderRadius === 'number' ? ov.borderRadius : 10,
+            borderRadius: typeof ov?.borderRadius === 'number' ? Math.max(0, Math.min(48, ov.borderRadius)) : 10,
             visibleFromSec: fromSec,
             visibleToSec: toSec,
             ...(cueTarget ? { cueId: cueTarget.id } : {}),
-            transitionIn: { mode: 'fade', durationSec: 0.25 },
+            ...(shotTarget ? { shotId: shotTarget.id } : {}),
+            transitionIn: { mode: 'fade', durationSec: 0.22 },
             transitionOut: { mode: 'fade', durationSec: 0.2 },
-            keyframes:
-              kfs.length > 0
-                ? kfs
-                : [
-                    {
-                      id: `text-ai-${idx}-${oi}-kf0`,
-                      time: 0,
-                      x: xPct,
-                      y: yPct,
-                      scale: 1,
-                      rotation: 0,
-                      opacity: 1,
-                      easing: 'easeInOut',
-                    },
-                  ],
+            keyframes: finalKfs,
           };
         });
         sc.textOverlays = [...(sc.textOverlays || []), ...aiTexts];
       }
 
-      // Materialisasi shapes[] kreatif (kotak/lingkaran sorotan, garis timeline, scrim)
+      // Materialisasi shapes[] kreatif dengan kompensasi aspek, zona aman subtitle, & keyframe berjangkar
       if (Array.isArray(s.shapes) && s.shapes.length > 0) {
         const sceneCues = sc.subtitle?.cues || [];
         const scenePlans = sc.shots || [];
         const aiShapes: SceneShapeOverlay[] = s.shapes.map((sh: any, si: number) => {
           const cueTarget = typeof sh?.cueIndex === 'number' ? sceneCues[sh.cueIndex] : undefined;
           const shotTarget = typeof sh?.shotIndex === 'number' ? scenePlans[sh.shotIndex] : undefined;
-          const fromSec =
+          const rawFromSec =
             typeof sh?.visibleFromSec === 'number'
               ? sh.visibleFromSec
               : cueTarget?.start ?? shotTarget?.startSec ?? 0;
+          const fromSec = Math.max(0, Math.min(sc.durationSec - 0.2, rawFromSec));
           const toSec =
             typeof sh?.visibleToSec === 'number'
               ? sh.visibleToSec
               : cueTarget?.end ?? (shotTarget ? (shotTarget.endSec >= sc.durationSec - 0.02 ? null : shotTarget.endSec) : null);
-          const xPct = typeof sh?.xPct === 'number' ? sh.xPct : 50;
-          const yPct = typeof sh?.yPct === 'number' ? sh.yPct : 50;
-          const scale = typeof sh?.scale === 'number' ? Math.max(0, Math.min(10, sh.scale)) : 1;
-          const rotationDeg = typeof sh?.rotationDeg === 'number' ? sh.rotationDeg : 0;
-          const kfs = normalizeAiKeyframes(sh?.keyframes, `shape-ai-${idx}-${si}`, {
-            x: xPct,
-            y: yPct,
-            scale,
-            rotation: rotationDeg,
-            opacity: 1,
+
+          const shapeKind =
+            sh?.shape === 'ellipse' || sh?.shape === 'triangle' || sh?.shape === 'line'
+              ? sh.shape
+              : 'rectangle';
+          const geom = sanitizeShapeGeometry({
+            shape: shapeKind,
+            xPct: sh?.xPct,
+            yPct: sh?.yPct,
+            widthPct: sh?.widthPct,
+            heightPct: sh?.heightPct,
+            scale: sh?.scale,
+            aspectRatio: safeRatio,
           });
+          const rotationDeg = typeof sh?.rotationDeg === 'number' ? sh.rotationDeg : 0;
+          const shapeKeyId = `shape-ai-${idx}-${si}`;
+          const normalizedKfs = normalizeAnchoredKeyframes({
+            rawKfs: sh?.keyframes,
+            idPrefix: shapeKeyId,
+            fallback: { x: geom.xPct, y: geom.yPct, scale: geom.scale, rotation: rotationDeg, opacity: 1 },
+            windowFromSec: fromSec,
+            windowToSec: toSec,
+            sceneDurationSec: sc.durationSec,
+            clampMode: 'shape',
+            aspectRatio: safeRatio,
+          });
+          const finalKfs =
+            normalizedKfs.length >= 2
+              ? normalizedKfs
+              : buildAnchoredEntranceKeyframes({
+                  idPrefix: shapeKeyId,
+                  x: geom.xPct,
+                  y: geom.yPct,
+                  scale: geom.scale,
+                  rotation: rotationDeg,
+                  fromSec,
+                  toSec,
+                  sceneDurationSec: sc.durationSec,
+                  style: 'pop',
+                });
+
           return {
             id: `shape-ai-${Date.now()}-${idx}-${si}`,
             name: typeof sh?.name === 'string' && sh.name.trim() ? sh.name.trim() : 'Penanda Visual',
-            shape:
-              sh?.shape === 'ellipse' || sh?.shape === 'triangle' || sh?.shape === 'line'
-                ? sh.shape
-                : 'rectangle',
-            xPct,
-            yPct,
-            widthPct: typeof sh?.widthPct === 'number' ? sh.widthPct : 34,
-            heightPct: typeof sh?.heightPct === 'number' ? sh.heightPct : 20,
+            shape: shapeKind,
+            xPct: geom.xPct,
+            yPct: geom.yPct,
+            widthPct: geom.widthPct,
+            heightPct: geom.heightPct,
             rotationDeg,
-            scale,
+            scale: geom.scale,
             fillColor: typeof sh?.fillColor === 'string' ? sh.fillColor : '#EF4444',
             fillOpacity: typeof sh?.fillOpacity === 'number' ? Math.max(0, Math.min(1, sh.fillOpacity)) : 0.16,
             strokeColor: typeof sh?.strokeColor === 'string' ? sh.strokeColor : '#EF4444',
-            strokeWidth: typeof sh?.strokeWidth === 'number' ? sh.strokeWidth : 3,
+            strokeWidth: typeof sh?.strokeWidth === 'number' ? Math.max(0, Math.min(16, sh.strokeWidth)) : 3,
             strokeOpacity: typeof sh?.strokeOpacity === 'number' ? Math.max(0, Math.min(1, sh.strokeOpacity)) : 0.9,
-            borderRadius: typeof sh?.borderRadius === 'number' ? sh.borderRadius : 10,
+            borderRadius: typeof sh?.borderRadius === 'number' ? Math.max(0, Math.min(80, sh.borderRadius)) : 10,
             visibleFromSec: fromSec,
             visibleToSec: toSec,
             ...(cueTarget ? { cueId: cueTarget.id } : {}),
-            ...(kfs.length > 0 ? { keyframes: kfs } : {}),
+            ...(shotTarget ? { shotId: shotTarget.id } : {}),
+            transitionIn: { mode: 'fade', durationSec: 0.2 },
+            transitionOut: { mode: 'fade', durationSec: 0.2 },
+            keyframes: finalKfs,
           };
         });
         sc.shapes = [...(sc.shapes || []), ...aiShapes];
@@ -6474,6 +6964,10 @@ export default function App() {
 
   const handleCancelQuickCreatePipeline = async () => {
     quickCancelRef.current = true;
+  };
+
+  const handleCancelQuickManualRender = async () => {
+    quickRenderCancelRef.current = true;
     const jobId = quickRenderJobIdRef.current;
     if (jobId) {
       try {
@@ -6484,47 +6978,161 @@ export default function App() {
     }
   };
 
+  const computeQuickPreviewStats = useCallback(
+    (proj: ComicProject | null): QuickPreviewStats | null => {
+      if (!proj) return null;
+      let shotCount = 0;
+      let visualReadyCount = 0;
+      let visualTotalCount = 0;
+      let ttsReadyCount = 0;
+      let ttsTotalCount = 0;
+
+      for (const sc of proj.scenes) {
+        shotCount += Math.max(1, sc.shots?.length || 0);
+        const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
+        if (sc.shots && sc.shots.length > 0) {
+          const countedIds = new Set<string>();
+          for (const sh of sc.shots) {
+            visualTotalCount += 1;
+            const linked = sc.layers.find((l) => l.id === sh.placeholderLayerId);
+            if (linked) countedIds.add(linked.id);
+            if (linked && !isShotPlaceholderSrc(linked.imageSrc) && Boolean(linked.imageSrc)) {
+              visualReadyCount += 1;
+            }
+          }
+          const extraFloatingObjects = sc.layers.filter(
+            (l) =>
+              !countedIds.has(l.id) &&
+              (l.id.startsWith('layer-obj-') ||
+                (l.layerRole === 'object' && (Boolean(l.shotId) || isShotPlaceholderSrc(l.imageSrc))))
+          );
+          for (const objLayer of extraFloatingObjects) {
+            visualTotalCount += 1;
+            if (!isShotPlaceholderSrc(objLayer.imageSrc) && Boolean(objLayer.imageSrc)) {
+              visualReadyCount += 1;
+            }
+          }
+        } else if (phLayers.length > 0) {
+          visualTotalCount += phLayers.length;
+        } else {
+          visualTotalCount += 1;
+          if (sc.layers.some((l) => l.visible && Boolean(l.imageSrc) && !isShotPlaceholderSrc(l.imageSrc))) {
+            visualReadyCount += 1;
+          }
+        }
+
+        if (sc.narrationText.trim().length > 0) {
+          ttsTotalCount += 1;
+          if (Boolean(sc.audio?.src)) {
+            ttsReadyCount += 1;
+          }
+        }
+      }
+
+      return {
+        sceneCount: proj.scenes.length,
+        shotCount,
+        visualReadyCount,
+        visualTotalCount,
+        ttsReadyCount,
+        ttsTotalCount,
+        hasBgm: Boolean(proj.audioSettings?.bgmSrc),
+      };
+    },
+    []
+  );
+
+  const quickPreviewStats = useMemo(() => {
+    if (!quickPreviewReady && !quickResultVideoUrl) return null;
+    if (quickCreatedProjectId && activeProject.id !== quickCreatedProjectId) return null;
+    return computeQuickPreviewStats(activeProject);
+  }, [quickPreviewReady, quickResultVideoUrl, quickCreatedProjectId, activeProject, computeQuickPreviewStats]);
+
   const handleRunQuickCreatePipeline = async (config: QuickCreateConfig) => {
-    if (quickRunning) return;
+    if (quickRunning || quickRenderRunning) return;
     quickCancelRef.current = false;
+    quickRenderCancelRef.current = false;
     quickRenderJobIdRef.current = null;
+    setIsPlaying(false);
+    gaplessAudio.stopAll();
     setQuickRunning(true);
     setQuickError(null);
     setQuickElapsedSec(0);
+    setQuickCreatedProjectId(null);
     setQuickCreatedProjectTitle(null);
+    setQuickPreviewReady(false);
     setQuickResultVideoUrl(null);
     setQuickResultAspectRatio(config.aspectRatio);
-    setQuickResultFormat(config.format);
     setQuickStages(createInitialQuickStages());
 
     let currentStageId: QuickPipelineStageId = 'narration';
+    let narrationTicker: number | null = null;
 
     try {
       // Tahap 1: Narasi & Adegan
       currentStageId = 'narration';
+      const narrationSteps = [
+        { percent: 18, activity: 'Menghubungi AI penulis naskah & menganalisis topik...' },
+        { percent: 34, activity: 'Menulis narasi & membagi alur menjadi adegan berurutan...' },
+        { percent: 50, activity: 'Memecah subtitle pendek & merancang shot visual...' },
+        { percent: 65, activity: 'Menambahkan overlay data, shape & keyframe animasi...' },
+      ];
+      let narrationStepIdx = 0;
       updateQuickStage('narration', {
         status: 'running',
-        percent: 20,
-        detail: 'Menulis naskah, pecahan shot, dan overlay data dengan AI...',
+        percent: narrationSteps[0].percent,
+        progressLabel: `${config.sceneCount} adegan`,
+        activity: narrationSteps[0].activity,
+        detail: narrationSteps[0].activity,
       });
+      narrationTicker = window.setInterval(() => {
+        narrationStepIdx = Math.min(narrationSteps.length - 1, narrationStepIdx + 1);
+        const step = narrationSteps[narrationStepIdx];
+        updateQuickStage('narration', {
+          percent: step.percent,
+          activity: step.activity,
+          detail: step.activity,
+        });
+      }, 2600);
+
       await flushPendingSave();
-      const draft = await generateStoryboardOnServer({
-        topic: config.topic,
-        sceneCount: config.sceneCount,
-        style: config.style || undefined,
-      });
+      let draft: Awaited<ReturnType<typeof generateStoryboardOnServer>>;
+      try {
+        draft = await generateStoryboardOnServer({
+          topic: config.topic,
+          sceneCount: config.sceneCount,
+          style: config.style || undefined,
+          aspectRatio: config.aspectRatio,
+        });
+      } finally {
+        if (narrationTicker !== null) {
+          window.clearInterval(narrationTicker);
+          narrationTicker = null;
+        }
+      }
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
       updateQuickStage('narration', {
-        percent: 75,
+        percent: 82,
+        activity: 'Menyusun struktur adegan, overlay & menyimpan proyek ke server...',
         detail: 'Menyusun struktur adegan & proyek di server...',
       });
-      const builtProj = buildProjectFromStoryboardDraft(draft, config.aspectRatio);
+      const builtProj = buildProjectFromStoryboardDraft(
+        {
+          ...(draft && typeof draft === 'object' ? draft : {}),
+          projectTitle:
+            String((draft as any)?.projectTitle ?? (draft as any)?.title ?? '').trim() ||
+            config.topic.trim(),
+        },
+        config.aspectRatio
+      );
       const saved = await createProjectOnServer(builtProj.title, config.aspectRatio, builtProj);
       setProjects((prev) => [saved, ...prev]);
       setActiveProjectId(saved.id);
       setActiveSceneIndex(0);
       setGlobalTimeSec(0);
+      globalTimeRef.current = 0;
+      setQuickCreatedProjectId(saved.id);
       setQuickCreatedProjectTitle(saved.title);
 
       const working = structuredClone(saved);
@@ -6535,158 +7143,37 @@ export default function App() {
       updateQuickStage('narration', {
         status: 'done',
         percent: 100,
+        progressLabel: `${working.scenes.length} adegan · ${totalShotsCount} shot`,
+        activity: undefined,
         detail: `${working.scenes.length} adegan & ${totalShotsCount} shot tersusun (${saved.title}).`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 2: Animasi & Visual
-      currentStageId = 'animation';
-      updateQuickStage('animation', {
-        status: 'running',
-        percent: 5,
-        detail: 'Menyiapkan keyframe gerakan, kamera, dan mengisi visual tiap shot...',
-      });
-      type QuickVisualTask = {
-        sceneIdx: number;
-        layerId: string | null;
-        prompt: string;
-        visualType?: string;
-        label: string;
-      };
-      const visualTasks: QuickVisualTask[] = [];
-      working.scenes.forEach((sc, si) => {
-        const draftSc = draft.scenes[si] ?? {};
-        const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
-        if (phLayers.length > 0) {
-          phLayers.forEach((ph, pi) => {
-            const shot = (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id);
-            visualTasks.push({
-              sceneIdx: si,
-              layerId: ph.id,
-              prompt: shot?.visualDescription || draftSc.visualPrompt || sc.narrationText,
-              visualType: shot?.visualType,
-              label: `Adegan ${si + 1}/${working.scenes.length} · Shot ${pi + 1}/${phLayers.length}`,
-            });
-          });
-        } else {
-          visualTasks.push({
-            sceneIdx: si,
-            layerId: null,
-            prompt: draftSc.visualPrompt || sc.narrationText,
-            label: `Adegan ${si + 1}/${working.scenes.length}`,
-          });
-        }
-      });
-
-      let visualOk = 0;
-      for (let ti = 0; ti < visualTasks.length; ti++) {
-        if (quickCancelRef.current) throw new Error('__CANCELLED__');
-        const task = visualTasks[ti];
-        const sc = working.scenes[task.sceneIdx];
-        const useRealPhoto = isRealPhotoVisualType(task.visualType);
-        updateQuickStage('animation', {
-          percent: Math.round((ti / Math.max(1, visualTasks.length)) * 100),
-          detail: `${task.label} (${useRealPhoto ? 'Mencari foto nyata' : 'Membuat ilustrasi AI'})...`,
-        });
-
-        let imgUrl = '';
-        if (useRealPhoto) {
-          try {
-            const free = await searchFreeImageOnServer({
-              query: task.prompt,
-              projectId: working.id,
-              sceneId: sc.id,
-            });
-            imgUrl = free.imageUrl;
-          } catch {
-            try {
-              const img = await generateComicImageOnServer({
-                projectId: working.id,
-                sceneId: sc.id,
-                narrationText: sc.narrationText,
-                customVisualPrompt: task.prompt,
-                stylePrompt: working.comicStylePrompt,
-                aspectRatio: working.aspectRatio,
-                provider: working.aiImageProvider,
-              });
-              imgUrl = img.imageUrl;
-            } catch {
-              imgUrl = '';
-            }
-          }
-        } else {
-          try {
-            const img = await generateComicImageOnServer({
-              projectId: working.id,
-              sceneId: sc.id,
-              narrationText: sc.narrationText,
-              customVisualPrompt: task.prompt,
-              stylePrompt: working.comicStylePrompt,
-              aspectRatio: working.aspectRatio,
-              provider: working.aiImageProvider,
-            });
-            imgUrl = img.imageUrl;
-          } catch {
-            try {
-              const free = await searchFreeImageOnServer({
-                query: task.prompt,
-                projectId: working.id,
-                sceneId: sc.id,
-              });
-              imgUrl = free.imageUrl;
-            } catch {
-              imgUrl = '';
-            }
-          }
-        }
-
-        if (imgUrl) {
-          visualOk += 1;
-          if (task.layerId) {
-            sc.layers = sc.layers.map((l) =>
-              l.id === task.layerId
-                ? {
-                    ...l,
-                    imageSrc: imgUrl,
-                    mediaType: 'image',
-                    visible: true,
-                    fitMode: l.id.startsWith('layer-obj-') ? 'contain' : 'cover',
-                  }
-                : l
-            );
-          } else {
-            const newLayer = createDefaultLayer(
-              `ai-layer-${Date.now()}-${task.sceneIdx}`,
-              `Visual (${sc.title})`,
-              imgUrl,
-              'cover',
-              'ken-zoom-in',
-              'background'
-            );
-            sc.layers = [newLayer, ...sc.layers];
-          }
-        }
-      }
-
-      updateQuickStage('animation', {
-        status: 'done',
-        percent: 100,
-        detail: `${visualOk}/${visualTasks.length} visual & animasi keyframe terpasang.`,
-      });
-      if (quickCancelRef.current) throw new Error('__CANCELLED__');
-
-      // Tahap 3: Voiceover
+      // Tahap 2: Voiceover (TTS) — hasilkan suara terlebih dahulu agar durasi asli & wordTimings diketahui
       currentStageId = 'voiceover';
       const voiceScenes = working.scenes.filter((sc) => sc.narrationText.trim().length > 0);
+      const voiceTotal = Math.max(1, voiceScenes.length);
       let ttsOk = 0;
+      let voiceDone = 0;
+      updateQuickStage('voiceover', {
+        status: 'running',
+        percent: 5,
+        progressLabel: `0/${voiceTotal} adegan`,
+        activity: `Menyiapkan generator voiceover (${working.ttsProvider}) untuk ${voiceTotal} adegan...`,
+        detail: `Menyiapkan voiceover untuk ${voiceTotal} adegan...`,
+      });
       for (let vi = 0; vi < working.scenes.length; vi++) {
         if (quickCancelRef.current) throw new Error('__CANCELLED__');
         const sc = working.scenes[vi];
         if (!sc.narrationText.trim()) continue;
+        voiceDone += 1;
+        const startPct = Math.max(8, Math.round(((voiceDone - 0.7) / voiceTotal) * 100));
         updateQuickStage('voiceover', {
           status: 'running',
-          percent: Math.round((vi / Math.max(1, working.scenes.length)) * 100),
-          detail: `Membuat voiceover adegan ${vi + 1}/${working.scenes.length}: ${sc.title}...`,
+          percent: startPct,
+          progressLabel: `${voiceDone}/${voiceTotal} adegan`,
+          activity: `Merekam voiceover adegan ${voiceDone}/${voiceTotal}: "${sc.title}"...`,
+          detail: `Membuat voiceover adegan ${voiceDone}/${voiceTotal}: ${sc.title}...`,
         });
         try {
           const tts = await generateTtsOnServer({
@@ -6705,34 +7192,44 @@ export default function App() {
             voice: tts.voice,
             wordTimings: tts.wordTimings,
           };
-          if (working.audioSettings.autoFitSceneDuration) {
-            sc.durationSec = Math.max(
-              sc.durationSec,
-              Math.ceil((tts.durationSec + 0.45) * 10) / 10
-            );
-          }
           ttsOk += 1;
+          updateQuickStage('voiceover', {
+            percent: Math.round((voiceDone / voiceTotal) * 100),
+            progressLabel: `${voiceDone}/${voiceTotal} adegan`,
+            activity: `Voiceover adegan ${voiceDone}/${voiceTotal} selesai (${tts.durationSec.toFixed(1)} dtk).`,
+          });
         } catch {
-          // Lanjutkan bila satu adegan gagal TTS
+          updateQuickStage('voiceover', {
+            percent: Math.round((voiceDone / voiceTotal) * 100),
+            progressLabel: `${voiceDone}/${voiceTotal} adegan`,
+            activity: `Adegan ${voiceDone}/${voiceTotal} dilewati (TTS gagal), lanjut adegan berikutnya...`,
+          });
         }
       }
       updateQuickStage('voiceover', {
         status: 'done',
         percent: 100,
-        detail: `${ttsOk}/${Math.max(1, voiceScenes.length)} adegan memiliki voiceover narasi.`,
+        progressLabel: `${ttsOk}/${voiceTotal} suara`,
+        activity: undefined,
+        detail: `${ttsOk}/${voiceTotal} adegan memiliki voiceover narasi.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 4: Subtitle
+      // Tahap 3: Subtitle & Timing Shot — sinkronkan cue, shot, overlay, & kamera ke durasi audio asli
       currentStageId = 'subtitle';
+      const totalScenesForSync = Math.max(1, working.scenes.length);
       updateQuickStage('subtitle', {
         status: 'running',
-        percent: 30,
-        detail: 'Menyelaraskan timing kata dan pecahan subtitle dengan durasi suara...',
+        percent: 15,
+        progressLabel: `0/${totalScenesForSync} adegan`,
+        activity: 'Menyelaraskan timing kata, pecahan subtitle, & shot ke durasi audio asli...',
+        detail: 'Menyelaraskan timing kata, pecahan subtitle, dan shot ke durasi audio asli...',
       });
       let totalCues = 0;
       working.globalSubtitleEnabled = true;
-      working.scenes = working.scenes.map((sc, sIdx) => {
+      for (let sIdx = 0; sIdx < working.scenes.length; sIdx++) {
+        if (quickCancelRef.current) throw new Error('__CANCELLED__');
+        const sc = working.scenes[sIdx];
         const synced = syncSceneFromWordTimings(sc, {
           fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
         });
@@ -6747,27 +7244,179 @@ export default function App() {
             synced.subtitle?.titleTag?.trim() ||
             `ADEGAN ${String(sIdx + 1).padStart(2, '0')} · ${(synced.yearLocation || 'KRONIK').toUpperCase()}`,
         };
+        working.scenes[sIdx] = synced;
         totalCues += synced.subtitle.cues?.length ?? 0;
-        return synced;
-      });
+        updateQuickStage('subtitle', {
+          percent: Math.round(((sIdx + 1) / totalScenesForSync) * 100),
+          progressLabel: `${sIdx + 1}/${totalScenesForSync} adegan`,
+          activity: `Menyinkronkan subtitle & keyframe adegan ${sIdx + 1}/${totalScenesForSync} (${synced.subtitle.cues?.length ?? 0} cue)...`,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
       updateQuickStage('subtitle', {
         status: 'done',
         percent: 100,
-        detail: `${totalCues} pecahan subtitle tersinkron otomatis ke timeline.`,
+        progressLabel: `${totalCues} cue`,
+        activity: undefined,
+        detail: `${totalCues} pecahan subtitle & timing shot tersinkron ke audio.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 5: Audio & Musik Latar
+      // Tahap 4: Visual & Animasi — isi foto/ilustrasi AI & keyframe mengikuti timing shot yang sudah pasti
+      currentStageId = 'animation';
+      type QuickVisualTask = {
+        sceneIdx: number;
+        layerId: string | null;
+        prompt: string;
+        keywords?: string;
+        visualType?: string;
+        label: string;
+      };
+      const visualTasks: QuickVisualTask[] = [];
+      working.scenes.forEach((sc, si) => {
+        const draftSc = draft.scenes[si] ?? {};
+        const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
+        if (phLayers.length > 0) {
+          phLayers.forEach((ph, pi) => {
+            const isFloatingObj = ph.layerRole === 'object' || ph.id.startsWith('layer-obj-');
+            const shot = isFloatingObj
+              ? (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id)
+              : (sc.shots || []).find(
+                  (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
+                );
+            visualTasks.push({
+              sceneIdx: si,
+              layerId: ph.id,
+              prompt: ph.visualDescription || shot?.visualDescription || draftSc.visualPrompt || sc.narrationText,
+              keywords: ph.searchKeywords || shot?.searchKeywords,
+              visualType: ph.visualType || shot?.visualType,
+              label: isFloatingObj
+                ? `Adegan ${si + 1}/${working.scenes.length} · ${ph.name || `Objek ${pi + 1}`}`
+                : `Adegan ${si + 1}/${working.scenes.length} · Shot ${pi + 1}/${phLayers.length}`,
+            });
+          });
+        } else {
+          visualTasks.push({
+            sceneIdx: si,
+            layerId: null,
+            prompt: draftSc.visualPrompt || sc.narrationText,
+            label: `Adegan ${si + 1}/${working.scenes.length}`,
+          });
+        }
+      });
+
+      const visualTotal = Math.max(1, visualTasks.length);
+      updateQuickStage('animation', {
+        status: 'running',
+        percent: 5,
+        progressLabel: `0/${visualTotal} visual`,
+        activity: `Menyiapkan ${visualTotal} slot visual & animasi keyframe...`,
+        detail: 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai timing shot...',
+      });
+
+      let visualOk = 0;
+      const excludeSourceUrls: string[] = [];
+      for (let ti = 0; ti < visualTasks.length; ti++) {
+        if (quickCancelRef.current) throw new Error('__CANCELLED__');
+        const task = visualTasks[ti];
+        const sc = working.scenes[task.sceneIdx];
+        const useRealPhoto = prefersRealPhotoForVisual({
+          visualType: task.visualType,
+          projectStyle: config.style || working.comicStylePrompt,
+        });
+        updateQuickStage('animation', {
+          percent: Math.max(6, Math.round(((ti + 0.25) / visualTotal) * 100)),
+          progressLabel: `${ti + 1}/${visualTotal} visual`,
+          activity: `${task.label}: ${useRealPhoto ? 'Mencari foto nyata (Wikipedia/Wikimedia/Openverse)...' : 'Membuat ilustrasi AI...'}`,
+          detail: `${task.label} (${useRealPhoto ? 'Mencari foto nyata' : 'Membuat ilustrasi AI'})...`,
+        });
+
+        const { imageUrl: imgUrl, usedFallback } = await resolveVisualWithCascade({
+          projectId: working.id,
+          sceneId: sc.id,
+          narrationText: sc.narrationText,
+          prompt: task.prompt,
+          keywords: task.keywords,
+          stylePrompt: working.comicStylePrompt,
+          aspectRatio: working.aspectRatio,
+          provider: working.aiImageProvider,
+          preferRealPhoto: useRealPhoto,
+          excludeSourceUrls,
+          fallbackTitle: sc.title,
+        });
+
+        if (imgUrl) {
+          visualOk += 1;
+          if (task.layerId) {
+            sc.layers = sc.layers.map((l) =>
+              l.id === task.layerId
+                ? {
+                    ...l,
+                    imageSrc: imgUrl,
+                    mediaType: 'image',
+                    visible: true,
+                    fitMode:
+                      l.layerRole === 'object' || l.id.startsWith('layer-obj-')
+                        ? 'contain'
+                        : 'cover',
+                  }
+                : l
+            );
+          } else {
+            const newLayer = createDefaultLayer(
+              `ai-layer-${Date.now()}-${task.sceneIdx}`,
+              `Visual (${sc.title})`,
+              imgUrl,
+              'cover',
+              pickDefaultShotMotionPreset(task.sceneIdx),
+              'background'
+            );
+            sc.layers = [newLayer, ...sc.layers];
+          }
+          updateQuickStage('animation', {
+            percent: Math.round(((ti + 1) / visualTotal) * 100),
+            progressLabel: `${ti + 1}/${visualTotal} visual`,
+            activity: `${task.label}: ${
+              usedFallback
+                ? useRealPhoto
+                  ? 'Ilustrasi AI cadangan terpasang'
+                  : 'Visual cadangan terpasang'
+                : useRealPhoto
+                  ? 'Foto nyata terpasang'
+                  : 'Ilustrasi AI terpasang'
+            }.`,
+          });
+        } else {
+          updateQuickStage('animation', {
+            percent: Math.round(((ti + 1) / visualTotal) * 100),
+            progressLabel: `${ti + 1}/${visualTotal} visual`,
+            activity: `${task.label}: Visual belum tersedia, lanjut ke shot berikutnya...`,
+          });
+        }
+      }
+
+      updateQuickStage('animation', {
+        status: 'done',
+        percent: 100,
+        progressLabel: `${visualOk}/${visualTasks.length} visual`,
+        activity: undefined,
+        detail: `${visualOk}/${visualTasks.length} visual & animasi keyframe terpasang.`,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      // Tahap 5: Musik Latar & Mixing — berhenti di Preview Interaktif (tanpa auto-render)
       currentStageId = 'audio';
       updateQuickStage('audio', {
         status: 'running',
-        percent: 35,
+        percent: 30,
+        progressLabel: '1/2 langkah',
+        activity: 'Memilih & membuat musik latar otomatis sesuai suasana adegan...',
         detail: 'Membuat musik latar otomatis sesuai suasana & memasang ducking...',
       });
       try {
         const bgm = await generateAutoBgmOnServer({
           projectId: working.id,
-          style: config.style || working.subtitle,
+          style: config.style || working.comicStylePrompt,
           atmosphere: working.scenes[0]?.atmosphere,
         });
         working.audioSettings = {
@@ -6782,38 +7431,241 @@ export default function App() {
           bgmFadeOutSec: 2.0,
         };
         updateQuickStage('audio', {
-          status: 'done',
-          percent: 100,
-          detail: `${bgm.filename} aktif dengan ducking narasi.`,
+          percent: 80,
+          progressLabel: '2/2 langkah',
+          activity: `Memasang ducking narasi untuk ${bgm.filename} & menyimpan preview...`,
         });
-      } catch {
+        try {
+          const finalized = await saveProjectOnServer(working);
+          setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+        } catch {
+          setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+        }
         updateQuickStage('audio', {
           status: 'done',
           percent: 100,
-          detail: 'Audio narasi siap (tanpa musik latar tambahan).',
+          progressLabel: 'BGM + Ducking',
+          activity: undefined,
+          detail: `${bgm.filename} aktif dengan ducking narasi. Preview siap diputar.`,
+        });
+      } catch {
+        updateQuickStage('audio', {
+          percent: 80,
+          progressLabel: '2/2 langkah',
+          activity: 'Menyimpan audio narasi & proyek siap preview...',
+        });
+        try {
+          const finalized = await saveProjectOnServer(working);
+          setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+        } catch {
+          setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+        }
+        updateQuickStage('audio', {
+          status: 'done',
+          percent: 100,
+          progressLabel: 'Narasi Saja',
+          activity: undefined,
+          detail: 'Audio narasi siap (tanpa musik latar tambahan). Preview siap diputar.',
         });
       }
-
-      try {
-        const finalized = await saveProjectOnServer(working);
-        setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
-      } catch {
-        setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+      setActiveSceneIndex(0);
+      setGlobalTimeSec(0);
+      globalTimeRef.current = 0;
+      setQuickPreviewReady(true);
+    } catch (err) {
+      if (narrationTicker !== null) {
+        window.clearInterval(narrationTicker);
+        narrationTicker = null;
       }
-      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+      const msg = err instanceof Error ? err.message : 'Proses pembuatan preview gagal.';
+      if (msg === '__CANCELLED__') {
+        updateQuickStage(currentStageId, {
+          status: 'cancelled',
+          detail: 'Dibatalkan oleh pengguna.',
+        });
+        setQuickError('Proses dibatalkan. Proyek yang sudah terbentuk tetap tersimpan di Mode Studio.');
+      } else {
+        updateQuickStage(currentStageId, {
+          status: 'error',
+          detail: msg,
+        });
+        setQuickError(msg);
+      }
+    } finally {
+      setQuickRunning(false);
+    }
+  };
 
-      // Tahap 6: Render & Download
-      currentStageId = 'render';
-      updateQuickStage('render', {
-        status: 'running',
-        percent: 5,
-        detail: `Memulai render ${config.format.toUpperCase()} (${config.quality === 'hd' ? '1080p' : '720p'})...`,
-      });
+  const handleRepairQuickCreateMissing = async () => {
+    if (quickRunning || quickRepairingMissing || quickRenderRunning) return;
+    setQuickRepairingMissing(true);
+    setQuickError(null);
+    const working = structuredClone(activeProject);
+    let repairedTts = 0;
+    let repairedVisual = 0;
+    let ttsChanged = false;
+
+    try {
+      // 1. Lengkapi TTS yang masih kosong
+      for (let i = 0; i < working.scenes.length; i++) {
+        const sc = working.scenes[i];
+        if (!sc.narrationText.trim() || sc.audio?.src) continue;
+        try {
+          const tts = await generateTtsOnServer({
+            projectId: working.id,
+            sceneId: sc.id,
+            text: sc.narrationText,
+            provider: working.ttsProvider,
+            voice: working.ttsVoice,
+          });
+          sc.audio = {
+            src: tts.audioUrl,
+            durationSec: tts.durationSec,
+            volume: 1,
+            sourceType: 'tts',
+            provider: tts.provider,
+            voice: tts.voice,
+            wordTimings: tts.wordTimings,
+          };
+          repairedTts += 1;
+          ttsChanged = true;
+        } catch {
+          // lanjutkan adegan berikutnya
+        }
+      }
+
+      if (ttsChanged) {
+        working.scenes = working.scenes.map((sc) =>
+          syncSceneFromWordTimings(sc, {
+            fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+          })
+        );
+      }
+
+      // 2. Lengkapi visual placeholder / adegan tanpa gambar
+      const excludeSourceUrls: string[] = [];
+      for (let si = 0; si < working.scenes.length; si++) {
+        const sc = working.scenes[si];
+        const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
+        if (phLayers.length > 0) {
+          for (const ph of phLayers) {
+            const isFloatingObj = ph.layerRole === 'object' || ph.id.startsWith('layer-obj-');
+            const shot = isFloatingObj
+              ? (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id)
+              : (sc.shots || []).find(
+                  (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
+                );
+            const prompt = ph.visualDescription || shot?.visualDescription || sc.narrationText;
+            const useRealPhoto = prefersRealPhotoForVisual({
+              visualType: ph.visualType || shot?.visualType,
+              projectStyle: working.comicStylePrompt,
+            });
+            const { imageUrl: imgUrl } = await resolveVisualWithCascade({
+              projectId: working.id,
+              sceneId: sc.id,
+              narrationText: sc.narrationText,
+              prompt,
+              keywords: ph.searchKeywords || shot?.searchKeywords,
+              stylePrompt: working.comicStylePrompt,
+              aspectRatio: working.aspectRatio,
+              provider: working.aiImageProvider,
+              preferRealPhoto: useRealPhoto,
+              excludeSourceUrls,
+              fallbackTitle: sc.title,
+            });
+            if (imgUrl) {
+              repairedVisual += 1;
+              sc.layers = sc.layers.map((l) =>
+                l.id === ph.id
+                  ? {
+                      ...l,
+                      imageSrc: imgUrl,
+                      mediaType: 'image',
+                      visible: true,
+                      fitMode:
+                        l.layerRole === 'object' || l.id.startsWith('layer-obj-')
+                          ? 'contain'
+                          : 'cover',
+                    }
+                  : l
+              );
+            }
+          }
+        } else if (!sc.layers.some((l) => l.visible && Boolean(l.imageSrc) && !isShotPlaceholderSrc(l.imageSrc))) {
+          const { imageUrl: imgUrl } = await resolveVisualWithCascade({
+            projectId: working.id,
+            sceneId: sc.id,
+            narrationText: sc.narrationText,
+            prompt: sc.narrationText || sc.title,
+            stylePrompt: working.comicStylePrompt,
+            aspectRatio: working.aspectRatio,
+            provider: working.aiImageProvider,
+            preferRealPhoto: prefersRealPhotoForVisual({ projectStyle: working.comicStylePrompt }),
+            excludeSourceUrls,
+            fallbackTitle: sc.title,
+          });
+          if (imgUrl) {
+            repairedVisual += 1;
+            sc.layers = [
+              createDefaultLayer(
+                `ai-layer-${Date.now()}-${si}`,
+                `Visual (${sc.title})`,
+                imgUrl,
+                'cover',
+                pickDefaultShotMotionPreset(si),
+                'background'
+              ),
+              ...sc.layers,
+            ];
+          }
+        }
+      }
+
+      const saved = await saveProjectOnServer(working);
+      setProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+
+      const stats = computeQuickPreviewStats(saved);
+      if (stats) {
+        updateQuickStage('voiceover', {
+          detail: `${stats.ttsReadyCount}/${Math.max(1, stats.ttsTotalCount)} adegan memiliki voiceover narasi.`,
+        });
+        updateQuickStage('animation', {
+          detail: `${stats.visualReadyCount}/${Math.max(1, stats.visualTotalCount)} visual & animasi keyframe terpasang.`,
+        });
+      }
+      if (repairedTts === 0 && repairedVisual === 0) {
+        setQuickError('Provider AI atau gambar sedang sibuk/limit. Coba lagi sebentar atau lengkapi lewat Mode Studio.');
+      }
+    } catch (err) {
+      setQuickError(err instanceof Error ? err.message : 'Gagal melengkapi bagian yang kosong.');
+    } finally {
+      setQuickRepairingMissing(false);
+    }
+  };
+
+  const handleStartQuickManualRender = async (
+    format: 'mp4' | 'webm',
+    quality: 'standard' | 'hd'
+  ) => {
+    if (quickRunning || quickRenderRunning || quickRepairingMissing) return;
+    quickRenderCancelRef.current = false;
+    quickRenderJobIdRef.current = null;
+    setIsPlaying(false);
+    gaplessAudio.stopAll();
+    setQuickError(null);
+    setQuickRenderRunning(true);
+    setQuickRenderProgress(5);
+    setQuickRenderEtaSec(null);
+    setQuickRenderMessage(`Memulai render ${format.toUpperCase()} (${quality === 'hd' ? '1080p' : '720p'})...`);
+    setQuickResultAspectRatio(activeProject.aspectRatio);
+    setQuickResultFormat(format);
+
+    try {
       const startedJob = await startRenderOnServer(
-        working,
-        config.format,
-        config.quality,
-        config.aspectRatio
+        activeProject,
+        format,
+        quality,
+        activeProject.aspectRatio
       );
       quickRenderJobIdRef.current = startedJob.id;
 
@@ -6823,56 +7675,40 @@ export default function App() {
         latestJob.status === 'rendering' ||
         latestJob.status === 'encoding'
       ) {
-        if (quickCancelRef.current) {
+        if (quickRenderCancelRef.current) {
           await cancelRenderJob(latestJob.id).catch(() => undefined);
-          throw new Error('__CANCELLED__');
+          throw new Error('__RENDER_CANCELLED__');
         }
         await new Promise((r) => window.setTimeout(r, 600));
-        if (quickCancelRef.current) {
+        if (quickRenderCancelRef.current) {
           await cancelRenderJob(latestJob.id).catch(() => undefined);
-          throw new Error('__CANCELLED__');
+          throw new Error('__RENDER_CANCELLED__');
         }
         latestJob = await pollRenderJob(latestJob.id);
-        const etaNote =
-          typeof latestJob.etaSec === 'number' && latestJob.etaSec > 1
-            ? ` · ± ${Math.round(latestJob.etaSec)} dtk`
-            : '';
-        updateQuickStage('render', {
-          percent: Math.max(5, Math.min(99, latestJob.progress || 5)),
-          detail: `${latestJob.message || 'Sedang merender video...'}${etaNote}`,
-        });
+        setQuickRenderProgress(Math.max(5, Math.min(99, latestJob.progress || 5)));
+        setQuickRenderMessage(latestJob.message || 'Sedang merender video...');
+        setQuickRenderEtaSec(typeof latestJob.etaSec === 'number' ? latestJob.etaSec : null);
       }
 
       if (latestJob.status === 'done' && latestJob.outputUrl) {
         setQuickResultVideoUrl(latestJob.outputUrl);
-        updateQuickStage('render', {
-          status: 'done',
-          percent: 100,
-          detail: `Render ${config.format.toUpperCase()} selesai. Video siap ditonton & diunduh.`,
-        });
+        setQuickRenderProgress(100);
+        setQuickRenderMessage(`Render ${format.toUpperCase()} selesai.`);
       } else if (latestJob.status === 'cancelled') {
-        throw new Error('__CANCELLED__');
+        throw new Error('__RENDER_CANCELLED__');
       } else {
         throw new Error(latestJob.error || 'Render video di server gagal diselesaikan.');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Proses pembuatan video gagal.';
-      if (msg === '__CANCELLED__') {
-        updateQuickStage(currentStageId, {
-          status: 'cancelled',
-          detail: 'Dibatalkan oleh pengguna.',
-        });
-        setQuickError('Proses otomatis dibatalkan. Proyek yang sudah terbentuk tetap tersimpan di Mode Studio.');
+      const msg = err instanceof Error ? err.message : 'Render video gagal.';
+      if (msg === '__RENDER_CANCELLED__') {
+        setQuickError('Render dibatalkan oleh pengguna.');
       } else {
-        updateQuickStage(currentStageId, {
-          status: 'error',
-          detail: msg,
-        });
         setQuickError(msg);
       }
     } finally {
       quickRenderJobIdRef.current = null;
-      setQuickRunning(false);
+      setQuickRenderRunning(false);
     }
   };
 
@@ -6885,176 +7721,173 @@ export default function App() {
     setBusyState({ message: 'Menulis naskah & koreografi kreatif dengan AI...', percent: 10 });
     try {
       await flushPendingSave();
-      const draft = await generateStoryboardOnServer({ topic, sceneCount, style });
+      const draft = await generateStoryboardOnServer({
+        topic,
+        sceneCount,
+        style,
+        aspectRatio: ratio,
+      });
       setBusyState({ message: 'Menyusun adegan, shot, overlay & animasi...', percent: 24 });
-      const proj = buildProjectFromStoryboardDraft(draft, ratio);
+      const proj = buildProjectFromStoryboardDraft(
+        {
+          ...(draft && typeof draft === 'object' ? draft : {}),
+          projectTitle:
+            String((draft as any)?.projectTitle ?? (draft as any)?.title ?? '').trim() ||
+            topic.trim(),
+        },
+        ratio
+      );
       const saved = await createProjectOnServer(proj.title, ratio, proj);
       setProjects((prev) => [saved, ...prev]);
       setActiveProjectId(saved.id);
       setActiveSceneIndex(0);
       setGlobalTimeSec(0);
 
-    // Perkaya proyek: generate TTS, sinkronisasi word timings, & isi gambar per shot (foto nyata vs AI)
-    const working = structuredClone(saved);
-    const totalSteps =
-      working.scenes.length +
-      working.scenes.reduce((acc, sc) => {
-        const count = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc)).length;
-        return acc + (count > 0 ? count : 1);
-      }, 0);
-    let completedSteps = 0;
-    const updateAiProgress = (msg: string) => {
-      setBusyState({
-        message: msg,
-        percent: Math.min(96, Math.round(28 + (completedSteps / Math.max(1, totalSteps)) * 68)),
-        current: completedSteps + 1,
-        total: totalSteps,
-      });
-    };
-
-    for (let i = 0; i < working.scenes.length; i++) {
-      let sc = working.scenes[i];
-      const draftScene: any = draft.scenes[i] ?? {};
-      updateAiProgress(`Menghasilkan narasi suara adegan ${i + 1}/${working.scenes.length}...`);
-      try {
-        const tts = await generateTtsOnServer({
-          projectId: saved.id,
-          sceneId: sc.id,
-          text: sc.narrationText,
-          provider: working.ttsProvider,
-          voice: working.ttsVoice,
+      // Perkaya proyek: generate TTS, sinkronisasi word timings, & isi gambar per shot (foto nyata vs AI)
+      const working = structuredClone(saved);
+      const totalSteps =
+        working.scenes.length +
+        working.scenes.reduce((acc, sc) => {
+          const count = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc)).length;
+          return acc + (count > 0 ? count : 1);
+        }, 0);
+      let completedSteps = 0;
+      const excludeSourceUrls: string[] = [];
+      const updateAiProgress = (msg: string) => {
+        setBusyState({
+          message: msg,
+          percent: Math.min(96, Math.round(28 + (completedSteps / Math.max(1, totalSteps)) * 68)),
+          current: completedSteps + 1,
+          total: totalSteps,
         });
-        sc.audio = {
-          src: tts.audioUrl,
-          durationSec: tts.durationSec,
-          volume: 1,
-          sourceType: 'tts',
-          provider: tts.provider,
-          voice: tts.voice,
-          wordTimings: tts.wordTimings,
-        };
-        sc = syncSceneFromWordTimings(sc, {
-          fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
-        });
-        working.scenes[i] = sc;
-      } catch {
-        // Abaikan kegagalan TTS; pengguna dapat membuatnya manual.
-      }
-      completedSteps += 1;
+      };
 
-      const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
-      if (phLayers.length > 0) {
-        for (let pi = 0; pi < phLayers.length; pi++) {
-          const ph = phLayers[pi];
-          const shot = (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id);
-          const promptText = shot?.visualDescription || draftScene.visualPrompt || sc.narrationText;
-          const useRealPhoto = isRealPhotoVisualType(shot?.visualType);
-          updateAiProgress(
-            useRealPhoto
-              ? `Mencari foto nyata adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`
-              : `Membuat ilustrasi adegan ${i + 1} shot ${pi + 1}/${phLayers.length}...`
-          );
-          let imgUrl = '';
-          if (useRealPhoto) {
-            try {
-              const free = await searchFreeImageOnServer({
-                query: promptText,
-                projectId: saved.id,
-                sceneId: sc.id,
-              });
-              imgUrl = free.imageUrl;
-            } catch {
-              try {
-                const img = await generateComicImageOnServer({
-                  projectId: saved.id,
-                  sceneId: sc.id,
-                  narrationText: sc.narrationText,
-                  customVisualPrompt: promptText,
-                  stylePrompt: working.comicStylePrompt,
-                  aspectRatio: working.aspectRatio,
-                  provider: working.aiImageProvider,
-                });
-                imgUrl = img.imageUrl;
-              } catch {
-                imgUrl = '';
-              }
-            }
-          } else {
-            try {
-              const img = await generateComicImageOnServer({
-                projectId: saved.id,
-                sceneId: sc.id,
-                narrationText: sc.narrationText,
-                customVisualPrompt: promptText,
-                stylePrompt: working.comicStylePrompt,
-                aspectRatio: working.aspectRatio,
-                provider: working.aiImageProvider,
-              });
-              imgUrl = img.imageUrl;
-            } catch {
-              try {
-                const free = await searchFreeImageOnServer({
-                  query: promptText,
-                  projectId: saved.id,
-                  sceneId: sc.id,
-                });
-                imgUrl = free.imageUrl;
-              } catch {
-                imgUrl = '';
-              }
-            }
-          }
-          if (imgUrl) {
-            sc.layers = sc.layers.map((l) =>
-              l.id === ph.id
-                ? {
-                    ...l,
-                    imageSrc: imgUrl,
-                    mediaType: 'image',
-                    visible: true,
-                    fitMode: l.id.startsWith('layer-obj-') ? 'contain' : 'cover',
-                  }
-                : l
-            );
-          }
-          completedSteps += 1;
-        }
-      } else {
-        updateAiProgress(`Membuat ilustrasi adegan ${i + 1}/${working.scenes.length}...`);
+      for (let i = 0; i < working.scenes.length; i++) {
+        let sc = working.scenes[i];
+        const draftScene: any = draft.scenes[i] ?? {};
+        updateAiProgress(`Menghasilkan narasi suara adegan ${i + 1}/${working.scenes.length}...`);
         try {
-          const img = await generateComicImageOnServer({
+          const tts = await generateTtsOnServer({
+            projectId: saved.id,
+            sceneId: sc.id,
+            text: sc.narrationText,
+            provider: working.ttsProvider,
+            voice: working.ttsVoice,
+          });
+          sc.audio = {
+            src: tts.audioUrl,
+            durationSec: tts.durationSec,
+            volume: 1,
+            sourceType: 'tts',
+            provider: tts.provider,
+            voice: tts.voice,
+            wordTimings: tts.wordTimings,
+          };
+          sc = syncSceneFromWordTimings(sc, {
+            fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+          });
+          working.scenes[i] = sc;
+        } catch {
+          // Abaikan kegagalan TTS; pengguna dapat membuatnya manual.
+        }
+        completedSteps += 1;
+
+        const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
+        if (phLayers.length > 0) {
+          for (let pi = 0; pi < phLayers.length; pi++) {
+            const ph = phLayers[pi];
+            const isFloatingObj = ph.layerRole === 'object' || ph.id.startsWith('layer-obj-');
+            const shot = isFloatingObj
+              ? (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id)
+              : (sc.shots || []).find(
+                  (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
+                );
+            const promptText =
+              ph.visualDescription || shot?.visualDescription || draftScene.visualPrompt || sc.narrationText;
+            const useRealPhoto = prefersRealPhotoForVisual({
+              visualType: ph.visualType || shot?.visualType,
+              projectStyle: style || working.comicStylePrompt,
+            });
+            updateAiProgress(
+              useRealPhoto
+                ? `Mencari foto nyata adegan ${i + 1} (${pi + 1}/${phLayers.length})...`
+                : `Membuat ilustrasi adegan ${i + 1} (${pi + 1}/${phLayers.length})...`
+            );
+            const { imageUrl: imgUrl } = await resolveVisualWithCascade({
+              projectId: saved.id,
+              sceneId: sc.id,
+              narrationText: sc.narrationText,
+              prompt: promptText,
+              keywords: ph.searchKeywords || shot?.searchKeywords,
+              stylePrompt: working.comicStylePrompt,
+              aspectRatio: working.aspectRatio,
+              provider: working.aiImageProvider,
+              preferRealPhoto: useRealPhoto,
+              excludeSourceUrls,
+              fallbackTitle: sc.title,
+            });
+            if (imgUrl) {
+              sc.layers = sc.layers.map((l) =>
+                l.id === ph.id
+                  ? {
+                      ...l,
+                      imageSrc: imgUrl,
+                      mediaType: 'image',
+                      visible: true,
+                      fitMode:
+                        l.layerRole === 'object' || l.id.startsWith('layer-obj-')
+                          ? 'contain'
+                          : 'cover',
+                    }
+                  : l
+              );
+            }
+            completedSteps += 1;
+          }
+        } else {
+          const preferPhoto = prefersRealPhotoForVisual({
+            projectStyle: style || working.comicStylePrompt,
+          });
+          updateAiProgress(
+            preferPhoto
+              ? `Mencari foto nyata adegan ${i + 1}/${working.scenes.length}...`
+              : `Membuat ilustrasi adegan ${i + 1}/${working.scenes.length}...`
+          );
+          const { imageUrl } = await resolveVisualWithCascade({
             projectId: saved.id,
             sceneId: sc.id,
             narrationText: sc.narrationText,
-            customVisualPrompt: draftScene.visualPrompt,
+            prompt: draftScene.visualPrompt || sc.narrationText,
             stylePrompt: working.comicStylePrompt,
             aspectRatio: working.aspectRatio,
             provider: working.aiImageProvider,
+            preferRealPhoto: preferPhoto,
+            excludeSourceUrls,
+            fallbackTitle: sc.title,
           });
-          const layerId = `ai-layer-${Date.now()}-${i}`;
-          const newLayer = createDefaultLayer(
-            layerId,
-            `Ilustrasi AI (${sc.title})`,
-            img.imageUrl,
-            'cover',
-            'none',
-            'background'
-          );
-          sc.layers = [newLayer, ...sc.layers];
-        } catch {
-          // Abaikan kegagalan gambar; pengguna dapat membuatnya manual.
+          if (imageUrl) {
+            const layerId = `ai-layer-${Date.now()}-${i}`;
+            const newLayer = createDefaultLayer(
+              layerId,
+              `Visual (${sc.title})`,
+              imageUrl,
+              'cover',
+              pickDefaultShotMotionPreset(i),
+              'background'
+            );
+            sc.layers = [newLayer, ...sc.layers];
+          }
+          completedSteps += 1;
         }
-        completedSteps += 1;
       }
-    }
 
-    setBusyState({ message: 'Menyimpan proyek AI ke server...', percent: 98 });
-    try {
-      const finalized = await saveProjectOnServer(working);
-      setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
-    } catch {
-      setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
-    }
+      setBusyState({ message: 'Menyimpan proyek AI ke server...', percent: 98 });
+      try {
+        const finalized = await saveProjectOnServer(working);
+        setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+      } catch {
+        setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+      }
     } finally {
       setBusyState(null);
     }
@@ -7120,7 +7953,8 @@ export default function App() {
       sc: ComicScene,
       ratio: AspectRatioMode,
       rawShots?: AssistantAction['shots'],
-      fallbackVisualDesc?: string
+      fallbackVisualDesc?: string,
+      rawOverlayObjects?: AssistantAction['overlayObjects']
     ): ComicScene => {
       const normalizedShots =
         Array.isArray(rawShots) && rawShots.length > 0
@@ -7134,8 +7968,26 @@ export default function App() {
                 },
               ]
             : [];
-      if (normalizedShots.length === 0) return sc;
+      const hasSceneOverlayObjects =
+        Array.isArray(rawOverlayObjects) && rawOverlayObjects.length > 0;
+      if (normalizedShots.length === 0) {
+        if (hasSceneOverlayObjects) {
+          const appendedObjs = buildFloatingObjectLayersFromDraft({
+            idSeed: `ai-${Date.now()}`,
+            sceneDurationSec: Math.max(2, sc.durationSec || 5),
+            aspectRatio: ratio,
+            cues: sc.subtitle?.cues || [],
+            shots: sc.shots || [],
+            sceneOverlayObjects: rawOverlayObjects,
+          });
+          if (appendedObjs.length > 0) {
+            return { ...sc, layers: [...sc.layers, ...appendedObjs] };
+          }
+        }
+        return sc;
+      }
 
+      const safeRatio: '9:16' | '16:9' = ratio === '16:9' ? '16:9' : '9:16';
       const dur = Math.max(2, sc.durationSec || 5);
       const sceneCues = Array.isArray(sc.subtitle?.cues) ? sc.subtitle.cues : [];
       const sceneCueMap = new Map(sceneCues.map((c) => [c.id, c]));
@@ -7207,80 +8059,145 @@ export default function App() {
         const hasRealPrevMedia = Boolean(
           prevLayer && prevLayer.imageSrc && !isShotPlaceholderSrc(prevLayer.imageSrc)
         );
+        const shotId = prevShot?.id || `shot-ai-${Date.now()}-${si + 1}`;
         const layerId = prevLayer?.id || `layer-shot-ai-${Date.now()}-${si + 1}`;
         const desc = String(
           rawShot?.visualDescription || rawShot?.visualPrompt || fallbackVisualDesc || ''
         ).trim();
+        const searchKw =
+          typeof rawShot?.searchKeywords === 'string' && rawShot.searchKeywords.trim()
+            ? rawShot.searchKeywords.trim()
+            : undefined;
         const narrationText =
           String(rawShot?.narration || '').trim() ||
           resolvedExplicitCues.map((c) => c.text.trim()).filter(Boolean).join(' ');
         const accent = BLUEPRINT_MARKER_COLORS[si % BLUEPRINT_MARKER_COLORS.length];
 
+        const transitionOutStr =
+          typeof rawShot?.transitionOut === 'string'
+            ? rawShot.transitionOut
+            : rawShot?.transitionOut &&
+                typeof rawShot.transitionOut === 'object' &&
+                typeof rawShot.transitionOut.mode === 'string'
+              ? rawShot.transitionOut.mode
+              : undefined;
+
         plans.push({
-          id: prevShot?.id || `shot-ai-${Date.now()}-${si + 1}`,
+          id: shotId,
           label: shotNo,
           startSec,
           endSec,
           narration: narrationText,
           visualDescription: desc,
+          ...(searchKw ? { searchKeywords: searchKw } : {}),
           visualType: rawShot?.visualType,
           cameraMovement: rawShot?.cameraMovement,
-          transitionOut: rawShot?.transitionOut,
+          transitionOut: transitionOutStr,
           placeholderLayerId: layerId,
           ...(matchedCueIds.length > 0 ? { cueIds: matchedCueIds } : {}),
         });
 
-        const shotKfs = normalizeAiKeyframes((rawShot as any)?.keyframes, layerId, {
+        const layerRole: 'background' | 'object' =
+          rawShot?.layerRole === 'object' ? 'object' : 'background';
+        const fitMode: 'cover' | 'contain' =
+          rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain'
+            ? rawShot.fitMode
+            : layerRole === 'object'
+              ? 'contain'
+              : 'cover';
+        const baseGeom = sanitizeLayerGeometry({
           x: 50,
           y: 50,
-          scale: 1,
-          rotation: 0,
-          opacity: 1,
+          scale: layerRole === 'object' ? 0.56 : 1,
+          layerRole,
+          fitMode,
+          aspectRatio: safeRatio,
         });
+        const shotKfs = normalizeAnchoredKeyframes({
+          rawKfs: (rawShot as any)?.keyframes,
+          idPrefix: layerId,
+          fallback: {
+            x: baseGeom.x,
+            y: baseGeom.y,
+            scale: baseGeom.scale,
+            rotation: 0,
+            opacity: 1,
+          },
+          windowFromSec: startSec,
+          windowToSec: isLast ? dur : endSec,
+          sceneDurationSec: dur,
+          clampMode: layerRole === 'object' ? 'object' : 'background',
+          aspectRatio: safeRatio,
+        });
+        const hasCameraMove =
+          typeof rawShot?.cameraMovement === 'string' &&
+          rawShot.cameraMovement.trim() !== '' &&
+          rawShot.cameraMovement.trim().toLowerCase() !== 'none' &&
+          rawShot.cameraMovement.trim().toLowerCase() !== 'static';
+        const resolvedMotion =
+          typeof (rawShot as any)?.motionPreset === 'string' &&
+          (rawShot as any).motionPreset.trim() &&
+          (rawShot as any).motionPreset !== 'none'
+            ? ((rawShot as any).motionPreset as any)
+            : shotKfs.length >= 2 || hasCameraMove
+              ? 'none'
+              : pickDefaultShotMotionPreset(si);
 
         if (hasRealPrevMedia && prevLayer) {
           existingShotLayerIds.add(prevLayer.id);
           nextShotLayers.push({
             ...prevLayer,
+            shotId,
+            layerRole,
+            fitMode,
             visibleFromSec: startSec,
             visibleToSec: isLast ? null : endSec,
-            ...(typeof (rawShot as any)?.motionPreset === 'string'
-              ? { motionPreset: (rawShot as any).motionPreset as any }
-              : {}),
-            ...(rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain'
-              ? { fitMode: rawShot.fitMode }
-              : {}),
+            motionPreset: resolvedMotion,
             ...(shotKfs.length > 0 ? { keyframes: shotKfs } : {}),
           });
         } else {
           if (prevLayer) existingShotLayerIds.add(prevLayer.id);
-          nextShotLayers.push(
-            shotPlaceholderLayer({
+          nextShotLayers.push({
+            ...shotPlaceholderLayer({
               id: layerId,
               shotNo,
               visualLabel: isRealPhotoVisualType(rawShot?.visualType) ? 'Foto Nyata' : 'Visual AI',
               description: desc || narrationText,
               accent,
-              aspectRatio: ratio,
+              aspectRatio: safeRatio,
               startSec,
               endSec,
               sceneDurationSec: dur,
-              transitionIn:
-                si > 0 ? { mode: 'fade', durationSec: 0.25 } : { mode: 'none', durationSec: 0 },
+              transitionIn: rawShot?.transitionIn
+                ? objectTransitionForShot(rawShot.transitionIn)
+                : si > 0
+                  ? { mode: 'fade', durationSec: 0.25 }
+                  : { mode: 'none', durationSec: 0 },
               transitionOut: !isLast
                 ? objectTransitionForShot(rawShot?.transitionOut)
                 : { mode: 'none', durationSec: 0 },
-              motionPreset:
-                typeof (rawShot as any)?.motionPreset === 'string'
-                  ? ((rawShot as any).motionPreset as any)
-                  : 'none',
-              fitMode:
-                rawShot?.fitMode === 'cover' || rawShot?.fitMode === 'contain'
-                  ? rawShot.fitMode
-                  : 'contain',
-              keyframes: shotKfs.length > 0 ? shotKfs : undefined,
-            })
-          );
+              motionPreset: resolvedMotion,
+              motionIntensity: 0.85,
+              layerRole,
+              fitMode,
+              keyframes:
+                shotKfs.length > 0
+                  ? shotKfs
+                  : [
+                      {
+                        id: `${layerId}-kf-0`,
+                        time: startSec,
+                        x: baseGeom.x,
+                        y: baseGeom.y,
+                        scale: baseGeom.scale,
+                        rotation: 0,
+                        opacity: 1,
+                        easing: 'easeInOut',
+                      },
+                    ],
+            }),
+            shotId,
+          });
         }
 
         if (startSec > 0.05 && startSec < dur - 0.05) {
@@ -7296,13 +8213,22 @@ export default function App() {
       });
 
       const preservedOtherLayers = sc.layers.filter((l) => !existingShotLayerIds.has(l.id));
+      const floatingObjLayers = buildFloatingObjectLayersFromDraft({
+        idSeed: `ai-${Date.now()}`,
+        sceneDurationSec: dur,
+        aspectRatio: safeRatio,
+        cues: sceneCues,
+        shots: plans,
+        sceneOverlayObjects: rawOverlayObjects,
+        perShotRawShots: normalizedShots as unknown[],
+      });
       const preservedSubMarkers = (sc.markers || []).filter((m) => m.kind === 'subtitle');
       const kfs = buildCameraKeyframesFromShots(plans, dur);
 
       return {
         ...sc,
         shots: plans,
-        layers: [...nextShotLayers, ...preservedOtherLayers],
+        layers: [...nextShotLayers, ...floatingObjLayers, ...preservedOtherLayers],
         markers: [...nextShotMarkers, ...preservedSubMarkers].sort((a, b) => a.timeSec - b.timeSec),
         ...(kfs.length > 0 ? { cameraKeyframes: kfs, cameraMotionPreset: 'none' as const } : {}),
       };
@@ -7322,6 +8248,24 @@ export default function App() {
       if (typeof action.cueIndex === 'number' && action.cueIndex >= 0 && action.cueIndex < cues.length) {
         const found = cues[action.cueIndex];
         if (found) return { cueId: found.id, startSec: found.start, endSec: found.end };
+      }
+      return null;
+    };
+
+    const resolveShotTargetForAction = (
+      sc: ComicScene | undefined,
+      action: AssistantAction
+    ): { shotId: string; startSec: number; endSec: number } | null => {
+      if (!sc) return null;
+      const shots = Array.isArray(sc.shots) ? sc.shots : [];
+      if (shots.length === 0) return null;
+      if (typeof action.shotId === 'string' && action.shotId.trim()) {
+        const found = shots.find((sh) => sh.id === action.shotId);
+        if (found) return { shotId: found.id, startSec: found.startSec, endSec: found.endSec };
+      }
+      if (typeof action.shotIndex === 'number' && action.shotIndex >= 0 && action.shotIndex < shots.length) {
+        const found = shots[action.shotIndex];
+        if (found) return { shotId: found.id, startSec: found.startSec, endSec: found.endSec };
       }
       return null;
     };
@@ -7380,7 +8324,8 @@ export default function App() {
                 typeof (action as any).narrationText === 'string' ||
                 typeof (action as any).yearLocation === 'string' ||
                 typeof action.visualDescription === 'string' ||
-                (Array.isArray(action.shots) && action.shots.length > 0);
+                (Array.isArray(action.shots) && action.shots.length > 0) ||
+                (Array.isArray(action.overlayObjects) && action.overlayObjects.length > 0);
               if (hasContent) {
                 updateActiveProject((proj) => {
                   const scenes = [...proj.scenes];
@@ -7408,7 +8353,8 @@ export default function App() {
                     sc,
                     proj.aspectRatio,
                     action.shots,
-                    action.visualDescription
+                    action.visualDescription,
+                    action.overlayObjects
                   );
                   scenes[last] = sc;
                   return { ...proj, scenes };
@@ -7525,7 +8471,8 @@ export default function App() {
                   sc,
                   proj.aspectRatio,
                   action.shots,
-                  visualDesc
+                  visualDesc,
+                  action.overlayObjects
                 );
                 return { ...proj, scenes };
               }
@@ -7545,7 +8492,8 @@ export default function App() {
                 sc,
                 proj.aspectRatio,
                 action.shots,
-                action.visualDescription ?? action.text
+                action.visualDescription ?? action.text,
+                action.overlayObjects
               );
               return { ...proj, scenes };
             });
@@ -7633,70 +8581,78 @@ export default function App() {
             const idx =
               typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
             let imageSrc = (action as any).imageSrc as string | undefined;
-            const query = (action as any).topic || (action as any).text || action.title;
+            const keywords =
+              typeof action.searchKeywords === 'string' && action.searchKeywords.trim()
+                ? action.searchKeywords.trim()
+                : typeof action.searchQuery === 'string' && action.searchQuery.trim()
+                  ? action.searchQuery.trim()
+                  : undefined;
+            const query =
+              (action as any).topic || (action as any).text || action.title || keywords || '';
             const projNow = activeProjectRef.current;
             const targetSc = projNow?.scenes[idx];
-            if (!imageSrc && query) {
-              if (action.visualMode === 'ai' && projNow && targetSc) {
-                setBusyMessage(`Membuat visual AI untuk objek adegan ${idx + 1}...`);
-                try {
-                  const aiRes = await generateComicImageOnServer({
-                    projectId: projNow.id,
-                    sceneId: targetSc.id,
-                    narrationText: targetSc.narrationText,
-                    customVisualPrompt: String(query),
-                    stylePrompt: projNow.comicStylePrompt,
-                    aspectRatio: projNow.aspectRatio,
-                    provider: projNow.aiImageProvider,
-                  });
-                  imageSrc = aiRes?.imageUrl;
-                } catch {
-                  try {
-                    const free = await searchFreeImageOnServer({
-                      query: String(query),
-                      projectId: projNow.id,
-                      sceneId: targetSc.id,
-                    });
-                    imageSrc = free?.imageUrl;
-                  } catch {
-                    imageSrc = undefined;
-                  }
-                } finally {
-                  setBusyMessage(null);
-                }
-              } else {
-                setBusyMessage(`Mencari gambar untuk objek adegan ${idx + 1}...`);
-                try {
-                  const free = await searchFreeImageOnServer({
-                    query: String(query),
-                    projectId: projNow?.id,
-                    sceneId: targetSc?.id,
-                  });
-                  imageSrc = free?.imageUrl;
-                } catch {
-                  imageSrc = undefined;
-                } finally {
-                  setBusyMessage(null);
-                }
+            if (!imageSrc && (query || keywords) && projNow && targetSc) {
+              const strictMode =
+                action.visualMode === 'ai'
+                  ? 'ai'
+                  : action.visualMode === 'free-stock'
+                    ? 'free-stock'
+                    : undefined;
+              const preferRealPhoto =
+                strictMode === 'ai'
+                  ? false
+                  : strictMode === 'free-stock'
+                    ? true
+                    : prefersRealPhotoForVisual({ projectStyle: projNow.comicStylePrompt });
+              setBusyMessage(
+                preferRealPhoto
+                  ? `Mencari foto nyata untuk objek adegan ${idx + 1}...`
+                  : `Membuat visual AI untuk objek adegan ${idx + 1}...`
+              );
+              try {
+                const { imageUrl } = await resolveVisualWithCascade({
+                  projectId: projNow.id,
+                  sceneId: targetSc.id,
+                  narrationText: targetSc.narrationText,
+                  prompt: String(query || targetSc.title),
+                  keywords,
+                  stylePrompt: projNow.comicStylePrompt,
+                  aspectRatio: projNow.aspectRatio,
+                  provider: projNow.aiImageProvider,
+                  preferRealPhoto,
+                  strictMode,
+                  fallbackTitle: targetSc.title,
+                });
+                imageSrc = imageUrl || undefined;
+              } finally {
+                setBusyMessage(null);
               }
             }
             updateActiveProject((proj) => {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const safeRatio: '9:16' | '16:9' = proj.aspectRatio === '16:9' ? '16:9' : '9:16';
+              const sceneDur = Math.max(0.5, sc.durationSec || 7);
               const layerId = `layer-ai-${Date.now()}`;
               const layerRole =
                 (action as any).layerRole === 'background' || (action as any).layerRole === 'object'
                   ? (action as any).layerRole
                   : 'object';
-              const motionPreset = (action as any).motionPreset || 'none';
+              const motionPreset =
+                typeof (action as any).motionPreset === 'string' &&
+                (action as any).motionPreset.trim() &&
+                (action as any).motionPreset !== 'none'
+                  ? (action as any).motionPreset
+                  : layerRole === 'object'
+                    ? 'float'
+                    : 'none';
               const fitMode =
                 (action as any).fitMode === 'cover' || (action as any).fitMode === 'contain'
                   ? (action as any).fitMode
                   : layerRole === 'background'
                     ? 'cover'
                     : 'contain';
-              const defaultScale = layerRole === 'object' ? 0.45 : 1;
               const newLayer = createDefaultLayer(
                 layerId,
                 action.title || 'Layer AI',
@@ -7705,10 +8661,24 @@ export default function App() {
                 motionPreset,
                 layerRole
               );
+              if (query) newLayer.visualDescription = String(query);
+              if (keywords) newLayer.searchKeywords = keywords;
               const cueTarget = resolveCueTargetForAction(sc, action);
+              const shotTarget = resolveShotTargetForAction(sc, action);
               if (typeof (action as any).visible === 'boolean') newLayer.visible = (action as any).visible;
               if (typeof (action as any).blendMode === 'string') newLayer.blendMode = (action as any).blendMode as any;
-              if (cueTarget) {
+              if (cueTarget && shotTarget) {
+                newLayer.cueId = cueTarget.cueId;
+                newLayer.shotId = shotTarget.shotId;
+                newLayer.visibleFromSec =
+                  typeof action.visibleFromSec === 'number'
+                    ? Math.max(0, action.visibleFromSec)
+                    : Math.max(shotTarget.startSec, cueTarget.startSec);
+                newLayer.visibleToSec =
+                  action.visibleToSec !== undefined
+                    ? action.visibleToSec
+                    : Math.max(cueTarget.endSec, shotTarget.endSec);
+              } else if (cueTarget) {
                 newLayer.cueId = cueTarget.cueId;
                 newLayer.visibleFromSec =
                   typeof action.visibleFromSec === 'number'
@@ -7716,6 +8686,14 @@ export default function App() {
                     : cueTarget.startSec;
                 newLayer.visibleToSec =
                   action.visibleToSec !== undefined ? action.visibleToSec : cueTarget.endSec;
+              } else if (shotTarget) {
+                newLayer.shotId = shotTarget.shotId;
+                newLayer.visibleFromSec =
+                  typeof action.visibleFromSec === 'number'
+                    ? Math.max(0, action.visibleFromSec)
+                    : shotTarget.startSec;
+                newLayer.visibleToSec =
+                  action.visibleToSec !== undefined ? action.visibleToSec : shotTarget.endSec;
               } else {
                 if (typeof action.visibleFromSec === 'number') {
                   newLayer.visibleFromSec = Math.max(0, action.visibleFromSec);
@@ -7727,51 +8705,69 @@ export default function App() {
                   mode: action.transitionIn.mode as any,
                   durationSec: typeof action.transitionIn.durationSec === 'number' ? action.transitionIn.durationSec : 0.35,
                 };
+              } else if (layerRole === 'object') {
+                newLayer.transitionIn = { mode: 'zoom-in', durationSec: 0.35 };
               }
               if (action.transitionOut?.mode) {
                 newLayer.transitionOut = {
                   mode: action.transitionOut.mode as any,
                   durationSec: typeof action.transitionOut.durationSec === 'number' ? action.transitionOut.durationSec : 0.35,
                 };
+              } else if (layerRole === 'object') {
+                newLayer.transitionOut = { mode: 'fade', durationSec: 0.26 };
               }
-              const xVal =
+              const rawX =
                 typeof (action as any).x === 'number'
                   ? (action as any).x
                   : typeof (action as any).xPct === 'number'
                     ? (action as any).xPct
                     : 50;
-              const yVal =
+              const rawY =
                 typeof (action as any).y === 'number'
                   ? (action as any).y
                   : typeof (action as any).yPct === 'number'
                     ? (action as any).yPct
-                    : 50;
-              const initScale =
-                typeof (action as any).scale === 'number'
-                  ? Math.max(0, Math.min(10, (action as any).scale))
-                  : defaultScale;
-              const kfs = normalizeAiKeyframes((action as any).keyframes, layerId, {
-                x: xVal,
-                y: yVal,
-                scale: initScale,
-                rotation: typeof (action as any).rotation === 'number' ? (action as any).rotation : 0,
-                opacity: typeof (action as any).opacity === 'number' ? (action as any).opacity : 1,
+                    : layerRole === 'object'
+                      ? 42
+                      : 50;
+              const geom = sanitizeLayerGeometry({
+                x: rawX,
+                y: rawY,
+                scale: typeof (action as any).scale === 'number' ? (action as any).scale : undefined,
+                layerRole,
+                fitMode,
+                aspectRatio: safeRatio,
+              });
+              const rot = typeof (action as any).rotation === 'number' ? (action as any).rotation : 0;
+              const op = typeof (action as any).opacity === 'number' ? (action as any).opacity : 1;
+              const fromSec = Math.max(0, newLayer.visibleFromSec ?? 0);
+              const toSec = newLayer.visibleToSec ?? null;
+              const kfs = normalizeAnchoredKeyframes({
+                rawKfs: (action as any).keyframes,
+                idPrefix: layerId,
+                fallback: { x: geom.x, y: geom.y, scale: geom.scale, rotation: rot, opacity: op },
+                windowFromSec: fromSec,
+                windowToSec: toSec,
+                sceneDurationSec: sceneDur,
+                clampMode: layerRole === 'object' ? 'object' : 'background',
+                aspectRatio: safeRatio,
               });
               newLayer.keyframes =
-                kfs.length > 0
+                kfs.length >= 2
                   ? kfs
-                  : [
-                      {
-                        id: `kf-ai-${Date.now()}`,
-                        time: 0,
-                        x: xVal,
-                        y: yVal,
-                        scale: initScale,
-                        rotation: typeof (action as any).rotation === 'number' ? (action as any).rotation : 0,
-                        opacity: typeof (action as any).opacity === 'number' ? (action as any).opacity : 1,
-                        easing: 'easeInOut',
-                      },
-                    ];
+                  : kfs.length === 1 && layerRole === 'background'
+                    ? kfs
+                    : buildAnchoredEntranceKeyframes({
+                        idPrefix: layerId,
+                        x: kfs[0]?.x ?? geom.x,
+                        y: kfs[0]?.y ?? geom.y,
+                        scale: kfs[0]?.scale ?? geom.scale,
+                        rotation: kfs[0]?.rotation ?? rot,
+                        fromSec,
+                        toSec,
+                        sceneDurationSec: sceneDur,
+                        style: layerRole === 'object' ? 'pop' : 'fade-scale',
+                      });
               sc.layers = [...sc.layers, newLayer];
               scenes[idx] = sc;
               return { ...proj, scenes };
@@ -7785,6 +8781,8 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const safeRatio: '9:16' | '16:9' = proj.aspectRatio === '16:9' ? '16:9' : '9:16';
+              const sceneDur = Math.max(0.5, sc.durationSec || 7);
               const li =
                 typeof action.layerIndex === 'number'
                   ? action.layerIndex
@@ -7813,6 +8811,7 @@ export default function App() {
                   durationSec: typeof p.transitionOut.durationSec === 'number' ? p.transitionOut.durationSec : 0.35,
                 };
               }
+              const role = layer.layerRole ?? (layer.fitMode === 'cover' ? 'background' : 'object');
               const rawKeyframes = Array.isArray(p.keyframes)
                 ? p.keyframes
                 : Array.isArray(action.keyframes)
@@ -7822,34 +8821,51 @@ export default function App() {
                 const baseKf = layer.keyframes?.[0] ?? {
                   x: 50,
                   y: 50,
-                  scale: 1,
+                  scale: role === 'object' ? 0.56 : 1,
                   rotation: 0,
                   opacity: 1,
                 };
-                layer.keyframes = normalizeAiKeyframes(rawKeyframes, layer.id, {
-                  x: baseKf.x,
-                  y: baseKf.y,
-                  scale: baseKf.scale,
-                  rotation: baseKf.rotation,
-                  opacity: baseKf.opacity,
+                layer.keyframes = normalizeAnchoredKeyframes({
+                  rawKfs: rawKeyframes,
+                  idPrefix: layer.id,
+                  fallback: {
+                    x: baseKf.x,
+                    y: baseKf.y,
+                    scale: baseKf.scale,
+                    rotation: baseKf.rotation,
+                    opacity: baseKf.opacity,
+                  },
+                  windowFromSec: Math.max(0, layer.visibleFromSec ?? 0),
+                  windowToSec: layer.visibleToSec ?? null,
+                  sceneDurationSec: sceneDur,
+                  clampMode: role === 'object' ? 'object' : 'background',
+                  aspectRatio: safeRatio,
                 });
               } else {
+                const geom = sanitizeLayerGeometry({
+                  x: typeof p.x === 'number' ? p.x : layer.keyframes?.[0]?.x,
+                  y: typeof p.y === 'number' ? p.y : layer.keyframes?.[0]?.y,
+                  scale: typeof p.scale === 'number' ? p.scale : layer.keyframes?.[0]?.scale,
+                  layerRole: role,
+                  fitMode: layer.fitMode ?? (role === 'background' ? 'cover' : 'contain'),
+                  aspectRatio: safeRatio,
+                });
                 const kfPatch: Partial<import('./shared/comicTypes').LayerKeyframe> = {};
-                if (typeof p.x === 'number') kfPatch.x = p.x;
-                if (typeof p.y === 'number') kfPatch.y = p.y;
-                if (typeof p.scale === 'number') kfPatch.scale = Math.max(0, Math.min(10, p.scale));
+                if (typeof p.x === 'number') kfPatch.x = geom.x;
+                if (typeof p.y === 'number') kfPatch.y = geom.y;
+                if (typeof p.scale === 'number') kfPatch.scale = geom.scale;
                 if (typeof p.scaleX === 'number') kfPatch.scaleX = Math.max(0, Math.min(10, p.scaleX));
                 if (typeof p.scaleY === 'number') kfPatch.scaleY = Math.max(0, Math.min(10, p.scaleY));
                 if (typeof p.opacity === 'number') kfPatch.opacity = p.opacity;
                 if (typeof p.rotation === 'number') kfPatch.rotation = p.rotation;
                 if (Object.keys(kfPatch).length > 0) {
-                  const t = 0;
+                  const t = Math.max(0, layer.visibleFromSec ?? 0);
                   const existing = [...(layer.keyframes || [])].sort((a, b) => a.time - b.time);
                   const idxK = existing.findIndex((k) => Math.abs(k.time - t) < 0.05);
                   if (idxK >= 0) {
                     existing[idxK] = { ...existing[idxK], ...kfPatch };
                   } else {
-                    const base = existing[0] || { id: `kf-${Date.now()}`, time: 0, x: 50, y: 50, scale: 1, rotation: 0, opacity: 1, easing: 'easeInOut' as const };
+                    const base = existing[0] || { id: `kf-${Date.now()}`, time: t, x: 50, y: 50, scale: geom.scale, rotation: 0, opacity: 1, easing: 'easeInOut' as const };
                     existing.push({ ...base, id: `kf-ai-${Date.now()}`, time: t, ...kfPatch });
                   }
                   layer.keyframes = existing.sort((a, b) => a.time - b.time);
@@ -7955,17 +8971,31 @@ export default function App() {
             const projNow = activeProjectRef.current;
             const targetScene = projNow?.scenes[idx];
             if (!targetScene || !projNow) break;
-            setBusyMessage(`Membuat ilustrasi AI adegan ${idx + 1}...`);
+            const keywords =
+              typeof action.searchKeywords === 'string' && action.searchKeywords.trim()
+                ? action.searchKeywords.trim()
+                : typeof action.searchQuery === 'string' && action.searchQuery.trim()
+                  ? action.searchQuery.trim()
+                  : undefined;
+            setBusyMessage(`Membuat visual AI adegan ${idx + 1}...`);
             try {
-              const res = await generateComicImageOnServer({
+              const { imageUrl } = await resolveVisualWithCascade({
                 projectId: projNow.id,
                 sceneId: targetScene.id,
                 narrationText: targetScene.narrationText,
-                customVisualPrompt: action.text,
+                prompt: action.text || targetScene.narrationText || targetScene.title,
+                keywords,
                 stylePrompt: projNow.comicStylePrompt,
                 aspectRatio: projNow.aspectRatio,
                 provider: projNow.aiImageProvider,
+                preferRealPhoto: false,
+                strictMode: 'ai',
+                fallbackTitle: targetScene.title,
               });
+              if (!imageUrl) {
+                actionErrors.push(`Adegan ${idx + 1}: gagal membuat visual atau foto cadangan.`);
+                break;
+              }
               const layerId = `ai-layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
               updateActiveProject((proj) => {
                 const scenes = [...proj.scenes];
@@ -7976,10 +9006,10 @@ export default function App() {
                 );
                 const newLayer = createDefaultLayer(
                   layerId,
-                  `Ilustrasi AI (${sc.title})`,
-                  res.imageUrl,
+                  `Visual AI (${sc.title})`,
+                  imageUrl,
                   isMainBackground ? 'cover' : 'contain',
-                  'none',
+                  isMainBackground ? pickDefaultShotMotionPreset(idx) : 'none',
                   isMainBackground ? 'background' : 'object'
                 );
                 sc.layers = isMainBackground ? [newLayer, ...sc.layers] : [...sc.layers, newLayer];
@@ -7988,86 +9018,63 @@ export default function App() {
               });
               setSelectedLayerId(layerId);
               setActiveSceneIndex(idx);
-            } catch (err) {
-              const msg =
-                err instanceof Error ? err.message : `Gagal membuat ilustrasi AI adegan ${idx + 1}.`;
-              setErrorMessage(msg);
-              actionErrors.push(`Adegan ${idx + 1}: ${msg}`);
-              // Jika generate AI terkena limit/error, otomatis cari gambar gratis di internet.
-              try {
-                const free = await searchFreeImageOnServer({
-                  query: action.text || targetScene.narrationText || targetScene.title || '',
-                  projectId: activeProjectRef.current?.id,
-                  sceneId: targetScene.id,
-                });
-                if (free?.imageUrl) {
-                  updateActiveProject((proj) => {
-                    const scenes = [...proj.scenes];
-                    const s = scenes[idx];
-                    if (!s) return proj;
-                    const layerId = `freeimg-${Date.now()}`;
-                    const newLayer = createDefaultLayer(
-                      layerId,
-                      `Gambar gratis (${targetScene.title})`,
-                      free.imageUrl,
-                      'cover',
-                      'none',
-                      'background'
-                    );
-                    const isBg = !s.layers.some(
-                      (l) => l.layerRole === 'background' || (l.layerRole === undefined && l.fitMode === 'cover')
-                    );
-                    s.layers = isBg ? [newLayer, ...s.layers] : [...s.layers, newLayer];
-                    scenes[idx] = s;
-                    return { ...proj, scenes };
-                  });
-                  actionErrors.push(`Adegan ${idx + 1}: generate AI gagal, diganti gambar gratis dari internet.`);
-                }
-              } catch {
-                // Abaikan jika pencarian gratis juga gagal.
-              }
             } finally {
               setBusyMessage(null);
             }
-            // Beri jeda singkat agar provider gambar tidak terkena rate limit saat banyak adegan.
             await new Promise((resolve) => setTimeout(resolve, 600));
             break;
           }
           case 'search_free_image': {
             const idx =
               typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
-            const sc = activeProjectRef.current?.scenes[idx];
-            setBusyMessage(`Mencari gambar gratis untuk adegan ${idx + 1}...`);
+            const projNow = activeProjectRef.current;
+            const sc = projNow?.scenes[idx];
+            if (!projNow || !sc) break;
+            const keywords =
+              typeof action.searchKeywords === 'string' && action.searchKeywords.trim()
+                ? action.searchKeywords.trim()
+                : typeof action.searchQuery === 'string' && action.searchQuery.trim()
+                  ? action.searchQuery.trim()
+                  : undefined;
+            setBusyMessage(`Mencari foto nyata untuk adegan ${idx + 1}...`);
             try {
-              const free = await searchFreeImageOnServer({
-                query: action.text || sc?.title || '',
-                projectId: activeProjectRef.current?.id,
-                sceneId: sc?.id,
+              const { imageUrl } = await resolveVisualWithCascade({
+                projectId: projNow.id,
+                sceneId: sc.id,
+                narrationText: sc.narrationText,
+                prompt: action.text || sc.title || '',
+                keywords,
+                stylePrompt: projNow.comicStylePrompt,
+                aspectRatio: projNow.aspectRatio,
+                provider: projNow.aiImageProvider,
+                preferRealPhoto: true,
+                strictMode: 'free-stock',
+                fallbackTitle: sc.title,
               });
-              if (!free?.imageUrl) throw new Error('Tidak ditemukan gambar gratis.');
+              if (!imageUrl) throw new Error('Tidak ditemukan foto atau gambar cadangan.');
               updateActiveProject((proj) => {
                 const scenes = [...proj.scenes];
                 const s = scenes[idx];
                 if (!s) return proj;
                 const layerId = `freeimg-${Date.now()}`;
-                const newLayer = createDefaultLayer(
-                  layerId,
-                  `Gambar gratis (${s.title})`,
-                  free.imageUrl,
-                  'cover',
-                  'none',
-                  'background'
-                );
                 const isBg = !s.layers.some(
                   (l) => l.layerRole === 'background' || (l.layerRole === undefined && l.fitMode === 'cover')
+                );
+                const newLayer = createDefaultLayer(
+                  layerId,
+                  `Foto nyata (${s.title})`,
+                  imageUrl,
+                  isBg ? 'cover' : 'contain',
+                  isBg ? pickDefaultShotMotionPreset(idx) : 'none',
+                  isBg ? 'background' : 'object'
                 );
                 s.layers = isBg ? [newLayer, ...s.layers] : [...s.layers, newLayer];
                 scenes[idx] = s;
                 return { ...proj, scenes };
               });
             } catch (err) {
-              setErrorMessage(err instanceof Error ? err.message : 'Gagal mencari gambar gratis.');
-              actionErrors.push(`Adegan ${idx + 1}: ${err instanceof Error ? err.message : 'gagal cari gambar gratis'}`);
+              setErrorMessage(err instanceof Error ? err.message : 'Gagal mencari foto nyata.');
+              actionErrors.push(`Adegan ${idx + 1}: ${err instanceof Error ? err.message : 'gagal cari foto'}`);
             } finally {
               setBusyMessage(null);
             }
@@ -8123,16 +9130,28 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const safeRatio: '9:16' | '16:9' = proj.aspectRatio === '16:9' ? '16:9' : '9:16';
+              const sceneDur = Math.max(0.5, sc.durationSec || 7);
               const cueTarget = resolveCueTargetForAction(sc, action);
+              const shotTarget = resolveShotTargetForAction(sc, action);
+              const textStr = action.text || action.title || 'Teks Baru';
               const ov = createDefaultTextOverlay(
-                action.text || action.title || 'Teks Baru',
+                textStr,
                 action.kicker ?? action.title ?? ''
               );
               if (typeof action.label === 'string' && action.label.trim()) ov.name = action.label.trim();
-              if (typeof action.xPct === 'number') ov.xPct = action.xPct;
-              if (typeof action.yPct === 'number') ov.yPct = action.yPct;
-              if (typeof action.widthPct === 'number') ov.widthPct = action.widthPct;
-              if (typeof action.fontSize === 'number') ov.fontSize = action.fontSize;
+              const geom = sanitizeTextOverlayGeometry({
+                xPct: action.xPct,
+                yPct: action.yPct,
+                widthPct: action.widthPct,
+                fontSize: action.fontSize,
+                aspectRatio: safeRatio,
+                text: textStr,
+              });
+              ov.xPct = geom.xPct;
+              ov.yPct = geom.yPct;
+              ov.widthPct = geom.widthPct;
+              ov.fontSize = geom.fontSize;
               if (action.fontFamily === 'serif' || action.fontFamily === 'sans' || action.fontFamily === 'mono') {
                 ov.fontFamily = action.fontFamily;
               }
@@ -8147,7 +9166,7 @@ export default function App() {
               if (typeof action.bgOpacity === 'number') ov.bgOpacity = Math.max(0, Math.min(1, action.bgOpacity));
               if (typeof action.borderColor === 'string') ov.borderColor = action.borderColor;
               if (typeof action.borderWidth === 'number') {
-                ov.borderWidth = action.borderWidth;
+                ov.borderWidth = Math.max(0, Math.min(8, action.borderWidth));
                 ov.borderEnabled = action.borderWidth > 0;
                 ov.borderOpacity = action.borderWidth > 0 ? 0.65 : 0;
               }
@@ -8164,29 +9183,6 @@ export default function App() {
                   durationSec: typeof action.transitionOut.durationSec === 'number' ? action.transitionOut.durationSec : 0.25,
                 };
               }
-              const kfs = normalizeAiKeyframes(action.keyframes, ov.id, {
-                x: ov.xPct,
-                y: ov.yPct,
-                scale: typeof action.scale === 'number' ? Math.max(0, Math.min(10, action.scale)) : 1,
-                rotation: typeof action.rotation === 'number' ? action.rotation : 0,
-                opacity: typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1,
-              });
-              if (kfs.length > 0) {
-                ov.keyframes = kfs;
-              } else {
-                ov.keyframes = [
-                  {
-                    id: `${ov.id}-kf-0`,
-                    time: 0,
-                    x: ov.xPct,
-                    y: ov.yPct,
-                    scale: typeof action.scale === 'number' ? Math.max(0, Math.min(10, action.scale)) : 1,
-                    rotation: typeof action.rotation === 'number' ? action.rotation : 0,
-                    opacity: typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1,
-                    easing: 'easeInOut',
-                  },
-                ];
-              }
               if (cueTarget) {
                 ov.cueId = cueTarget.cueId;
                 ov.visibleFromSec =
@@ -8195,10 +9191,47 @@ export default function App() {
                     : cueTarget.startSec;
                 ov.visibleToSec =
                   action.visibleToSec !== undefined ? action.visibleToSec : cueTarget.endSec;
+              } else if (shotTarget) {
+                ov.shotId = shotTarget.shotId;
+                ov.visibleFromSec =
+                  typeof action.visibleFromSec === 'number'
+                    ? action.visibleFromSec
+                    : shotTarget.startSec;
+                ov.visibleToSec =
+                  action.visibleToSec !== undefined ? action.visibleToSec : shotTarget.endSec;
               } else {
                 if (typeof action.visibleFromSec === 'number') ov.visibleFromSec = action.visibleFromSec;
                 if (action.visibleToSec !== undefined) ov.visibleToSec = action.visibleToSec;
               }
+              const fromSec = Math.max(0, ov.visibleFromSec ?? 0);
+              const toSec = ov.visibleToSec ?? null;
+              const initScale = typeof action.scale === 'number' ? Math.max(0.2, Math.min(2.2, action.scale)) : 1;
+              const initRot = typeof action.rotation === 'number' ? action.rotation : 0;
+              const initOp = typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1;
+              const kfs = normalizeAnchoredKeyframes({
+                rawKfs: action.keyframes,
+                idPrefix: ov.id,
+                fallback: { x: ov.xPct, y: ov.yPct, scale: initScale, rotation: initRot, opacity: initOp },
+                windowFromSec: fromSec,
+                windowToSec: toSec,
+                sceneDurationSec: sceneDur,
+                clampMode: 'text',
+                aspectRatio: safeRatio,
+              });
+              ov.keyframes =
+                kfs.length >= 2
+                  ? kfs
+                  : buildAnchoredEntranceKeyframes({
+                      idPrefix: ov.id,
+                      x: kfs[0]?.x ?? ov.xPct,
+                      y: kfs[0]?.y ?? ov.yPct,
+                      scale: kfs[0]?.scale ?? initScale,
+                      rotation: kfs[0]?.rotation ?? initRot,
+                      fromSec,
+                      toSec,
+                      sceneDurationSec: sceneDur,
+                      style: 'slide-up',
+                    });
               sc.textOverlays = [...(sc.textOverlays || []), ov];
               scenes[idx] = sc;
               return { ...proj, scenes };
@@ -8212,22 +9245,52 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const safeRatio: '9:16' | '16:9' = proj.aspectRatio === '16:9' ? '16:9' : '9:16';
+              const sceneDur = Math.max(0.5, sc.durationSec || 7);
               const p = { ...(action.patch || {}) } as any;
               sc.textOverlays = (sc.textOverlays || []).map((t) => {
                 if (action.textId && t.id !== action.textId) return t;
                 const next = { ...t, ...p };
+                if (
+                  typeof p.xPct === 'number' ||
+                  typeof p.yPct === 'number' ||
+                  typeof p.widthPct === 'number' ||
+                  typeof p.fontSize === 'number'
+                ) {
+                  const geom = sanitizeTextOverlayGeometry({
+                    xPct: next.xPct,
+                    yPct: next.yPct,
+                    widthPct: next.widthPct,
+                    fontSize: next.fontSize,
+                    aspectRatio: safeRatio,
+                    text: next.text,
+                  });
+                  next.xPct = geom.xPct;
+                  next.yPct = geom.yPct;
+                  next.widthPct = geom.widthPct;
+                  next.fontSize = geom.fontSize;
+                }
                 if (typeof p.borderWidth === 'number') {
                   next.borderEnabled = p.borderWidth > 0;
                   next.borderOpacity = p.borderWidth > 0 ? 0.65 : 0;
                 }
                 const rawKfs = Array.isArray(p.keyframes) ? p.keyframes : Array.isArray(action.keyframes) ? action.keyframes : null;
                 if (rawKfs && rawKfs.length > 0) {
-                  next.keyframes = normalizeAiKeyframes(rawKfs, t.id, {
-                    x: next.xPct ?? 50,
-                    y: next.yPct ?? 50,
-                    scale: 1,
-                    rotation: 0,
-                    opacity: 1,
+                  next.keyframes = normalizeAnchoredKeyframes({
+                    rawKfs,
+                    idPrefix: t.id,
+                    fallback: {
+                      x: next.xPct ?? 50,
+                      y: next.yPct ?? 20,
+                      scale: 1,
+                      rotation: 0,
+                      opacity: 1,
+                    },
+                    windowFromSec: Math.max(0, next.visibleFromSec ?? 0),
+                    windowToSec: next.visibleToSec ?? null,
+                    sceneDurationSec: sceneDur,
+                    clampMode: 'text',
+                    aspectRatio: safeRatio,
                   });
                 }
                 return next;
@@ -8258,69 +9321,102 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const safeRatio: '9:16' | '16:9' = proj.aspectRatio === '16:9' ? '16:9' : '9:16';
+              const sceneDur = Math.max(0.5, sc.durationSec || 7);
               const cueTarget = resolveCueTargetForAction(sc, action);
-              const fromSec =
+              const shotTarget = resolveShotTargetForAction(sc, action);
+              const fromSec = Math.max(
+                0,
                 typeof action.visibleFromSec === 'number'
                   ? action.visibleFromSec
-                  : cueTarget?.startSec;
+                  : cueTarget?.startSec ?? shotTarget?.startSec ?? 0
+              );
               const toSec =
                 action.visibleToSec !== undefined
                   ? action.visibleToSec
-                  : cueTarget?.endSec;
+                  : cueTarget?.endSec ?? shotTarget?.endSec ?? null;
               const shapeId = `shape-ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-              const xPct = typeof action.xPct === 'number' ? action.xPct : 50;
-              const yPct = typeof action.yPct === 'number' ? action.yPct : 50;
-              const scale = typeof action.scale === 'number' ? Math.max(0, Math.min(10, action.scale)) : 1;
-              const rotationDeg = typeof action.rotation === 'number' ? action.rotation : 0;
-              const kfs = normalizeAiKeyframes(action.keyframes, shapeId, {
-                x: xPct,
-                y: yPct,
-                scale,
-                rotation: rotationDeg,
-                opacity: typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1,
+              const shapeKind = action.shape || 'rectangle';
+              const geom = sanitizeShapeGeometry({
+                shape: shapeKind,
+                xPct: action.xPct,
+                yPct: action.yPct,
+                widthPct: action.widthPct,
+                heightPct: action.heightPct,
+                scale: action.scale,
+                aspectRatio: safeRatio,
               });
+              const rotationDeg = typeof action.rotation === 'number' ? action.rotation : 0;
+              const initOp = typeof action.opacity === 'number' ? Math.max(0, Math.min(1, action.opacity)) : 1;
+              const kfs = normalizeAnchoredKeyframes({
+                rawKfs: action.keyframes,
+                idPrefix: shapeId,
+                fallback: {
+                  x: geom.xPct,
+                  y: geom.yPct,
+                  scale: geom.scale,
+                  rotation: rotationDeg,
+                  opacity: initOp,
+                },
+                windowFromSec: fromSec,
+                windowToSec: toSec ?? null,
+                sceneDurationSec: sceneDur,
+                clampMode: 'shape',
+                aspectRatio: safeRatio,
+              });
+              const finalKfs =
+                kfs.length >= 2
+                  ? kfs
+                  : buildAnchoredEntranceKeyframes({
+                      idPrefix: shapeId,
+                      x: kfs[0]?.x ?? geom.xPct,
+                      y: kfs[0]?.y ?? geom.yPct,
+                      scale: kfs[0]?.scale ?? geom.scale,
+                      rotation: kfs[0]?.rotation ?? rotationDeg,
+                      fromSec,
+                      toSec: toSec ?? null,
+                      sceneDurationSec: sceneDur,
+                      style: 'pop',
+                    });
               const shape: SceneShapeOverlay = {
                 id: shapeId,
                 name: action.label || 'Bentuk AI',
-                shape: action.shape || 'rectangle',
-                xPct,
-                yPct,
-                widthPct: typeof action.widthPct === 'number' ? action.widthPct : 32,
-                heightPct: typeof action.heightPct === 'number' ? action.heightPct : 22,
+                shape: shapeKind,
+                xPct: geom.xPct,
+                yPct: geom.yPct,
+                widthPct: geom.widthPct,
+                heightPct: geom.heightPct,
                 rotationDeg,
-                scale,
-                fillColor: action.fillColor || '#4F46E5',
-                fillOpacity: typeof action.fillOpacity === 'number' ? action.fillOpacity : 0.85,
-                strokeColor: action.strokeColor || '#FFFFFF',
-                strokeWidth: typeof action.strokeWidth === 'number' ? action.strokeWidth : 0,
-                strokeOpacity: typeof action.strokeOpacity === 'number' ? action.strokeOpacity : 1,
-                borderRadius: typeof action.borderRadius === 'number' ? action.borderRadius : 16,
+                scale: geom.scale,
+                fillColor: action.fillColor || '#EF4444',
+                fillOpacity: typeof action.fillOpacity === 'number' ? Math.max(0, Math.min(1, action.fillOpacity)) : 0.16,
+                strokeColor: action.strokeColor || '#EF4444',
+                strokeWidth: typeof action.strokeWidth === 'number' ? Math.max(0, Math.min(16, action.strokeWidth)) : 3,
+                strokeOpacity: typeof action.strokeOpacity === 'number' ? Math.max(0, Math.min(1, action.strokeOpacity)) : 0.95,
+                borderRadius: typeof action.borderRadius === 'number' ? action.borderRadius : 14,
                 ...(cueTarget ? { cueId: cueTarget.cueId } : {}),
-                ...(typeof fromSec === 'number' ? { visibleFromSec: fromSec } : {}),
-                ...(toSec !== undefined ? { visibleToSec: toSec } : {}),
-                ...(action.transitionIn?.mode
+                ...(shotTarget ? { shotId: shotTarget.shotId } : {}),
+                visibleFromSec: fromSec,
+                visibleToSec: toSec ?? null,
+                transitionIn: action.transitionIn?.mode
                   ? {
-                      transitionIn: {
-                        mode: action.transitionIn.mode as any,
-                        durationSec:
-                          typeof action.transitionIn.durationSec === 'number'
-                            ? action.transitionIn.durationSec
-                            : 0.3,
-                      },
+                      mode: action.transitionIn.mode as any,
+                      durationSec:
+                        typeof action.transitionIn.durationSec === 'number'
+                          ? action.transitionIn.durationSec
+                          : 0.25,
                     }
-                  : {}),
-                ...(action.transitionOut?.mode
+                  : { mode: 'fade', durationSec: 0.2 },
+                transitionOut: action.transitionOut?.mode
                   ? {
-                      transitionOut: {
-                        mode: action.transitionOut.mode as any,
-                        durationSec:
-                          typeof action.transitionOut.durationSec === 'number'
-                            ? action.transitionOut.durationSec
-                            : 0.25,
-                      },
+                      mode: action.transitionOut.mode as any,
+                      durationSec:
+                        typeof action.transitionOut.durationSec === 'number'
+                          ? action.transitionOut.durationSec
+                          : 0.25,
                     }
-                  : {}),
-                ...(kfs.length > 0 ? { keyframes: kfs } : {}),
+                  : { mode: 'fade', durationSec: 0.2 },
+                keyframes: finalKfs,
               };
               sc.shapes = [...(sc.shapes || []), shape];
               scenes[idx] = sc;
@@ -8335,21 +9431,51 @@ export default function App() {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
+              const safeRatio: '9:16' | '16:9' = proj.aspectRatio === '16:9' ? '16:9' : '9:16';
+              const sceneDur = Math.max(0.5, sc.durationSec || 7);
               const p = { ...(action.patch || {}) } as any;
               sc.shapes = (sc.shapes || []).map((sh) => {
                 if (sh.id !== action.shapeId) return sh;
                 const next = { ...sh, ...p };
-                if (typeof next.scale === 'number') {
-                  next.scale = Math.max(0, Math.min(10, next.scale));
+                if (
+                  typeof p.xPct === 'number' ||
+                  typeof p.yPct === 'number' ||
+                  typeof p.widthPct === 'number' ||
+                  typeof p.heightPct === 'number' ||
+                  typeof p.scale === 'number'
+                ) {
+                  const geom = sanitizeShapeGeometry({
+                    shape: next.shape,
+                    xPct: next.xPct,
+                    yPct: next.yPct,
+                    widthPct: next.widthPct,
+                    heightPct: next.heightPct,
+                    scale: next.scale,
+                    aspectRatio: safeRatio,
+                  });
+                  next.xPct = geom.xPct;
+                  next.yPct = geom.yPct;
+                  next.widthPct = geom.widthPct;
+                  next.heightPct = geom.heightPct;
+                  next.scale = geom.scale;
                 }
                 const rawKfs = Array.isArray(p.keyframes) ? p.keyframes : Array.isArray(action.keyframes) ? action.keyframes : null;
                 if (rawKfs && rawKfs.length > 0) {
-                  next.keyframes = normalizeAiKeyframes(rawKfs, sh.id, {
-                    x: next.xPct ?? 50,
-                    y: next.yPct ?? 50,
-                    scale: typeof next.scale === 'number' ? next.scale : 1,
-                    rotation: next.rotationDeg ?? 0,
-                    opacity: 1,
+                  next.keyframes = normalizeAnchoredKeyframes({
+                    rawKfs,
+                    idPrefix: sh.id,
+                    fallback: {
+                      x: next.xPct ?? 50,
+                      y: next.yPct ?? 44,
+                      scale: typeof next.scale === 'number' ? next.scale : 1,
+                      rotation: next.rotationDeg ?? 0,
+                      opacity: 1,
+                    },
+                    windowFromSec: Math.max(0, next.visibleFromSec ?? 0),
+                    windowToSec: next.visibleToSec ?? null,
+                    sceneDurationSec: sceneDur,
+                    clampMode: 'shape',
+                    aspectRatio: safeRatio,
                   });
                 }
                 return next;
@@ -10075,7 +11201,7 @@ export default function App() {
           >
             {(
               [
-                { id: 'simple', label: 'Buat Cepat', title: 'Mode Simpel 1-Klik: Input Topik hingga Render & Download' },
+                { id: 'simple', label: 'Buat Cepat', title: 'Mode Simpel 1-Klik: Input Topik hingga Preview Siap Putar' },
                 { id: 'prep', label: 'Persiapan', title: 'Checklist Persiapan Aset, Narasi, VO & Subtitle' },
                 { id: 'assembly', label: 'Naskah', title: 'Workspace Naskah & Storyboard' },
                 { id: 'studio', label: 'Studio', title: 'Workspace Studio (3 Kolom)' },
@@ -10433,12 +11559,86 @@ export default function App() {
             elapsedSec={quickElapsedSec}
             errorMessage={quickError}
             createdProjectTitle={quickCreatedProjectTitle}
+            previewReady={
+              quickPreviewReady &&
+              (!quickCreatedProjectId || activeProject.id === quickCreatedProjectId)
+            }
+            previewStats={quickPreviewStats}
+            previewAspectRatio={activeProject.aspectRatio || quickResultAspectRatio}
+            previewStageNode={
+              activeScene ? (
+                <StageViewport
+                  scene={activeScene}
+                  previousScene={
+                    activeSceneIndex > 0
+                      ? activeProject.scenes[activeSceneIndex - 1] ?? null
+                      : null
+                  }
+                  previousSceneLocalTimeSec={
+                    activeSceneIndex > 0
+                      ? spans[activeSceneIndex - 1]?.durationSec ?? 0
+                      : 0
+                  }
+                  aspectRatio={activeProject.aspectRatio}
+                  localTimeSec={localTimeSec}
+                  isPlaying={isPlaying}
+                  playbackRate={playbackRate}
+                  globalTimeRef={globalTimeRef}
+                  sceneStartSec={activeSpan?.startSec ?? 0}
+                  sceneDurationSec={activeSpan?.durationSec ?? activeScene.durationSec}
+                  selectedLayerId={null}
+                  selectedTextId={null}
+                  selectedShapeId={null}
+                  selectedGroupId={null}
+                  activeTab="scene"
+                  stageZoom="fit"
+                  showGuides={false}
+                  showSafeZones={false}
+                  cameraEditMode={false}
+                  onSelectLayer={() => {}}
+                  onSelectText={() => {}}
+                  onDragLayerPosition={() => {}}
+                  onDragTextPosition={() => {}}
+                  onDragSubtitlePosition={() => {}}
+                  onDragTitlePosition={() => {}}
+                />
+              ) : null
+            }
+            isPlaying={isPlaying}
+            globalTimeSec={globalTimeSec}
+            totalDurationSec={totalDurationSec}
+            sceneLabels={activeProject.scenes.map((sc, idx) => ({
+              index: idx,
+              title: sc.title,
+              startSec: spans[idx]?.startSec ?? 0,
+            }))}
+            activeSceneIndex={activeSceneIndex}
+            repairingMissing={quickRepairingMissing}
+            renderRunning={quickRenderRunning}
+            renderProgress={quickRenderProgress}
+            renderMessage={quickRenderMessage}
+            renderEtaSec={quickRenderEtaSec}
             resultVideoUrl={quickResultVideoUrl}
-            resultAspectRatio={quickResultAspectRatio}
             resultFormat={quickResultFormat}
             onStartPipeline={handleRunQuickCreatePipeline}
             onCancelPipeline={handleCancelQuickCreatePipeline}
-            onOpenInStudio={() => applyWorkspace('studio')}
+            onTogglePlay={() => setIsPlaying((p) => !p)}
+            onSeekGlobal={handleScrubGlobal}
+            onSelectScene={(idx) => {
+              const targetSpan = spans[idx];
+              if (targetSpan) {
+                handleScrubGlobal(targetSpan.startSec);
+              } else {
+                handleSelectScene(idx);
+              }
+            }}
+            onRepairMissing={handleRepairQuickCreateMissing}
+            onStartManualRender={handleStartQuickManualRender}
+            onCancelManualRender={handleCancelQuickManualRender}
+            onOpenInStudio={() => {
+              setIsPlaying(false);
+              applyWorkspace('studio');
+            }}
             onDownloadSrt={handleExportSrt}
           />
         ) : activeWorkspace === 'prep' && layoutMode === 'default' ? (

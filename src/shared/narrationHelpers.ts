@@ -482,28 +482,90 @@ export function syncSceneFromWordTimings(
     });
   }
 
-  // Perbarui objek (layer, teks, shape, audioObject) yang terikat via cueId
+  // Helper untuk menyelaraskan keyframes objek ketika jendela tampil [oldFrom..oldTo] bergeser ke [newFrom..newTo]
+  const oldSceneDur = Math.max(0.5, scene.durationSec || targetDuration);
+  const retimeObjectKeyframes = <T extends { time: number }>(
+    kfs: T[] | undefined,
+    oldFrom: number,
+    oldTo: number,
+    newFrom: number,
+    newTo: number
+  ): T[] | undefined => {
+    if (!Array.isArray(kfs) || kfs.length === 0) return kfs;
+    const safeOldTo = Math.max(oldFrom + 0.1, oldTo);
+    const oldSpan = Math.max(0.1, safeOldTo - oldFrom);
+    const safeNewTo = Math.max(newFrom + 0.1, newTo);
+    const newSpan = Math.max(0.1, safeNewTo - newFrom);
+    return kfs
+      .map((kf) => {
+        const t = typeof kf.time === 'number' && Number.isFinite(kf.time) ? kf.time : oldFrom;
+        let nextTime: number;
+        if (oldFrom > 0.15 && t < oldFrom - 0.1 && t <= oldSpan + 0.35) {
+          // Keyframe lama ternyata relatif terhadap 0; ikat ke jendela baru
+          const relOffset = Math.max(0, t);
+          nextTime =
+            relOffset <= 0.55 && newSpan >= 0.8
+              ? newFrom + relOffset
+              : newFrom + Math.min(1, relOffset / oldSpan) * newSpan;
+        } else {
+          const offsetFromStart = t - oldFrom;
+          if (offsetFromStart >= -0.02 && offsetFromStart <= 0.55 && newSpan >= 0.8) {
+            // Pertahankan kecepatan animasi masuk (pop-in / slide-in) agar tetap responsif
+            nextTime = newFrom + Math.max(0, Math.min(newSpan * 0.6, offsetFromStart));
+          } else {
+            const ratio = Math.max(0, Math.min(1, offsetFromStart / oldSpan));
+            nextTime = newFrom + ratio * newSpan;
+          }
+        }
+        return {
+          ...kf,
+          time: round2(Math.max(newFrom, Math.min(safeNewTo, nextTime))),
+        };
+      })
+      .sort((a, b) => a.time - b.time);
+  };
+
+  let nextShots = scene.shots ? [...scene.shots] : undefined;
+  const prevShots = Array.isArray(scene.shots) ? scene.shots : [];
+  const prevShotById = new Map(prevShots.map((s) => [s.id, s]));
+
+  // Perbarui objek (layer, teks, shape, audioObject) yang terikat via cueId (kecuali yang juga punya shotId saat syncShots aktif)
   const cueMap = new Map(nextCues.map((c) => [c.id, c]));
   const syncCueTimingItem = <
-    T extends { cueId?: string | null; visibleFromSec?: number; visibleToSec?: number | null }
+    T extends {
+      cueId?: string | null;
+      shotId?: string | null;
+      visibleFromSec?: number;
+      visibleToSec?: number | null;
+      keyframes?: Array<{ time: number; [k: string]: any }>;
+    }
   >(
     item: T
   ): T => {
     if (!item.cueId) return item;
+    if (syncShots && prevShots.length > 0 && item.shotId && prevShotById.has(item.shotId)) {
+      return item;
+    }
     const cue = cueMap.get(item.cueId);
     if (!cue) return item;
+    const oldFrom = typeof item.visibleFromSec === 'number' ? item.visibleFromSec : 0;
+    const oldTo = typeof item.visibleToSec === 'number' ? item.visibleToSec : oldSceneDur;
+    const newFrom = round2(cue.start);
+    const newTo = round2(cue.end);
+    const nextKfs = retimeObjectKeyframes(item.keyframes, oldFrom, oldTo, newFrom, newTo);
     return {
       ...item,
-      visibleFromSec: round2(cue.start),
-      visibleToSec: round2(cue.end),
+      visibleFromSec: newFrom,
+      visibleToSec: newTo,
+      ...(nextKfs ? { keyframes: nextKfs } : {}),
     };
   };
 
   let nextLayers = [...scene.layers].map(syncCueTimingItem);
-  const nextTextOverlays = Array.isArray(scene.textOverlays)
+  let nextTextOverlays = Array.isArray(scene.textOverlays)
     ? scene.textOverlays.map(syncCueTimingItem)
     : scene.textOverlays;
-  const nextShapes = Array.isArray(scene.shapes)
+  let nextShapes = Array.isArray(scene.shapes)
     ? scene.shapes.map(syncCueTimingItem)
     : scene.shapes;
   const nextAudioObjects = Array.isArray(scene.audioObjects)
@@ -513,10 +575,6 @@ export function syncSceneFromWordTimings(
         return cue ? { ...a, startSec: round2(cue.start) } : a;
       })
     : scene.audioObjects;
-
-  // Perbarui shot & layer batas tampil bila tersedia
-  let nextShots = scene.shots ? [...scene.shots] : undefined;
-  const prevShots = Array.isArray(scene.shots) ? scene.shots : [];
 
   if (syncShots && prevShots.length > 0) {
     const shotWordCounts = prevShots.map((s) =>
@@ -623,21 +681,131 @@ export function syncSceneFromWordTimings(
       }
     }
 
-    // Sesuaikan visibleFromSec / visibleToSec layer yang terhubung ke tiap shot
+    const nextShotById = new Map(nextShots.map((s) => [s.id, s]));
+
+    // Sesuaikan visibleFromSec / visibleToSec + keyframes layer yang terhubung ke tiap shot (dan cueId bila ada)
     nextLayers = nextLayers.map((layer) => {
-      const matchedShot = nextShots!.find(
-        (s) =>
-          (s.placeholderLayerId && s.placeholderLayerId === layer.id) ||
-          layer.name.startsWith(`Shot ${s.label}`)
-      );
+      const boundCue = layer.cueId ? cueMap.get(layer.cueId) : undefined;
+      if (boundCue && !layer.shotId) return layer;
+      const matchedShot =
+        (layer.shotId ? nextShotById.get(layer.shotId) : undefined) ??
+        nextShots!.find(
+          (s) =>
+            (s.placeholderLayerId && s.placeholderLayerId === layer.id) ||
+            (layer.layerRole !== 'object' && layer.name.startsWith(`Shot ${s.label}`))
+        );
       if (!matchedShot) return layer;
+      const oldShot = prevShotById.get(matchedShot.id);
+      const oldFrom =
+        typeof layer.visibleFromSec === 'number'
+          ? layer.visibleFromSec
+          : oldShot?.startSec ?? 0;
+      const oldTo =
+        typeof layer.visibleToSec === 'number'
+          ? layer.visibleToSec
+          : oldShot?.endSec ?? oldSceneDur;
+      const newFrom = boundCue ? round2(boundCue.start) : round2(matchedShot.startSec);
+      const newTo = boundCue
+        ? round2(Math.max(boundCue.end, matchedShot.endSec))
+        : round2(matchedShot.endSec);
+      const retimedKfs = retimeObjectKeyframes(layer.keyframes, oldFrom, oldTo, newFrom, newTo);
       return {
         ...layer,
-        visibleFromSec: round2(matchedShot.startSec),
-        visibleToSec:
-          matchedShot.endSec >= targetDuration - 0.03 ? null : round2(matchedShot.endSec),
+        shotId: matchedShot.id,
+        visibleFromSec: newFrom,
+        visibleToSec: newTo >= targetDuration - 0.03 ? null : newTo,
+        ...(retimedKfs ? { keyframes: retimedKfs } : {}),
       };
     });
+
+    // Sesuaikan pula textOverlays & shapes yang terikat via shotId (dan cueId bila ada)
+    const syncShotTimingOverlay = <
+      T extends {
+        cueId?: string | null;
+        shotId?: string | null;
+        visibleFromSec?: number;
+        visibleToSec?: number | null;
+        keyframes?: Array<{ time: number; [k: string]: any }>;
+      }
+    >(
+      item: T
+    ): T => {
+      const boundCue = item.cueId ? cueMap.get(item.cueId) : undefined;
+      if (boundCue && !item.shotId) return item;
+      if (!item.shotId) return item;
+      const matchedShot = nextShotById.get(item.shotId);
+      if (!matchedShot) return item;
+      const oldShot = prevShotById.get(matchedShot.id);
+      const oldFrom =
+        typeof item.visibleFromSec === 'number'
+          ? item.visibleFromSec
+          : oldShot?.startSec ?? 0;
+      const oldTo =
+        typeof item.visibleToSec === 'number'
+          ? item.visibleToSec
+          : oldShot?.endSec ?? oldSceneDur;
+      const newFrom = boundCue ? round2(boundCue.start) : round2(matchedShot.startSec);
+      const newTo = boundCue
+        ? round2(Math.max(boundCue.end, matchedShot.endSec))
+        : round2(matchedShot.endSec);
+      const retimedKfs = retimeObjectKeyframes(item.keyframes, oldFrom, oldTo, newFrom, newTo);
+      return {
+        ...item,
+        visibleFromSec: newFrom,
+        visibleToSec: newTo >= targetDuration - 0.03 ? null : newTo,
+        ...(retimedKfs ? { keyframes: retimedKfs } : {}),
+      };
+    };
+
+    if (Array.isArray(nextTextOverlays)) {
+      nextTextOverlays = nextTextOverlays.map(syncShotTimingOverlay);
+    }
+    if (Array.isArray(nextShapes)) {
+      nextShapes = nextShapes.map(syncShotTimingOverlay);
+    }
+  }
+
+  // Untuk objek tanpa ikatan cueId/shotId, tetap skala keyframes bila durasi adegan berubah signifikan
+  if (oldSceneDur > 0 && Math.abs(targetDuration - oldSceneDur) > 0.05) {
+    const scaleFactor = targetDuration / oldSceneDur;
+    const isUnbound = (item: { cueId?: string | null; shotId?: string | null }) =>
+      !(item.cueId && cueMap.has(item.cueId)) && !item.shotId;
+    const scaleGenericItem = <
+      T extends {
+        cueId?: string | null;
+        shotId?: string | null;
+        visibleFromSec?: number;
+        visibleToSec?: number | null;
+        keyframes?: Array<{ time: number; [k: string]: any }>;
+      }
+    >(
+      item: T
+    ): T => {
+      if (!isUnbound(item)) return item;
+      const nextFrom =
+        typeof item.visibleFromSec === 'number'
+          ? round2(Math.max(0, Math.min(targetDuration - 0.1, item.visibleFromSec * scaleFactor)))
+          : item.visibleFromSec;
+      const nextTo =
+        typeof item.visibleToSec === 'number'
+          ? round2(Math.max((nextFrom ?? 0) + 0.1, Math.min(targetDuration, item.visibleToSec * scaleFactor)))
+          : item.visibleToSec;
+      const nextKfs = Array.isArray(item.keyframes)
+        ? item.keyframes.map((kf) => ({
+            ...kf,
+            time: round2(Math.max(0, Math.min(targetDuration, (kf.time || 0) * scaleFactor))),
+          }))
+        : item.keyframes;
+      return {
+        ...item,
+        ...(typeof nextFrom === 'number' ? { visibleFromSec: nextFrom } : {}),
+        ...(nextTo !== undefined ? { visibleToSec: nextTo } : {}),
+        ...(nextKfs ? { keyframes: nextKfs } : {}),
+      };
+    };
+    nextLayers = nextLayers.map(scaleGenericItem);
+    if (Array.isArray(nextTextOverlays)) nextTextOverlays = nextTextOverlays.map(scaleGenericItem);
+    if (Array.isArray(nextShapes)) nextShapes = nextShapes.map(scaleGenericItem);
   }
 
   // Bangun ulang markers agar tetap sinkron
@@ -678,10 +846,10 @@ export function syncSceneFromWordTimings(
   if (
     Array.isArray(scene.cameraKeyframes) &&
     scene.cameraKeyframes.length > 0 &&
-    scene.durationSec > 0 &&
-    Math.abs(targetDuration - scene.durationSec) > 0.05
+    oldSceneDur > 0 &&
+    Math.abs(targetDuration - oldSceneDur) > 0.05
   ) {
-    const scale = targetDuration / scene.durationSec;
+    const scale = targetDuration / oldSceneDur;
     nextCamKfs = scene.cameraKeyframes.map((kf) => ({
       ...kf,
       time: round2(Math.max(0, Math.min(targetDuration, kf.time * scale))),

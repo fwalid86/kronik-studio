@@ -363,13 +363,13 @@ export function createLeningradSeedProject(): ComicProject {
 }
 
 export function createBlankProject(
-  title: string,
+  title?: string | null,
   aspectRatio: AspectRatioMode = '9:16'
 ): ComicProject {
   const now = new Date().toISOString();
   return {
     id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    title: title.trim() || 'Proyek Komik Baru',
+    title: String(title ?? '').trim() || 'Proyek Komik Baru',
     subtitle: 'Komik Bergerak Multi-Layer & Keyframe',
     aspectRatio,
     ttsProvider: 'edge-tts',

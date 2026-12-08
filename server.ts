@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
@@ -314,15 +315,59 @@ app.post('/api/ai/chat', async (req, res) => {
     const result = await runStudioAssistant({ messages, context: body.context ?? {} });
     res.json(result);
   } catch (err) {
-    const raw = err instanceof Error ? err.message : 'Gagal menjalankan asisten AI.';
-    const lowered = raw.toLowerCase();
-    const friendly =
-      lowered.includes('quota') || lowered.includes('rate limit') || lowered.includes('429') || lowered.includes('503') || lowered.includes('resource_exhausted')
-        ? 'Kuota API Gemini habis atau sedang dibatasi. Tunggu reset kuota (lihat pesan asli), coba kunci API lain, atau gunakan model/billing berbayar.'
-        : raw;
-    res.status(500).json({ error: friendly, detail: raw });
+    const formatted = formatGeminiRouteError(err, 'Gagal menjalankan asisten AI.');
+    res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
   }
 });
+
+function formatGeminiRouteError(
+  err: unknown,
+  fallbackMessage: string
+): { status: number; error: string; detail: string } {
+  const raw = err instanceof Error ? err.message : fallbackMessage;
+  const lowered = raw.toLowerCase();
+  if (
+    lowered.includes('503') ||
+    lowered.includes('unavailable') ||
+    lowered.includes('high demand') ||
+    lowered.includes('overloaded')
+  ) {
+    return {
+      status: 503,
+      error:
+        'Server Gemini sedang mengalami lonjakan trafik sementara (503). Sistem sudah mencoba retry & model cadangan, silakan coba lagi beberapa detik lagi.',
+      detail: raw,
+    };
+  }
+  if (
+    lowered.includes('quota') ||
+    lowered.includes('rate limit') ||
+    lowered.includes('429') ||
+    lowered.includes('resource_exhausted') ||
+    lowered.includes('resource exhausted')
+  ) {
+    return {
+      status: 429,
+      error:
+        'Kuota API Gemini habis atau sedang dibatasi. Tunggu reset kuota atau tambahkan kunci cadangan di Settings > Secrets (GEMINI_API_KEY dipisah koma).',
+      detail: raw,
+    };
+  }
+  if (
+    lowered.includes('api_key_invalid') ||
+    lowered.includes('permission_denied') ||
+    lowered.includes('api key not valid') ||
+    /\b403\b/.test(raw)
+  ) {
+    return {
+      status: 403,
+      error:
+        'Kunci API Gemini tidak valid atau ditolak. Periksa GEMINI_API_KEY pada panel Settings > Secrets.',
+      detail: raw,
+    };
+  }
+  return { status: 500, error: raw, detail: raw };
+}
 
 // Multi-project CRUD
 app.get('/api/projects', (_req, res) => {
@@ -552,95 +597,313 @@ app.post('/api/audio/auto-bgm', async (req, res) => {
   }
 });
 
-// Cari gambar gratis di internet (Wikimedia Commons) sebagai fallback saat generate AI terkena limit
+const FREE_IMAGE_STOPWORDS = new Set([
+  'close', 'closeup', 'close-up', 'wide', 'medium', 'shot', 'angle', 'view', 'bird', 'aerial',
+  'dramatic', 'cinematic', 'lighting', 'shadow', 'shadows', 'dark', 'moody', 'vibrant', 'color',
+  'hyperrealistic', 'photorealistic', 'realistic', 'archival', 'documentary', 'photograph',
+  'photography', 'photo', 'picture', 'image', 'illustration', 'painting', 'vintage', 'retro',
+  'historic', 'historical', 'scene', 'depiction', 'showing', 'background', 'foreground',
+  'portrait', 'vertical', 'horizontal', 'landscape', 'widescreen', 'framing', 'detailed',
+  'high', 'resolution', '4k', '8k', 'text', 'watermark', 'watermarks', 'bubbles', 'speech',
+  'with', 'and', 'the', 'for', 'from', 'into', 'onto', 'over', 'under', 'near', 'about',
+  'ilustrasi', 'foto', 'nyata', 'gambar', 'suasana', 'adegan', 'latar', 'tampak', 'sudut',
+  'kamera', 'dengan', 'yang', 'dari', 'pada', 'atau', 'dan', 'tanpa', 'teks', 'dramatis',
+  'sinematik', 'arsip', 'dokumenter', 'rekonstruksi', 'secara', 'sedang', 'dalam', 'untuk',
+]);
+
+function extractCleanSearchQueries(keywords?: string, query?: string): string[] {
+  const cleanTokens = (text: string): string[] => {
+    const normalized = text
+      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!normalized) return [];
+    const tokens = normalized
+      .split(' ')
+      .map((t) => t.replace(/^-+|-+$/g, ''))
+      .filter((t) => t.length >= 3 && !FREE_IMAGE_STOPWORDS.has(t.toLowerCase()));
+    return Array.from(new Set(tokens));
+  };
+
+  const kwRaw = String(keywords || '').trim();
+  const qRaw = String(query || '').trim();
+  const kwTokens = cleanTokens(kwRaw);
+  const qTokens = cleanTokens(qRaw);
+
+  // Prioritaskan kata kunci yang memiliki huruf kapital / angka (tokoh, lokasi, tahun)
+  const rankTokens = (arr: string[]) =>
+    [...arr].sort((a, b) => {
+      const aProper = /^[A-Z0-9]/.test(a) ? 1 : 0;
+      const bProper = /^[A-Z0-9]/.test(b) ? 1 : 0;
+      if (aProper !== bProper) return bProper - aProper;
+      return b.length - a.length;
+    });
+
+  const rankedQ = rankTokens(qTokens);
+  const out: string[] = [];
+  const pushQ = (s: string) => {
+    const trimmed = s.replace(/\s+/g, ' ').trim();
+    if (trimmed.length >= 2 && !out.includes(trimmed)) out.push(trimmed);
+  };
+
+  if (kwRaw && kwRaw.split(/\s+/).length <= 5) {
+    pushQ(kwRaw);
+  }
+  if (kwTokens.length > 0) {
+    pushQ(kwTokens.slice(0, 4).join(' '));
+    pushQ(kwTokens.slice(0, 2).join(' '));
+  }
+  if (qTokens.length > 0) {
+    pushQ(qTokens.slice(0, 4).join(' '));
+    pushQ(rankedQ.slice(0, 3).join(' '));
+    pushQ(rankedQ.slice(0, 2).join(' '));
+    if (rankedQ[0]) pushQ(rankedQ[0]);
+  }
+  if (out.length === 0 && qRaw) {
+    pushQ(qRaw.split(/\s+/).slice(0, 3).join(' '));
+  }
+  return out.slice(0, 6);
+}
+
+interface ImageCandidate {
+  url: string;
+  width: number;
+  height: number;
+  score: number;
+}
+
+function isBadImageUrl(url: string, queryText: string): boolean {
+  const lower = url.toLowerCase();
+  if (!lower.startsWith('http')) return true;
+  if (/\.(svg|djvu|tiff?|pdf|ogv|webm|mp4)(\?|$)/i.test(lower)) return true;
+  if (/logo|icon|emblem|coat_of_arms|flag_of_|nuvola|commons-logo|wiki-logo|ambox|padlock/i.test(lower)) {
+    return true;
+  }
+  const wantsMap = /\b(map|peta|atlas|chart|globe)\b/i.test(queryText);
+  if (!wantsMap && /blank_map|location_map|locator_map/i.test(lower)) return true;
+  return false;
+}
+
+function scoreImageCandidate(
+  url: string,
+  width: number,
+  height: number,
+  baseBoost: number,
+  aspectRatio?: string
+): number {
+  let score = baseBoost;
+  if (/\.(jpe?g|webp)(\?|$)/i.test(url)) score += 12;
+  else if (/\.png(\?|$)/i.test(url)) score += 6;
+  if (width >= 600 && height >= 400) score += 8;
+  if (width > 0 && height > 0) {
+    const isPortraitImg = height >= width;
+    if (aspectRatio === '9:16' && isPortraitImg) score += 10;
+    else if (aspectRatio === '16:9' && !isPortraitImg) score += 10;
+  }
+  return score;
+}
+
+async function searchWikipediaImages(
+  host: string,
+  q: string,
+  aspectRatio?: string
+): Promise<ImageCandidate[]> {
+  const url = `https://${host}/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+    q
+  )}&gsrlimit=6&prop=pageimages&piprop=original|thumbnail&pithumbsize=1280&format=json&origin=*`;
+  const r = await fetch(url, {
+    headers: { 'User-Agent': 'KronikStudio/1.0 (https://kronik.studio)' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) return [];
+  const json = (await r.json()) as any;
+  if (json?.error) return [];
+  const pages = Object.values(json?.query?.pages || {}) as any[];
+  const out: ImageCandidate[] = [];
+  for (const p of pages) {
+    const thumb = p?.thumbnail;
+    const orig = p?.original;
+    const chosen = thumb?.source
+      ? { url: String(thumb.source), w: Number(thumb.width || 0), h: Number(thumb.height || 0) }
+      : orig?.source
+        ? { url: String(orig.source), w: Number(orig.width || 0), h: Number(orig.height || 0) }
+        : null;
+    if (!chosen || !chosen.url) continue;
+    if (isBadImageUrl(chosen.url, q)) continue;
+    if (chosen.w > 0 && chosen.w < 320) continue;
+    if (chosen.h > 0 && chosen.h < 220) continue;
+    out.push({
+      url: chosen.url,
+      width: chosen.w,
+      height: chosen.h,
+      score: scoreImageCandidate(chosen.url, chosen.w, chosen.h, 30, aspectRatio),
+    });
+  }
+  return out;
+}
+
+async function searchWikimediaCommonsImages(
+  q: string,
+  aspectRatio?: string
+): Promise<ImageCandidate[]> {
+  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+    q
+  )}&gsrnamespace=6&gsrlimit=10&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&format=json&origin=*`;
+  const r = await fetch(url, {
+    headers: { 'User-Agent': 'KronikStudio/1.0 (https://kronik.studio)' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) return [];
+  const json = (await r.json()) as any;
+  if (json?.error) return [];
+  const pages = Object.values(json?.query?.pages || {}) as any[];
+  const out: ImageCandidate[] = [];
+  for (const p of pages) {
+    const info = p?.imageinfo?.[0];
+    if (!info) continue;
+    const mime = String(info?.mime || '').toLowerCase();
+    const isRasterMime = mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp';
+    const rawUrl = String(info?.thumburl || info?.url || '');
+    if (!rawUrl || (!isRasterMime && !/\.(jpe?g|png|webp)(\?|$)/i.test(rawUrl))) continue;
+    if (isBadImageUrl(rawUrl, q)) continue;
+    const w = Number(info?.thumbwidth || info?.width || 0);
+    const h = Number(info?.thumbheight || info?.height || 0);
+    if (w > 0 && w < 320) continue;
+    if (h > 0 && h < 220) continue;
+    out.push({
+      url: rawUrl,
+      width: w,
+      height: h,
+      score: scoreImageCandidate(rawUrl, w, h, 22, aspectRatio),
+    });
+  }
+  return out;
+}
+
+async function searchOpenverseImages(
+  q: string,
+  aspectRatio?: string
+): Promise<ImageCandidate[]> {
+  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=10&format=json`;
+  const r = await fetch(url, {
+    headers: { 'User-Agent': 'KronikStudio/1.0 (https://kronik.studio)' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) return [];
+  const json = (await r.json()) as any;
+  const results = Array.isArray(json?.results) ? json.results : [];
+  const out: ImageCandidate[] = [];
+  for (const item of results) {
+    const u = String(item?.url || '');
+    if (!u || isBadImageUrl(u, q)) continue;
+    const w = Number(item?.width || 0);
+    const h = Number(item?.height || 0);
+    if (w > 0 && w < 320) continue;
+    if (h > 0 && h < 220) continue;
+    out.push({
+      url: u,
+      width: w,
+      height: h,
+      score: scoreImageCandidate(u, w, h, 26, aspectRatio),
+    });
+  }
+  return out;
+}
+
+// Cari gambar/foto nyata gratis multi-sumber (Wikipedia PageImages + Wikimedia Commons + Openverse)
 app.post('/api/ai/search-free-image', async (req, res) => {
   try {
-    const { query, projectId, sceneId } = req.body as {
+    const { query, keywords, projectId, sceneId, excludeUrls, aspectRatio } = req.body as {
       query?: string;
+      keywords?: string;
       projectId?: string;
       sceneId?: string;
+      excludeUrls?: string[];
+      aspectRatio?: string;
     };
-    const q = (query || '').trim();
+    const q = (query || keywords || '').trim();
     if (!q) {
       res.status(400).json({ error: 'Query pencarian gambar tidak boleh kosong.' });
       return;
     }
-    const words = q.split(/\s+/).filter(Boolean);
-    const candidatesQuery = [q, words.slice(0, 3).join(' '), words.slice(0, 2).join(' '), words[0]].filter(
-      (v, i, a) => v && a.indexOf(v) === i
+
+    const excluded = new Set(
+      (Array.isArray(excludeUrls) ? excludeUrls : [])
+        .map((u) => String(u || '').trim().split('?')[0])
+        .filter(Boolean)
     );
-    const rasterUrls: string[] = [];
-    const otherUrls: string[] = [];
-    for (const cq of candidatesQuery) {
-      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-        cq
-      )}&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime&format=json&origin=*`;
-      const r = await fetch(url, {
-        headers: { 'User-Agent': 'KronikStudio/1.0 (comic-studio)' },
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!r.ok) continue;
-      const json = (await r.json()) as any;
-      const pages = json?.query?.pages || {};
-      for (const p of Object.values(pages)) {
-        const info = (p as any)?.imageinfo?.[0];
-        const mime = String(info?.mime || '').toLowerCase();
-        const u = String(info?.url || '');
-        if (!u) continue;
-        if (
-          mime === 'image/jpeg' ||
-          mime === 'image/png' ||
-          mime === 'image/webp' ||
-          /\.(jpe?g|png|webp)$/i.test(u)
-        ) {
-          rasterUrls.push(u);
-        } else if (mime.startsWith('image/') || /\.(gif|svg)$/i.test(u)) {
-          otherUrls.push(u);
+    const searchQueries = extractCleanSearchQueries(keywords, query);
+    const collected = new Map<string, ImageCandidate>();
+
+    for (const cq of searchQueries) {
+      const [enWiki, idWiki, commons, openverse] = await Promise.allSettled([
+        searchWikipediaImages('en.wikipedia.org', cq, aspectRatio),
+        searchWikipediaImages('id.wikipedia.org', cq, aspectRatio),
+        searchWikimediaCommonsImages(cq, aspectRatio),
+        searchOpenverseImages(cq, aspectRatio),
+      ]);
+      for (const settled of [enWiki, openverse, idWiki, commons]) {
+        if (settled.status !== 'fulfilled') continue;
+        for (const cand of settled.value) {
+          const norm = cand.url.split('?')[0];
+          if (excluded.has(norm) || excluded.has(cand.url)) continue;
+          const prev = collected.get(norm);
+          if (!prev || cand.score > prev.score) {
+            collected.set(norm, cand);
+          }
         }
       }
-      if (rasterUrls.length > 0) break;
+      if (collected.size >= 4) break;
     }
-    const urls = [...rasterUrls, ...otherUrls];
+
+    const sortedCandidates = Array.from(collected.values()).sort((a, b) => b.score - a.score);
+    const urls = sortedCandidates.map((c) => c.url);
     if (urls.length === 0) {
-      res.status(404).json({ error: 'Tidak ditemukan gambar gratis yang sesuai.' });
+      res.status(404).json({ error: 'Tidak ditemukan foto/gambar gratis yang sesuai.' });
       return;
     }
 
     let finalUrl = urls[0];
+    let matchedSourceUrl = urls[0];
     if (projectId) {
       const safeProject = sanitizeId(projectId);
       const mediaDir = getProjectMediaDir(safeProject);
       const safeScene = String(sceneId || 'free').replace(/[^a-zA-Z0-9_-]/g, '') || 'free';
-      for (const candidate of urls.slice(0, 3)) {
+      let downloaded = false;
+      for (const candidate of urls.slice(0, 6)) {
         try {
           const imgRes = await fetch(candidate, {
-            headers: { 'User-Agent': 'KronikStudio/1.0 (comic-studio)' },
-            signal: AbortSignal.timeout(15000),
+            headers: { 'User-Agent': 'KronikStudio/1.0 (https://kronik.studio)' },
+            signal: AbortSignal.timeout(12000),
           });
           if (!imgRes.ok) continue;
           const contentType = String(imgRes.headers.get('content-type') || '').toLowerCase();
-          if (!contentType.startsWith('image/')) continue;
+          if (!contentType.startsWith('image/') || contentType.includes('svg')) continue;
           const buf = Buffer.from(await imgRes.arrayBuffer());
-          if (buf.length === 0) continue;
+          if (buf.length < 3000) continue;
           const ext = contentType.includes('png')
             ? '.png'
             : contentType.includes('webp')
               ? '.webp'
-              : contentType.includes('svg')
-                ? '.svg'
-                : '.jpg';
+              : '.jpg';
           const filename = `free-${safeScene}-${Date.now()}${ext}`;
           const filePath = path.resolve(mediaDir, filename);
           fs.writeFileSync(filePath, buf);
           finalUrl = `/api/media/${encodeURIComponent(safeProject)}/${encodeURIComponent(filename)}`;
+          matchedSourceUrl = candidate;
+          downloaded = true;
           break;
         } catch {
-          // Coba kandidat berikutnya atau gunakan URL asli
+          // Coba kandidat berikutnya
         }
+      }
+      if (!downloaded) {
+        // Kembalikan URL kandidat langsung jika pengunduhan lokal tidak bisa
+        finalUrl = urls[0];
       }
     }
 
-    res.json({ imageUrl: finalUrl, candidates: urls });
+    res.json({ imageUrl: finalUrl, sourceUrl: matchedSourceUrl, candidates: urls.slice(0, 8) });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal mencari gambar gratis.',
@@ -691,10 +954,11 @@ app.post('/api/ai/generate-comic', async (req, res) => {
 // Generate multi-scene storyboard script using Gemini
 app.post('/api/ai/generate-storyboard', async (req, res) => {
   try {
-    const { topic, sceneCount, style } = req.body as {
+    const { topic, sceneCount, style, aspectRatio } = req.body as {
       topic: string;
       sceneCount?: number;
       style?: string;
+      aspectRatio?: '9:16' | '16:9';
     };
     if (!topic || !topic.trim()) {
       res.status(400).json({ error: 'Topik cerita tidak boleh kosong.' });
@@ -704,12 +968,12 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       topic: topic.trim(),
       sceneCount: sceneCount ?? 4,
       style: typeof style === 'string' && style.trim() ? style.trim() : undefined,
+      aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
     });
     res.json(result);
   } catch (err) {
-    res.status(400).json({
-      error: err instanceof Error ? err.message : 'Gagal membuat naskah adegan AI.',
-    });
+    const formatted = formatGeminiRouteError(err, 'Gagal membuat naskah adegan AI.');
+    res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
   }
 });
 
@@ -820,11 +1084,17 @@ app.use(
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
   const isProd = process.env.NODE_ENV === 'production';
+  const httpServer = http.createServer(app);
 
   if (!isProd) {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -837,7 +1107,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Kronik Studio server running on http://0.0.0.0:${PORT}`);
   });
 }
