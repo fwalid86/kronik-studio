@@ -50,6 +50,7 @@ import type {
   FreeImageProviderId,
   NarrationStyleId,
   NewsCategory,
+  NewsKronikMode,
   NewsProviderId,
   NewsRegion,
   NewsStoryboardSource,
@@ -727,7 +728,7 @@ app.get('/api/news/providers', (_req, res) => {
 // Cari berita terkini Indonesia & Dunia beserta foto-foto artikel (mendukung filter tanggal)
 app.post('/api/news/search', async (req, res) => {
   try {
-    const { query, region, category, provider, dateFrom, dateTo, limit, enrichImages } = req.body as {
+    const { query, region, category, provider, dateFrom, dateTo, limit, enrichImages, sortOrder } = req.body as {
       query?: string;
       region?: NewsRegion;
       category?: NewsCategory;
@@ -736,6 +737,7 @@ app.post('/api/news/search', async (req, res) => {
       dateTo?: string;
       limit?: number;
       enrichImages?: boolean;
+      sortOrder?: 'latest' | 'oldest';
     };
     const articles = await searchNewsArticles({
       query,
@@ -746,6 +748,7 @@ app.post('/api/news/search', async (req, res) => {
       dateTo,
       limit,
       enrichImages,
+      sortOrder,
     });
     res.json({ articles, total: articles.length });
   } catch (err) {
@@ -845,6 +848,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       newsAutoResearch,
       newsDateFrom,
       newsDateTo,
+      newsMode,
     } = req.body as {
       topic: string;
       sceneCount?: number;
@@ -855,21 +859,31 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       newsAutoResearch?: boolean;
       newsDateFrom?: string;
       newsDateTo?: string;
+      newsMode?: NewsKronikMode;
     };
     if (!topic || !topic.trim()) {
       res.status(400).json({ error: 'Topik cerita tidak boleh kosong.' });
       return;
     }
 
+    const normalizedNewsMode: NewsKronikMode =
+      newsMode === 'chronology' ||
+      newsMode === 'multi-perspective' ||
+      newsMode === 'daily-digest'
+        ? newsMode
+        : 'auto';
+
     let resolvedNewsSources: NewsStoryboardSource[] = Array.isArray(newsArticles)
-      ? newsArticles.slice(0, 5)
+      ? newsArticles.slice(0, 6)
       : [];
 
     // Jika ada artikel terpilih yang isinya masih ringkasan pendek, tarik isi lengkapnya di server
     if (resolvedNewsSources.length > 0) {
       const enriched = await Promise.all(
         resolvedNewsSources.map(async (src) => {
-          if (src.content && src.content.trim().length >= 350) return src;
+          if (src.content && src.content.trim().length >= 350 && (src.images?.length || 0) >= 2) {
+            return src;
+          }
           try {
             const full = await extractFullNewsArticle(src.url);
             return {
@@ -878,7 +892,9 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
               author: full.author || src.author,
               publishedAt: full.publishedAt || src.publishedAt,
               sourceLabel: full.sourceLabel || src.sourceLabel,
-              content: full.content || src.content,
+              content: (full.content && full.content.length > (src.content?.length || 0))
+                ? full.content
+                : src.content,
               images: Array.from(new Set([...(src.images || []), ...(full.images || [])])),
             };
           } catch {
@@ -888,17 +904,37 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       );
       resolvedNewsSources = enriched;
     } else if (newsAutoResearch) {
-      // Riset berita otomatis sesuai topik & rentang tanggal sebelum menulis naskah
+      // Riset berita otomatis sesuai topik, rentang tanggal & mode kronik sebelum menulis naskah
       try {
         const found = await searchNewsArticles({
           query: topic.trim().slice(0, 120),
           region: 'all',
           dateFrom: newsDateFrom,
           dateTo: newsDateTo,
-          limit: 12,
+          limit: 18,
           enrichImages: false,
+          sortOrder: normalizedNewsMode === 'chronology' ? 'oldest' : 'latest',
         });
-        const topCandidates = found.slice(0, 4);
+
+        let topCandidates = found.slice(0, 6);
+        if (normalizedNewsMode === 'multi-perspective' && found.length > 1) {
+          const picked: typeof found = [];
+          const seenSources = new Set<string>();
+          for (const art of found) {
+            const key = art.sourceLabel || art.source;
+            if (!seenSources.has(key)) {
+              seenSources.add(key);
+              picked.push(art);
+              if (picked.length >= 6) break;
+            }
+          }
+          for (const art of found) {
+            if (picked.length >= 6) break;
+            if (!picked.some((p) => p.url === art.url)) picked.push(art);
+          }
+          topCandidates = picked;
+        }
+
         const fetched = await Promise.all(
           topCandidates.map(async (item): Promise<NewsStoryboardSource> => {
             try {
@@ -931,6 +967,14 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       }
     }
 
+    if (normalizedNewsMode === 'chronology' && resolvedNewsSources.length > 1) {
+      resolvedNewsSources = [...resolvedNewsSources].sort((a, b) => {
+        const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
+        const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
+        return (Number.isFinite(ta) ? ta : Number.MAX_SAFE_INTEGER) - (Number.isFinite(tb) ? tb : Number.MAX_SAFE_INTEGER);
+      });
+    }
+
     const result = await generateStoryboardFromTopic({
       topic: topic.trim(),
       sceneCount: sceneCount ?? 4,
@@ -938,6 +982,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       narrationStyle,
       aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
       newsSources: resolvedNewsSources,
+      newsMode: normalizedNewsMode,
     });
     res.json({
       ...result,

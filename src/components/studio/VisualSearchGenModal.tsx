@@ -25,6 +25,7 @@ import type {
   NewsArticleItem,
   NewsCategory,
   NewsFullArticle,
+  NewsKronikMode,
   NewsProviderId,
   NewsRegion,
   NewsStoryboardSource,
@@ -64,7 +65,7 @@ interface VisualSearchGenModalProps {
   onApplyImage: (imageUrl: string, meta?: { title?: string; sourceLabel?: string }) => void;
   onApplyImageAsNewLayer?: (imageUrl: string, meta?: { title?: string; sourceLabel?: string }) => void;
   onApplyNewsNarration?: (article: NewsArticleItem) => void;
-  onCreateKronikFromNews?: (articles: NewsStoryboardSource[]) => void;
+  onCreateKronikFromNews?: (articles: NewsStoryboardSource[], mode?: NewsKronikMode) => void;
 }
 
 type NewsDatePreset = 'all' | '24h' | '7d' | '30d' | 'custom';
@@ -153,6 +154,8 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   const [newsDatePreset, setNewsDatePreset] = useState<NewsDatePreset>('all');
   const [newsDateFrom, setNewsDateFrom] = useState('');
   const [newsDateTo, setNewsDateTo] = useState('');
+  const [newsSortOrder, setNewsSortOrder] = useState<'latest' | 'oldest'>('latest');
+  const [kronikMode, setKronikMode] = useState<NewsKronikMode>('auto');
   const [newsPhotosOnly, setNewsPhotosOnly] = useState(false);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState<string | null>(null);
@@ -183,6 +186,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
       provider?: NewsProviderId;
       dateFrom?: string;
       dateTo?: string;
+      sortOrder?: 'latest' | 'oldest';
     }) => {
       const q = opts?.q !== undefined ? opts.q : newsQuery;
       const reg = opts?.region ?? newsRegion;
@@ -190,6 +194,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
       const prov = opts?.provider ?? newsProvider;
       const dFrom = opts?.dateFrom !== undefined ? opts.dateFrom : newsDateFrom;
       const dTo = opts?.dateTo !== undefined ? opts.dateTo : newsDateTo;
+      const sOrder = opts?.sortOrder ?? newsSortOrder;
       setNewsLoading(true);
       setNewsError(null);
       try {
@@ -202,6 +207,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
           dateTo: dTo.trim() || undefined,
           limit: 60,
           enrichImages: true,
+          sortOrder: sOrder,
         });
         setNewsArticles(res.articles || []);
         if (!res.articles || res.articles.length === 0) {
@@ -214,7 +220,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
         setNewsLoading(false);
       }
     },
-    [newsQuery, newsRegion, newsCategory, newsProvider, newsDateFrom, newsDateTo]
+    [newsQuery, newsRegion, newsCategory, newsProvider, newsDateFrom, newsDateTo, newsSortOrder]
   );
 
   useEffect(() => {
@@ -438,8 +444,8 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
         delete next[article.url];
         return next;
       }
-      if (Object.keys(prev).length >= 4) {
-        setNewsError('Maksimal 4 artikel berita dapat digabung menjadi satu Video Kronik.');
+      if (Object.keys(prev).length >= 6) {
+        setNewsError('Maksimal 6 artikel berita dapat digabung menjadi satu Video Kronik.');
         return prev;
       }
       setNewsError(null);
@@ -456,7 +462,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     setNewsError(null);
     try {
       const resolved = await Promise.all(
-        items.slice(0, 4).map(async (item): Promise<NewsStoryboardSource> => {
+        items.slice(0, 6).map(async (item): Promise<NewsStoryboardSource> => {
           if (preloadedFull && preloadedFull.url === item.url && preloadedFull.content.length >= 200) {
             return {
               title: preloadedFull.title || item.title,
@@ -507,7 +513,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
           }
         })
       );
-      onCreateKronikFromNews(resolved);
+      onCreateKronikFromNews(resolved, kronikMode);
       onClose();
     } catch (err) {
       setNewsError(err instanceof Error ? err.message : 'Gagal menyiapkan riset artikel untuk Video Kronik.');
@@ -1047,7 +1053,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                   </select>
                 </div>
 
-                {/* Rentang Tanggal Berita */}
+                {/* Rentang Tanggal & Urutan Kronologi */}
                 <div className="sm:col-span-12 flex flex-wrap items-center gap-2 rounded-lg border border-[#242938] bg-[#0D1017] px-3 py-2">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
                     <Calendar className="h-3.5 w-3.5 text-indigo-400" />
@@ -1076,6 +1082,22 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                       </button>
                     ))}
                   </div>
+                  <select
+                    aria-label="Urutan berita"
+                    value={newsSortOrder}
+                    onChange={(e) => {
+                      const nextSort = e.target.value === 'oldest' ? 'oldest' : 'latest';
+                      setNewsSortOrder(nextSort);
+                      if (nextSort === 'oldest') {
+                        setKronikMode('chronology');
+                      }
+                      void runNewsSearch({ sortOrder: nextSort });
+                    }}
+                    className="rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[11px] text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                  >
+                    <option value="latest">Urutkan: Terbaru</option>
+                    <option value="oldest">Urutkan: Kronologi (Awal → Terbaru)</option>
+                  </select>
                   <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
                     <input
                       type="date"
@@ -1183,19 +1205,32 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
               )}
 
               {/* Multi-Article Selection Bar untuk Video Kronik */}
-              {onCreateKronikFromNews && Object.keys(selectedNewsMap).length > 0 && (
+              {onCreateKronikFromNews && Object.keys(selectedNewsMap).length > 0 && (() => {
+                const selectedList = Object.values(selectedNewsMap);
+                const uniqueOutlets = new Set(selectedList.map((a) => a.sourceLabel)).size;
+                return (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#6366F1]/50 bg-[#6366F1]/12 px-4 py-2.5 text-xs">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="font-semibold text-white">
-                      {Object.keys(selectedNewsMap).length}/4 berita dipilih untuk diriset menjadi Video Kronik
+                      {selectedList.length}/6 berita dipilih ({uniqueOutlets} media) untuk diriset menjadi Video Kronik
                     </p>
                     <p className="mt-0.5 truncate text-[11px] text-indigo-200/80">
-                      {Object.values(selectedNewsMap)
-                        .map((a) => a.title)
-                        .join(' · ')}
+                      {selectedList.map((a) => a.title).join(' · ')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      aria-label="Mode Kronik Berita"
+                      value={kronikMode}
+                      disabled={creatingKronik}
+                      onChange={(e) => setKronikMode(e.target.value as NewsKronikMode)}
+                      className="rounded-lg border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                    >
+                      <option value="auto">Mode: Otomatis</option>
+                      <option value="chronology">Mode: Timeline Kronologi</option>
+                      <option value="multi-perspective">Mode: Multi-Sudut Pandang</option>
+                      <option value="daily-digest">Mode: Rangkuman Harian</option>
+                    </select>
                     <button
                       type="button"
                       disabled={creatingKronik}
@@ -1207,7 +1242,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                     <button
                       type="button"
                       disabled={creatingKronik}
-                      onClick={() => void handleCreateKronikFromItems(Object.values(selectedNewsMap))}
+                      onClick={() => void handleCreateKronikFromItems(selectedList)}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#6366F1] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-50"
                     >
                       {creatingKronik ? (
@@ -1218,13 +1253,14 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                       ) : (
                         <>
                           <Clapperboard className="h-3.5 w-3.5" />
-                          <span>Jadikan Video Kronik ({Object.keys(selectedNewsMap).length})</span>
+                          <span>Jadikan Video Kronik ({selectedList.length})</span>
                         </>
                       )}
                     </button>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {newsError && (
                 <div className="rounded-lg border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs text-rose-300">
@@ -1263,6 +1299,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                     const isExpanded = expandedPhotosId === art.id;
                     const isSelectedForKronik = Boolean(selectedNewsMap[art.url]);
                     const timeLabel = formatNewsRelativeTime(art.publishedAt);
+                    const isoDateBadge = art.publishedAt ? art.publishedAt.slice(0, 10) : '';
 
                     return (
                       <div
@@ -1296,7 +1333,13 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                               <span className="truncate font-semibold text-indigo-300">
                                 {art.sourceLabel} · {art.region === 'id' ? 'Indonesia' : 'Global'}
                               </span>
-                              {timeLabel && <span className="shrink-0">{timeLabel}</span>}
+                              {(isoDateBadge || timeLabel) && (
+                                <span className="shrink-0 font-mono text-[10px]">
+                                  {isoDateBadge && timeLabel && isoDateBadge !== timeLabel
+                                    ? `${isoDateBadge} · ${timeLabel}`
+                                    : timeLabel || isoDateBadge}
+                                </span>
+                              )}
                             </div>
                             <h3 className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-white">
                               {art.title}

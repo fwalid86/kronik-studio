@@ -7,6 +7,7 @@ import type {
   NewsArticleItem,
   NewsCategory,
   NewsFullArticle,
+  NewsKronikMode,
   NewsProviderId,
   NewsRegion,
   NewsStoryboardSource,
@@ -314,6 +315,7 @@ export async function searchNewsOnServer(params: {
   dateTo?: string;
   limit?: number;
   enrichImages?: boolean;
+  sortOrder?: 'latest' | 'oldest';
 }): Promise<{ articles: NewsArticleItem[]; total: number }> {
   return apiJson('/api/news/search', {
     method: 'POST',
@@ -368,6 +370,7 @@ export async function generateStoryboardOnServer(params: {
   newsAutoResearch?: boolean;
   newsDateFrom?: string;
   newsDateTo?: string;
+  newsMode?: NewsKronikMode;
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;

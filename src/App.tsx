@@ -52,6 +52,8 @@ import type {
   KeyframeEasing,
   LayerKeyframe,
   NarrationStyleId,
+  NewsKronikMode,
+  NewsStoryboardSource,
   ObjectTransitionConfig,
   ProviderStatus,
   SceneAudioObject,
@@ -115,6 +117,7 @@ import {
   cancelRenderJob,
   createProjectOnServer,
   deleteProjectOnServer,
+  downloadFreeImageOnServer,
   fetchAllProjects,
   fetchProviderCatalog,
   generateAutoBgmOnServer,
@@ -493,10 +496,15 @@ export default function App() {
     layerId?: string;
     shotId?: string;
     defaultTab: 'search' | 'news' | 'generate';
+    pickerMode?: 'visual' | 'news-kronik';
     initialQuery?: string;
     initialPrompt?: string;
     targetLabel?: string;
   } | null>(null);
+  const [attachedNewsSources, setAttachedNewsSources] = useState<NewsStoryboardSource[]>([]);
+  const [attachedNewsTopic, setAttachedNewsTopic] = useState<string | null>(null);
+  const [attachedNewsMode, setAttachedNewsMode] = useState<NewsKronikMode>('auto');
+  const [attachedNewsPresetId, setAttachedNewsPresetId] = useState(0);
   const [stageZoom, setStageZoom] = useState<StageZoomOption>('fit');
   const [showGuides, setShowGuides] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
@@ -7294,8 +7302,15 @@ export default function App() {
     try {
       // Tahap 1: Narasi & Adegan
       currentStageId = 'narration';
+      const hasNewsResearch =
+        Boolean(config.newsAutoResearch) || Boolean(config.newsArticles && config.newsArticles.length > 0);
       const narrationSteps = [
-        { percent: 18, activity: 'Menghubungi AI penulis naskah & menganalisis topik...' },
+        {
+          percent: 18,
+          activity: hasNewsResearch
+            ? 'Membaca artikel berita penuh & mengekstrak fakta terverifikasi...'
+            : 'Menghubungi AI penulis naskah & menganalisis topik...',
+        },
         { percent: 34, activity: 'Menulis narasi & membagi alur menjadi adegan berurutan...' },
         { percent: 50, activity: 'Memecah subtitle pendek & merancang shot visual...' },
         { percent: 65, activity: 'Menambahkan overlay data, shape & keyframe animasi...' },
@@ -7327,6 +7342,11 @@ export default function App() {
           style: config.style || undefined,
           aspectRatio: config.aspectRatio,
           narrationStyle: config.narrationStyle,
+          newsArticles: config.newsArticles,
+          newsAutoResearch: config.newsAutoResearch,
+          newsDateFrom: config.newsDateFrom,
+          newsDateTo: config.newsDateTo,
+          newsMode: config.newsMode,
         });
       } finally {
         if (narrationTicker !== null) {
@@ -7604,6 +7624,58 @@ export default function App() {
 
       let visualOk = 0;
       const excludeSourceUrls: string[] = [];
+      const verifiedNewsPhotos: Array<{ url: string; title: string; sourceLabel: string }> = [];
+      const seenVerifiedPhotoUrls = new Set<string>();
+      for (const art of [...(draft.sourceNewsArticles || []), ...(config.newsArticles || [])]) {
+        for (const pUrl of art.images || []) {
+          const clean = String(pUrl || '').trim();
+          const norm = clean.split('?')[0];
+          if (!/^https?:\/\//i.test(clean) || seenVerifiedPhotoUrls.has(norm)) continue;
+          seenVerifiedPhotoUrls.add(norm);
+          verifiedNewsPhotos.push({
+            url: clean,
+            title: art.title || config.topic,
+            sourceLabel: art.sourceLabel || 'Berita',
+          });
+        }
+      }
+
+      const pickNextVerifiedArticlePhoto = async (
+        task: QuickVisualTask,
+        sceneId: string
+      ): Promise<string> => {
+        if (verifiedNewsPhotos.length === 0) return '';
+        const tokens = `${task.keywords} ${task.narrationSlice}`
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3);
+        const unused = verifiedNewsPhotos.filter(
+          (p) => !excludeSourceUrls.includes(p.url) && !excludeSourceUrls.includes(p.url.split('?')[0])
+        );
+        if (unused.length === 0) return '';
+        const ranked = [...unused].sort((a, b) => {
+          const score = (item: typeof a) => {
+            const hay = `${item.title} ${item.url}`.toLowerCase();
+            return tokens.reduce((acc, tok) => (hay.includes(tok) ? acc + 1 : acc), 0);
+          };
+          return score(b) - score(a);
+        });
+        for (const cand of ranked.slice(0, 2)) {
+          excludeSourceUrls.push(cand.url);
+          try {
+            const dl = await downloadFreeImageOnServer({
+              projectId: working.id,
+              sceneId,
+              sourceUrl: cand.url,
+            });
+            if (dl?.imageUrl) return dl.imageUrl;
+          } catch {
+            // Lanjut ke kandidat foto artikel berikutnya atau cascade standar
+          }
+        }
+        return '';
+      };
+
       for (let ti = 0; ti < visualTasks.length; ti++) {
         if (quickCancelRef.current) throw new Error('__CANCELLED__');
         const task = visualTasks[ti];
@@ -7625,21 +7697,30 @@ export default function App() {
           detail: `${task.label} (${useRealPhoto ? `Kata kunci: ${task.keywords}` : 'Ilustrasi AI'})...`,
         });
 
-        const { imageUrl: imgUrl, usedFallback } = await resolveVisualWithCascade({
-          projectId: working.id,
-          sceneId: sc.id,
-          narrationText: task.narrationSlice,
-          prompt: task.prompt,
-          keywords: task.keywords,
-          stylePrompt: working.comicStylePrompt,
-          aspectRatio: working.aspectRatio,
-          provider: working.aiImageProvider,
-          freeImageProvider: working.freeImageProvider,
-          includeNewsPhotos: config.includeNewsPhotos,
-          preferRealPhoto: useRealPhoto,
-          excludeSourceUrls,
-          fallbackTitle: config.topic,
-        });
+        let imgUrl = '';
+        let usedFallback = false;
+        if (useRealPhoto && usingNewsMode && verifiedNewsPhotos.length > 0) {
+          imgUrl = await pickNextVerifiedArticlePhoto(task, sc.id);
+        }
+        if (!imgUrl) {
+          const resolved = await resolveVisualWithCascade({
+            projectId: working.id,
+            sceneId: sc.id,
+            narrationText: task.narrationSlice,
+            prompt: task.prompt,
+            keywords: task.keywords,
+            stylePrompt: working.comicStylePrompt,
+            aspectRatio: working.aspectRatio,
+            provider: working.aiImageProvider,
+            freeImageProvider: working.freeImageProvider,
+            includeNewsPhotos: config.includeNewsPhotos,
+            preferRealPhoto: useRealPhoto,
+            excludeSourceUrls,
+            fallbackTitle: config.topic,
+          });
+          imgUrl = resolved.imageUrl;
+          usedFallback = resolved.usedFallback;
+        }
 
         if (imgUrl) {
           visualOk += 1;
@@ -12107,6 +12188,27 @@ export default function App() {
             renderEtaSec={quickRenderEtaSec}
             resultVideoUrl={quickResultVideoUrl}
             resultFormat={quickResultFormat}
+            attachedNewsSources={attachedNewsSources}
+            attachedNewsTopic={attachedNewsTopic}
+            attachedNewsPresetId={attachedNewsPresetId}
+            attachedNewsMode={attachedNewsMode}
+            onRemoveAttachedNewsSource={(url) =>
+              setAttachedNewsSources((prev) => prev.filter((item) => item.url !== url))
+            }
+            onClearAttachedNewsSources={() => {
+              setAttachedNewsSources([]);
+              setAttachedNewsTopic(null);
+            }}
+            onOpenNewsPicker={() => {
+              const fallbackScene = activeScene ?? activeProject.scenes[0];
+              setVisualSearchGenModal({
+                open: true,
+                sceneId: fallbackScene?.id || 'scene-1',
+                defaultTab: 'news',
+                pickerMode: 'news-kronik',
+                targetLabel: 'Riset Berita untuk Video Kronik',
+              });
+            }}
             onStartPipeline={handleRunQuickCreatePipeline}
             onCancelPipeline={handleCancelQuickCreatePipeline}
             onTogglePlay={() => setIsPlaying((p) => !p)}
@@ -12654,6 +12756,7 @@ export default function App() {
             aspectRatio={activeProject.aspectRatio}
             providers={providers}
             defaultTab={visualSearchGenModal.defaultTab}
+            pickerMode={visualSearchGenModal.pickerMode || 'visual'}
             initialQuery={visualSearchGenModal.initialQuery}
             initialPrompt={visualSearchGenModal.initialPrompt}
             targetLabel={visualSearchGenModal.targetLabel}
@@ -12725,6 +12828,30 @@ export default function App() {
                   };
                 }),
               }));
+              setVisualSearchGenModal(null);
+            }}
+            onCreateKronikFromNews={(articles, mode) => {
+              if (!articles || articles.length === 0) return;
+              const selectedMode: NewsKronikMode = mode || 'auto';
+              const firstTitle = articles[0]?.title?.trim() || 'Liputan Berita Terkini';
+              const derivedTopic =
+                articles.length === 1
+                  ? firstTitle
+                  : selectedMode === 'chronology'
+                    ? `Kronologi: ${firstTitle} (berdasarkan ${articles.length} laporan berita)`
+                    : selectedMode === 'multi-perspective'
+                      ? `Perbandingan sudut pandang media tentang: ${firstTitle}`
+                      : selectedMode === 'daily-digest'
+                        ? `Rangkuman berita terkini: ${articles
+                            .slice(0, 2)
+                            .map((a) => a.title)
+                            .join(' & ')}`
+                        : `${firstTitle} (${articles.length} sumber berita)`;
+              setAttachedNewsSources(articles);
+              setAttachedNewsTopic(derivedTopic);
+              setAttachedNewsMode(selectedMode);
+              setAttachedNewsPresetId((n) => n + 1);
+              applyWorkspace('simple');
               setVisualSearchGenModal(null);
             }}
           />

@@ -5,6 +5,7 @@ import type {
   AiImageProviderId,
   AspectRatioMode,
   NarrationStyleId,
+  NewsKronikMode,
   NewsStoryboardSource,
 } from '../src/shared/comicTypes.ts';
 import { getNarrationStyle } from '../src/shared/narrationStyles.ts';
@@ -1748,6 +1749,7 @@ export async function generateStoryboardFromTopic(params: {
   narrationStyle?: NarrationStyleId;
   aspectRatio?: AspectRatioMode;
   newsSources?: NewsStoryboardSource[];
+  newsMode?: NewsKronikMode;
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;
@@ -1777,18 +1779,44 @@ export async function generateStoryboardFromTopic(params: {
     ? `Gaya narasi / voiceover yang wajib digunakan di seluruh narrationText & shot.narration: "${narrationStyleDef.label}" — ${narrationStyleDef.writerInstruction}`
     : '';
 
-  const validNewsSources = (params.newsSources || []).filter(
+  const newsMode: NewsKronikMode =
+    params.newsMode === 'chronology' ||
+    params.newsMode === 'multi-perspective' ||
+    params.newsMode === 'daily-digest'
+      ? params.newsMode
+      : 'auto';
+
+  const rawValidNews = (params.newsSources || []).filter(
     (n) => n && n.title?.trim() && (n.content?.trim() || n.url?.trim())
   );
+  const orderedNewsSources =
+    newsMode === 'chronology'
+      ? [...rawValidNews].sort((a, b) => {
+          const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
+          const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
+          return (Number.isFinite(ta) ? ta : Number.MAX_SAFE_INTEGER) - (Number.isFinite(tb) ? tb : Number.MAX_SAFE_INTEGER);
+        })
+      : rawValidNews;
+  const selectedNews = orderedNewsSources.slice(0, 6);
+  const mediaOutlets = Array.from(new Set(selectedNews.map((s) => s.sourceLabel).filter(Boolean)));
+
+  const newsModeInstruction =
+    newsMode === 'chronology'
+      ? `- MODE TIMELINE / KRONOLOGI KETAT: Susun adegan dari peristiwa paling awal ke paling baru berdasarkan tanggal di atas. Setiap adegan WAJIB mencantumkan tanggal/periode spesifik pada field "yearLocation" (mis. "12 Jan 2026 · Jakarta") dan kartu stempel tanggal di textOverlays (fontFamily: "mono").`
+      : newsMode === 'multi-perspective'
+        ? `- MODE MULTI-SUDUT PANDANG (${mediaOutlets.join(', ') || 'Multi-Media'}): Bandingkan penekanan fakta, sudut pandang, atau narasi antar media sumber secara berimbang. Sebutkan nama media saat mengutip poin berbeda dan tampilkan kartu perbandingan singkat pada textOverlays.`
+        : newsMode === 'daily-digest'
+          ? `- MODE RANGKUMAN BERITA HARIAN: Sajikan ringkasan berita harian bergaya news anchor yang padat, objektif, dan cepat; tiap adegan membahas satu perkembangan utama lengkap dengan badge media sumber dan angka kunci di textOverlays.`
+          : `- Jika terdapat lebih dari 1 sumber berita, gabungkan secara kronologis atau bandingkan sudut pandangnya dengan menyebut nama media secara natural (mis. "Dilaporkan oleh ${selectedNews[0]?.sourceLabel || 'media'}...").`;
+
   const newsDossierBlock =
-    validNewsSources.length > 0
-      ? `\nSUMBER BERITA NYATA TERVERIFIKASI (${validNewsSources.length} ARTIKEL — WAJIB DIJADIKAN DASAR FAKTA & KRONOLOGI):
-${validNewsSources
-  .slice(0, 5)
+    selectedNews.length > 0
+      ? `\nSUMBER BERITA NYATA TERVERIFIKASI (${selectedNews.length} ARTIKEL — WAJIB DIJADIKAN DASAR FAKTA & KRONOLOGI):
+${selectedNews
   .map((art, idx) => {
     const dt = art.publishedAt ? art.publishedAt.slice(0, 10) : 'terbaru';
     const auth = art.author ? ` · Penulis: ${art.author}` : '';
-    const body = String(art.content || '').trim().slice(0, 3200);
+    const body = String(art.content || '').trim().slice(0, 2800);
     return `[SUMBER ${idx + 1}] ${art.sourceLabel} (${dt}${auth})
 Judul: ${art.title}
 Isi Berita:
@@ -1798,8 +1826,8 @@ ${body}`;
 
 ATURAN KHUSUS KRONIK BERBASIS BERITA:
 - Susun naskah berdasar fakta, angka, tanggal, lokasi, nama tokoh, dan kutipan langsung dari SUMBER BERITA di atas (JANGAN mengarang data di luar sumber).
-- Jika terdapat lebih dari 1 sumber berita, gabungkan secara kronologis atau bandingkan sudut pandangnya dengan menyebut nama media secara natural (mis. "Dilaporkan oleh ${validNewsSources[0].sourceLabel}...").
-- Gunakan visualType "news_photo" / "documentary_photography" dan sertakan tanggal berita serta angka/fakta kunci ke dalam textOverlays (di area aman yPct <= 66).
+${newsModeInstruction}
+- Gunakan visualType "news_photo" / "documentary_photography" pada mayoritas shot serta overlayObjects untuk foto tokoh/lokasi, dan sertakan tanggal berita serta angka/fakta kunci ke dalam textOverlays (di area aman yPct <= 66).
 `
       : '';
 

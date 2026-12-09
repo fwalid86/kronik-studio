@@ -27,6 +27,7 @@ import type {
   AspectRatioMode,
   FreeImageProviderId,
   NarrationStyleId,
+  NewsKronikMode,
   NewsStoryboardSource,
   ProviderStatus,
 } from '../../shared/comicTypes';
@@ -66,6 +67,7 @@ export interface QuickCreateConfig {
   newsAutoResearch?: boolean;
   newsDateFrom?: string;
   newsDateTo?: string;
+  newsMode?: NewsKronikMode;
   newsArticles?: NewsStoryboardSource[];
 }
 
@@ -106,6 +108,7 @@ interface QuickCreatePaneProps {
   attachedNewsSources?: NewsStoryboardSource[];
   attachedNewsTopic?: string | null;
   attachedNewsPresetId?: number;
+  attachedNewsMode?: NewsKronikMode;
   onRemoveAttachedNewsSource?: (url: string) => void;
   onClearAttachedNewsSources?: () => void;
   onOpenNewsPicker?: () => void;
@@ -227,6 +230,7 @@ export function QuickCreatePane({
   attachedNewsSources = [],
   attachedNewsTopic,
   attachedNewsPresetId = 0,
+  attachedNewsMode,
   onRemoveAttachedNewsSource,
   onClearAttachedNewsSources,
   onOpenNewsPicker,
@@ -252,6 +256,7 @@ export function QuickCreatePane({
   const [newsAutoResearch, setNewsAutoResearch] = useState(false);
   const [newsDateFrom, setNewsDateFrom] = useState('');
   const [newsDateTo, setNewsDateTo] = useState('');
+  const [newsMode, setNewsMode] = useState<NewsKronikMode>('auto');
   const [showOptions, setShowOptions] = useState(false);
 
   const [renderFormat, setRenderFormat] = useState<'mp4' | 'webm'>('mp4');
@@ -263,11 +268,14 @@ export function QuickCreatePane({
     if (attachedNewsTopic) {
       setTopic(attachedNewsTopic);
     }
+    if (attachedNewsMode) {
+      setNewsMode(attachedNewsMode);
+    }
     setStyle('investigatif');
     setIncludeNewsPhotos(true);
     setNewsAutoResearch(true);
     setFreeImageProvider('news-auto');
-  }, [attachedNewsPresetId, attachedNewsTopic]);
+  }, [attachedNewsPresetId, attachedNewsTopic, attachedNewsMode]);
 
   const hasStarted =
     running || stages.some((st) => st.status !== 'pending') || previewReady || Boolean(resultVideoUrl);
@@ -288,6 +296,7 @@ export function QuickCreatePane({
         .map((s) => s.title)
         .slice(0, 2)
         .join(' — ');
+    const usingNewsResearch = newsAutoResearch || attachedNewsSources.length > 0;
     onStartPipeline({
       topic: resolvedTopic,
       style,
@@ -297,9 +306,10 @@ export function QuickCreatePane({
       aiImageProvider,
       freeImageProvider,
       includeNewsPhotos,
-      newsAutoResearch: newsAutoResearch || attachedNewsSources.length > 0,
+      newsAutoResearch: usingNewsResearch,
       newsDateFrom: newsDateFrom.trim() || undefined,
       newsDateTo: newsDateTo.trim() || undefined,
+      newsMode: usingNewsResearch ? newsMode : undefined,
       newsArticles: attachedNewsSources.length > 0 ? attachedNewsSources : undefined,
     });
   };
@@ -478,6 +488,7 @@ export function QuickCreatePane({
                               <p className="truncate font-medium text-slate-100">{src.title}</p>
                               <p className="truncate text-[10px] text-slate-400">
                                 {src.sourceLabel}
+                                {src.publishedAt ? ` · ${src.publishedAt.slice(0, 10)}` : ''}
                                 {src.images && src.images.length > 0
                                   ? ` · ${src.images.length} foto artikel`
                                   : ''}
@@ -511,8 +522,8 @@ export function QuickCreatePane({
                       {(providers?.freeImage ?? [
                         { id: 'auto', label: 'Auto · Semua Sumber Gratis (Multi-Provider)', envVar: undefined, configured: true },
                         { id: 'news-auto', label: 'Berita Terkini ID & Dunia (Foto Artikel Berita)', envVar: undefined, configured: true },
-                        { id: 'news-id', label: 'Berita Indonesia (Detik, ANTARA, Liputan6, Tempo...)', envVar: undefined, configured: true },
-                        { id: 'news-global', label: 'Berita Dunia (BBC, France24, Euronews, NYTimes...)', envVar: undefined, configured: true },
+                        { id: 'news-id', label: 'Berita Indonesia (Kompas, Detik, Tirto, Tempo...)', envVar: undefined, configured: true },
+                        { id: 'news-global', label: 'Berita Dunia (BBC, AP News, CNA, NYTimes...)', envVar: undefined, configured: true },
                       ]).map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.label}
@@ -573,6 +584,29 @@ export function QuickCreatePane({
                           />
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {(newsAutoResearch || attachedNewsSources.length > 0) && (
+                    <div className="space-y-1 border-t border-[#242938] pt-2">
+                      <label
+                        htmlFor="quick-news-mode"
+                        className="block text-[11px] font-medium text-slate-400"
+                      >
+                        Mode Pengolahan Berita
+                      </label>
+                      <select
+                        id="quick-news-mode"
+                        value={newsMode}
+                        disabled={running}
+                        onChange={(e) => setNewsMode(e.target.value as NewsKronikMode)}
+                        className="h-8 w-full rounded-md border border-[#242938] bg-[#11141C] px-2.5 text-[11px] text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                      >
+                        <option value="auto">Otomatis · Gabungkan Fakta &amp; Foto Artikel</option>
+                        <option value="chronology">Timeline Kronologi Ketat (Awal → Terbaru)</option>
+                        <option value="multi-perspective">Multi-Sudut Pandang (Bandingkan Beberapa Media)</option>
+                        <option value="daily-digest">Rangkuman Berita Harian (Format News Briefing)</option>
+                      </select>
                     </div>
                   )}
                 </div>
