@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, MessageCircle, Plus, Send, Trash2, X } from 'lucide-react';
 import type { ComicProject } from '../../shared/comicTypes';
+import {
+  estimateFloatingLayerBox,
+  estimateShapeBox,
+  estimateSubtitleBox,
+  estimateTextOverlayBox,
+  isFloatingObjectLayer,
+} from '../../shared/sceneLayoutSolver';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -126,6 +133,33 @@ export function AiChatBox({ project, activeSceneIndex, objectTemplates = [], onS
     );
     setBusy(true);
     try {
+      const isPortrait = project.aspectRatio !== '16:9';
+      const canvasWidthPx = isPortrait ? 1080 : 1920;
+      const canvasHeightPx = isPortrait ? 1920 : 1080;
+      const activeSc = project.scenes[activeSceneIndex] ?? project.scenes[0];
+      const activeSubtitleBox = activeSc
+        ? estimateSubtitleBox(activeSc, project.aspectRatio)
+        : null;
+      const roundBox = (b: {
+        cx: number;
+        cy: number;
+        w: number;
+        h: number;
+        left: number;
+        top: number;
+        right: number;
+        bottom: number;
+      }) => ({
+        cx: Math.round(b.cx * 10) / 10,
+        cy: Math.round(b.cy * 10) / 10,
+        w: Math.round(b.w * 10) / 10,
+        h: Math.round(b.h * 10) / 10,
+        left: Math.round(b.left * 10) / 10,
+        top: Math.round(b.top * 10) / 10,
+        right: Math.round(b.right * 10) / 10,
+        bottom: Math.round(b.bottom * 10) / 10,
+      });
+
       const context = {
         app: {
           name: 'Kronik Studio',
@@ -138,7 +172,7 @@ export function AiChatBox({ project, activeSceneIndex, objectTemplates = [], onS
             'split subtitle cues (split_subtitles) & build/group shots from subtitle cues (set_shots_from_cues, set_shots with keyframes & motionPreset)',
             'attach layer/text/shape/object template to a specific subtitle cue (cueIndex/cueId or insert_template)',
             'add/update/delete stylized textOverlays (kicker, bgColor, border, transitionIn/Out, keyframes with scale 0..10)',
-            'add/update/delete decorative shapes (rectangle/ellipse/triangle/line, transitionIn/Out, keyframes with scale 0..10)',
+            'add/update/delete purposeful shapes ONLY with valid purpose (photo_frame|text_backdrop|timeline_divider|focus_callout)',
             'add/update/delete/move layer (full keyframes[] with scale 0..10 & scaleX/scaleY, visibleFromSec/visibleToSec, transitionIn/transitionOut, fitMode, blendMode, motionPreset)',
             'generate TTS per scene or batch_generate_tts across all scenes',
             'generate AI image, search free real photo, or batch_generate_visuals (auto/ai/free-stock) for all placeholder shots',
@@ -147,12 +181,37 @@ export function AiChatBox({ project, activeSceneIndex, objectTemplates = [], onS
         },
         canvas: {
           aspectRatio: project.aspectRatio,
+          screenDimensionsPx: {
+            widthPx: canvasWidthPx,
+            heightPx: canvasHeightPx,
+            pxPerPctX: Math.round((canvasWidthPx / 100) * 10) / 10,
+            pxPerPctY: Math.round((canvasHeightPx / 100) * 10) / 10,
+          },
           coordinateSystem:
-            'x,y (atau xPct/yPct) dalam persen 0-100 dari lebar/tinggi canvas; (0,0)=kiri-atas, (50,50)=tengah, (100,100)=kanan-bawah',
+            'x,y (atau xPct/yPct) adalah TITIK PUSAT objek dalam persen 0-100 dari lebar/tinggi canvas; (0,0)=kiri-atas, (50,50)=tengah, (100,100)=kanan-bawah; tepi kiri=x-w/2, kanan=x+w/2, atas=y-h/2, bawah=y+h/2',
           objectLayerBaseSize:
-            "contain = 78% canvas; transform translate(-50%,-50%) scale; scale mendukung 0 (tak terlihat) sampai 10 (zoom ekstrem)",
-          recommendedObjectScale: '0 untuk efek pop-in awal, 0.25-0.55 untuk objek overlay, 1.0-1.2 untuk background cover, 1.5-4.0 untuk zoom dramatis',
-          safeZone: 'posisi aman x 15-85, y 15-85 (hindari tepi)',
+            'contain = 78% lebar/tinggi kanvas × scale (mis. scale 0.44 di 9:16 = lebar 34.3% & tinggi ~30%); fontSize pada textOverlays dirender 2× di kanvas 1080p',
+          recommendedObjectScale:
+            '0 untuk efek pop-in awal, 0.34-0.52 untuk objek overlay melayang, 1.0-1.2 untuk background cover, 1.5-4.0 untuk zoom dramatis',
+          activeSubtitleBoxPct: activeSubtitleBox ? roundBox(activeSubtitleBox) : null,
+          safeZonePct:
+            activeSubtitleBox && activeSubtitleBox.cy >= 60
+              ? {
+                  xMin: 6,
+                  xMax: 94,
+                  yMin: 7,
+                  yMax: Math.round(Math.max(52, activeSubtitleBox.top - 2) * 10) / 10,
+                  note: 'Dilarang melewati area subtitle di bawah atau menumpuk teks',
+                }
+              : {
+                  xMin: 6,
+                  xMax: 94,
+                  yMin: activeSubtitleBox && activeSubtitleBox.cy <= 34 ? Math.round((activeSubtitleBox.bottom + 2.2) * 10) / 10 : 7,
+                  yMax: 90,
+                  note: 'Hindari area subtitle dan tepi layar',
+                },
+          overlapAndShapeRules:
+            'Gambar/ilustrasi boleh tumpang tindih ringan (<=20% tepi) sebagai kolase estetis, TETAPI TIDAK PERNAH boleh menumpuk tulisan (textOverlays/subtitle). JANGAN membuat shape asal-asalan tanpa purpose jelas (photo_frame|text_backdrop|timeline_divider|focus_callout).',
         },
         activeProject: {
           id: project.id,
@@ -163,56 +222,71 @@ export function AiChatBox({ project, activeSceneIndex, objectTemplates = [], onS
           objectTemplates,
           activeSceneIndex,
           sceneCount: project.scenes.length,
-          scenes: project.scenes.map((s, i) => ({
-            index: i,
-            id: s.id,
-            title: s.title,
-            yearLocation: s.yearLocation,
-            narrationText: s.narrationText,
-            subtitle: s.subtitle,
-            titleCard: s.titleCard,
-            textOverlays: s.textOverlays,
-            shapes: s.shapes,
-            groups: (s.groups || []).map((g) => ({
-              id: g.id,
-              name: g.name,
-              cueId: g.cueId,
-            })),
-            audioObjects: (s.audioObjects || []).map((a) => ({
-              id: a.id,
-              name: a.name,
-              startSec: a.startSec,
-              durationSec: a.durationSec,
-              cueId: a.cueId,
-            })),
-            markers: s.markers,
-            shots: s.shots,
-            durationSec: s.durationSec,
-            atmosphere: s.atmosphere,
-            transition: s.transition,
-            camera: s.camera,
-            cameraKeyframes: s.cameraKeyframes,
-            cameraMotionPreset: s.cameraMotionPreset,
-            vignetteIntensity: s.vignetteIntensity,
-            audio: s.audio,
-            layers: s.layers.map((l, li) => ({
-              index: li,
-              id: l.id,
-              name: l.name,
-              layerRole: l.layerRole,
-              cueId: l.cueId,
-              groupId: l.groupId,
-              visible: l.visible,
-              visibleFromSec: l.visibleFromSec,
-              visibleToSec: l.visibleToSec,
-              transitionIn: l.transitionIn,
-              transitionOut: l.transitionOut,
-              fitMode: l.fitMode,
-              motionPreset: l.motionPreset,
-              blendMode: l.blendMode,
-              keyframes: l.keyframes,
-            })),
-          })),
+          scenes: project.scenes.map((s, i) => {
+            const subBox = estimateSubtitleBox(s, project.aspectRatio);
+            return {
+              index: i,
+              id: s.id,
+              title: s.title,
+              yearLocation: s.yearLocation,
+              narrationText: s.narrationText,
+              subtitle: {
+                ...s.subtitle,
+                ...(subBox ? { boxPct: roundBox(subBox) } : {}),
+              },
+              titleCard: s.titleCard,
+              textOverlays: (s.textOverlays || []).map((tx) => ({
+                ...tx,
+                boxPct: roundBox(estimateTextOverlayBox(tx, project.aspectRatio)),
+              })),
+              shapes: (s.shapes || []).map((sh) => ({
+                ...sh,
+                boxPct: roundBox(estimateShapeBox(sh)),
+              })),
+              groups: (s.groups || []).map((g) => ({
+                id: g.id,
+                name: g.name,
+                cueId: g.cueId,
+              })),
+              audioObjects: (s.audioObjects || []).map((a) => ({
+                id: a.id,
+                name: a.name,
+                startSec: a.startSec,
+                durationSec: a.durationSec,
+                cueId: a.cueId,
+              })),
+              markers: s.markers,
+              shots: s.shots,
+              durationSec: s.durationSec,
+              atmosphere: s.atmosphere,
+              transition: s.transition,
+              camera: s.camera,
+              cameraKeyframes: s.cameraKeyframes,
+              cameraMotionPreset: s.cameraMotionPreset,
+              vignetteIntensity: s.vignetteIntensity,
+              audio: s.audio,
+              layers: s.layers.map((l, li) => ({
+                index: li,
+                id: l.id,
+                name: l.name,
+                layerRole: l.layerRole,
+                cueId: l.cueId,
+                groupId: l.groupId,
+                visible: l.visible,
+                visibleFromSec: l.visibleFromSec,
+                visibleToSec: l.visibleToSec,
+                transitionIn: l.transitionIn,
+                transitionOut: l.transitionOut,
+                fitMode: l.fitMode,
+                motionPreset: l.motionPreset,
+                blendMode: l.blendMode,
+                keyframes: l.keyframes,
+                ...(isFloatingObjectLayer(l)
+                  ? { boxPct: roundBox(estimateFloatingLayerBox(l, project.aspectRatio)) }
+                  : {}),
+              })),
+            };
+          }),
         },
       };
       const res = await onSend(text, context, messages);

@@ -6,8 +6,10 @@ import type {
   NarrationStyleId,
   NewsArticleItem,
   NewsCategory,
+  NewsFullArticle,
   NewsProviderId,
   NewsRegion,
+  NewsStoryboardSource,
   ProviderStatus,
   TtsProviderId,
 } from '../shared/comicTypes';
@@ -308,6 +310,8 @@ export async function searchNewsOnServer(params: {
   region?: NewsRegion;
   category?: NewsCategory;
   provider?: NewsProviderId;
+  dateFrom?: string;
+  dateTo?: string;
   limit?: number;
   enrichImages?: boolean;
 }): Promise<{ articles: NewsArticleItem[]; total: number }> {
@@ -315,6 +319,16 @@ export async function searchNewsOnServer(params: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+  });
+}
+
+export async function fetchFullNewsArticleOnServer(
+  url: string
+): Promise<{ article: NewsFullArticle }> {
+  return apiJson('/api/news/article', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
   });
 }
 
@@ -350,10 +364,15 @@ export async function generateStoryboardOnServer(params: {
   style?: string;
   narrationStyle?: NarrationStyleId;
   aspectRatio?: AspectRatioMode;
+  newsArticles?: NewsStoryboardSource[];
+  newsAutoResearch?: boolean;
+  newsDateFrom?: string;
+  newsDateTo?: string;
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;
   comicStylePrompt?: string;
+  sourceNewsArticles?: NewsStoryboardSource[];
   subtitleStyle?: {
     bgStyle?: 'box' | 'line';
     bgColor?: string;
@@ -420,6 +439,8 @@ export type RenderStage =
   | 'error'
   | 'cancelled';
 
+export type RenderSpeedMode = 'fast' | 'balanced' | 'quality';
+
 export interface ServerRenderJob {
   id: string;
   projectId: string;
@@ -432,6 +453,7 @@ export interface ServerRenderJob {
   filename?: string;
   error?: string;
   outputAspectRatio?: string;
+  speedMode?: RenderSpeedMode;
   etaSec?: number;
   timings?: Record<string, number>;
   logUrl?: string;
@@ -445,7 +467,7 @@ export async function startRenderOnServer(
   format: 'mp4' | 'webm',
   quality: 'standard' | 'hd' | 'preview',
   aspectRatio?: RenderAspectRatio,
-  options?: { sceneIndex?: number; includeAudio?: boolean }
+  options?: { sceneIndex?: number; includeAudio?: boolean; speedMode?: RenderSpeedMode }
 ): Promise<ServerRenderJob> {
   const res = await apiJson<{ job: ServerRenderJob }>('/api/render', {
     method: 'POST',
@@ -457,6 +479,7 @@ export async function startRenderOnServer(
       aspectRatio,
       sceneIndex: options?.sceneIndex,
       includeAudio: options?.includeAudio,
+      speedMode: options?.speedMode,
     }),
   });
   return res.job;

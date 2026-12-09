@@ -2,8 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FreeImageProviderId, ProviderStatus } from '../src/shared/comicTypes.ts';
 import { getApiKeys, withKeyRotation } from './apiKeyPool.ts';
+import { extractPhotosFromNewsArticle, searchNewsArticles } from './newsProviders.ts';
 import { getProjectMediaDir, sanitizeId } from './storage.ts';
-import { isSafePublicHttpUrl } from './urlSafety.ts';
+import { isSafePublicHttpUrl, isUnsafeOrNsfwImage } from './urlSafety.ts';
+
+export { isUnsafeOrNsfwImage };
 
 export interface FreeImageCandidate {
   url: string;
@@ -27,9 +30,13 @@ const FREE_IMAGE_STOPWORDS = new Set([
   'portrait', 'vertical', 'horizontal', 'landscape', 'widescreen', 'framing', 'detailed',
   'high', 'resolution', '4k', '8k', 'text', 'watermark', 'watermarks', 'bubbles', 'speech',
   'with', 'and', 'the', 'for', 'from', 'into', 'onto', 'over', 'under', 'near', 'about',
+  'this', 'that', 'these', 'those', 'were', 'was', 'are', 'have', 'has', 'had', 'been',
   'ilustrasi', 'foto', 'nyata', 'gambar', 'suasana', 'adegan', 'latar', 'tampak', 'sudut',
   'kamera', 'dengan', 'yang', 'dari', 'pada', 'atau', 'dan', 'tanpa', 'teks', 'dramatis',
   'sinematik', 'arsip', 'dokumenter', 'rekonstruksi', 'secara', 'sedang', 'dalam', 'untuk',
+  'adalah', 'akan', 'telah', 'sudah', 'masih', 'belum', 'tidak', 'bukan', 'sangat', 'lebih',
+  'paling', 'hanya', 'saja', 'juga', 'karena', 'oleh', 'saat', 'ketika', 'setelah', 'sebelum',
+  'melalui', 'menjadi', 'terjadi', 'terlihat', 'tampak', 'dapat', 'bisa', 'agar', 'supaya',
 ]);
 
 const REQUEST_HEADERS = {
@@ -37,24 +44,24 @@ const REQUEST_HEADERS = {
   Accept: 'application/json',
 };
 
-export function extractCleanSearchQueries(keywords?: string, query?: string): string[] {
-  const cleanTokens = (text: string): string[] => {
-    const normalized = text
-      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!normalized) return [];
-    const tokens = normalized
-      .split(' ')
-      .map((t) => t.replace(/^-+|-+$/g, ''))
-      .filter((t) => t.length >= 2 && !FREE_IMAGE_STOPWORDS.has(t.toLowerCase()));
-    return Array.from(new Set(tokens));
-  };
+function cleanTokenList(text: string): string[] {
+  const normalized = text
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return [];
+  const tokens = normalized
+    .split(' ')
+    .map((t) => t.replace(/^-+|-+$/g, ''))
+    .filter((t) => t.length >= 2 && !FREE_IMAGE_STOPWORDS.has(t.toLowerCase()));
+  return Array.from(new Set(tokens));
+}
 
+export function extractCleanSearchQueries(keywords?: string, query?: string): string[] {
   const kwRaw = String(keywords || '').trim();
   const qRaw = String(query || '').trim();
-  const kwTokens = cleanTokens(kwRaw);
-  const qTokens = cleanTokens(qRaw);
+  const kwTokens = cleanTokenList(kwRaw);
+  const qTokens = cleanTokenList(qRaw);
 
   const rankTokens = (arr: string[]) =>
     [...arr].sort((a, b) => {
@@ -64,6 +71,7 @@ export function extractCleanSearchQueries(keywords?: string, query?: string): st
       return b.length - a.length;
     });
 
+  const rankedKw = rankTokens(kwTokens);
   const rankedQ = rankTokens(qTokens);
   const out: string[] = [];
   const pushQ = (s: string) => {
@@ -71,30 +79,37 @@ export function extractCleanSearchQueries(keywords?: string, query?: string): st
     if (trimmed.length >= 2 && !out.includes(trimmed)) out.push(trimmed);
   };
 
-  if (kwRaw && kwRaw.split(/\s+/).length <= 5) {
+  if (kwRaw && kwRaw.split(/\s+/).length <= 5 && kwTokens.length > 0) {
     pushQ(kwRaw);
   }
-  if (kwTokens.length > 0) {
+  if (kwTokens.length >= 2) {
     pushQ(kwTokens.slice(0, 4).join(' '));
-    pushQ(kwTokens.slice(0, 2).join(' '));
+    pushQ(rankedKw.slice(0, 3).join(' '));
+    pushQ(rankedKw.slice(0, 2).join(' '));
+  } else if (kwTokens.length === 1 && (/^[A-Z]/.test(kwTokens[0]) || kwTokens[0].length >= 5)) {
+    pushQ(kwTokens[0]);
   }
-  if (qTokens.length > 0) {
+
+  if (qTokens.length >= 2) {
     pushQ(qTokens.slice(0, 4).join(' '));
     pushQ(rankedQ.slice(0, 3).join(' '));
     pushQ(rankedQ.slice(0, 2).join(' '));
-    if (rankedQ[0]) pushQ(rankedQ[0]);
+  } else if (out.length === 0 && rankedQ.length === 1 && (/^[A-Z]/.test(rankedQ[0]) || rankedQ[0].length >= 4)) {
+    // Hanya izinkan 1 kata jika memang hanya ada 1 kata kunci spesifik (mis. "Borobudur")
+    pushQ(rankedQ[0]);
   }
-  if (out.length === 0 && qRaw) {
-    pushQ(qRaw.split(/\s+/).slice(0, 4).join(' '));
+
+  if (out.length === 0 && qRaw && qRaw.split(/\s+/).length <= 4) {
+    pushQ(qRaw);
   }
-  return out.slice(0, 6);
+  return out.slice(0, 5);
 }
 
 function isBadImageUrl(url: string, queryText: string): boolean {
   const lower = url.toLowerCase();
   if (!lower.startsWith('http')) return true;
   if (/\.(svg|djvu|tiff?|pdf|ogv|webm|mp4)(\?|$)/i.test(lower)) return true;
-  if (/logo|icon|emblem|coat_of_arms|flag_of_|nuvola|commons-logo|wiki-logo|ambox|padlock/i.test(lower)) {
+  if (/logo|icon|emblem|coat_of_arms|flag_of_|nuvola|commons-logo|wiki-logo|ambox|padlock|placeholder|avatar|sprite/i.test(lower)) {
     return true;
   }
   const wantsMap = /\b(map|peta|atlas|chart|globe)\b/i.test(queryText);
@@ -102,21 +117,41 @@ function isBadImageUrl(url: string, queryText: string): boolean {
   return false;
 }
 
+function countQueryMatches(candidateText: string, queryText: string): number {
+  const qTokens = cleanTokenList(queryText).filter((t) => t.length >= 3);
+  if (qTokens.length === 0) return 0;
+  const hay = candidateText.toLowerCase();
+  let matched = 0;
+  for (const tok of qTokens) {
+    if (hay.includes(tok.toLowerCase())) {
+      matched += 1;
+    }
+  }
+  return matched;
+}
+
 function scoreImageCandidate(
   url: string,
   width: number,
   height: number,
   baseBoost: number,
-  aspectRatio?: string
+  aspectRatio?: string,
+  relevanceMatches = 0,
+  queryTokenCount = 0
 ): number {
   let score = baseBoost;
-  if (/\.(jpe?g|webp)(\?|$)/i.test(url)) score += 12;
-  else if (/\.png(\?|$)/i.test(url)) score += 6;
-  if (width >= 600 && height >= 400) score += 8;
+  if (queryTokenCount > 0) {
+    if (relevanceMatches >= 2) score += 32 + Math.min(24, (relevanceMatches - 2) * 10);
+    else if (relevanceMatches === 1) score += 16;
+    else score -= 24;
+  }
+  if (/\.(jpe?g|webp)(\?|$)/i.test(url)) score += 10;
+  else if (/\.png(\?|$)/i.test(url)) score += 5;
+  if (width >= 600 && height >= 400) score += 6;
   if (width > 0 && height > 0) {
     const isPortraitImg = height >= width;
-    if (aspectRatio === '9:16' && isPortraitImg) score += 10;
-    else if (aspectRatio === '16:9' && !isPortraitImg) score += 10;
+    if (aspectRatio === '9:16' && isPortraitImg) score += 7;
+    else if (aspectRatio === '16:9' && !isPortraitImg) score += 7;
   }
   return score;
 }
@@ -138,6 +173,7 @@ async function searchWikipediaImages(
   if (json?.error) return [];
   const pages = Object.values(json?.query?.pages || {}) as any[];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const p of pages) {
     const thumb = p?.thumbnail;
     const orig = p?.original;
@@ -147,19 +183,21 @@ async function searchWikipediaImages(
         ? { url: String(orig.source), w: Number(orig.width || 0), h: Number(orig.height || 0) }
         : null;
     if (!chosen || !chosen.url) continue;
-    if (isBadImageUrl(chosen.url, q)) continue;
+    const pageTitle = String(p?.title || q);
+    if (isBadImageUrl(chosen.url, q) || isUnsafeOrNsfwImage(chosen.url, pageTitle, orig?.source)) continue;
     if (chosen.w > 0 && chosen.w < 320) continue;
     if (chosen.h > 0 && chosen.h < 220) continue;
+    const matches = countQueryMatches(`${pageTitle} ${chosen.url}`, q);
     out.push({
       url: chosen.url,
       thumbUrl: String(thumb?.source || chosen.url),
-      title: String(p?.title || q),
+      title: pageTitle,
       source,
       sourceLabel,
       width: chosen.w,
       height: chosen.h,
       license: 'Wikimedia / Wikipedia',
-      score: scoreImageCandidate(chosen.url, chosen.w, chosen.h, 30, aspectRatio),
+      score: scoreImageCandidate(chosen.url, chosen.w, chosen.h, 30, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -178,6 +216,7 @@ async function searchWikimediaCommonsImages(
   if (json?.error) return [];
   const pages = Object.values(json?.query?.pages || {}) as any[];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const p of pages) {
     const info = p?.imageinfo?.[0];
     if (!info) continue;
@@ -185,12 +224,15 @@ async function searchWikimediaCommonsImages(
     const isRasterMime = mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp';
     const rawUrl = String(info?.thumburl || info?.url || '');
     if (!rawUrl || (!isRasterMime && !/\.(jpe?g|png|webp)(\?|$)/i.test(rawUrl))) continue;
-    if (isBadImageUrl(rawUrl, q)) continue;
+    const title = String(p?.title || q).replace(/^File:/i, '').replace(/\.[^.]+$/, '');
+    if (isBadImageUrl(rawUrl, q) || isUnsafeOrNsfwImage(rawUrl, title, String(p?.title || ''))) continue;
     const w = Number(info?.thumbwidth || info?.width || 0);
     const h = Number(info?.thumbheight || info?.height || 0);
     if (w > 0 && w < 320) continue;
     if (h > 0 && h < 220) continue;
-    const title = String(p?.title || q).replace(/^File:/i, '').replace(/\.[^.]+$/, '');
+    const matches = countQueryMatches(`${title} ${rawUrl}`, q);
+    // Wikimedia Commons sering mengembalikan berkas tak relevan jika query punya >=2 kata namun 0 kata cocok
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: rawUrl,
       thumbUrl: rawUrl,
@@ -200,7 +242,7 @@ async function searchWikimediaCommonsImages(
       width: w,
       height: h,
       license: 'Wikimedia Commons',
-      score: scoreImageCandidate(rawUrl, w, h, 22, aspectRatio),
+      score: scoreImageCandidate(rawUrl, w, h, 22, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -210,30 +252,39 @@ async function searchOpenverseImages(
   q: string,
   aspectRatio?: string
 ): Promise<FreeImageCandidate[]> {
-  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=12&format=json`;
+  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&mature=false&filter_dead=true&page_size=12&format=json`;
   const r = await fetch(url, { headers: REQUEST_HEADERS, signal: AbortSignal.timeout(8000) });
   if (!r.ok) return [];
   const json = (await r.json()) as any;
   const results = Array.isArray(json?.results) ? json.results : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of results) {
+    if (item?.mature === true) continue;
     const u = String(item?.url || '');
-    if (!u || isBadImageUrl(u, q)) continue;
+    const title = String(item?.title || q);
+    const tagsStr = Array.isArray(item?.tags)
+      ? item.tags.map((t: any) => String(t?.name || t || '')).join(' ')
+      : '';
+    const author = item?.creator ? String(item.creator) : undefined;
+    if (!u || isBadImageUrl(u, q) || isUnsafeOrNsfwImage(u, title, `${author || ''} ${tagsStr}`)) continue;
     const w = Number(item?.width || 0);
     const h = Number(item?.height || 0);
     if (w > 0 && w < 320) continue;
     if (h > 0 && h < 220) continue;
+    const matches = countQueryMatches(`${title} ${tagsStr} ${u}`, q);
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: u,
       thumbUrl: String(item?.thumbnail || u),
-      title: String(item?.title || q),
+      title,
       source: 'openverse',
       sourceLabel: 'Openverse',
       width: w,
       height: h,
-      author: item?.creator ? String(item.creator) : undefined,
+      author,
       license: item?.license ? String(item.license).toUpperCase() : 'CC',
-      score: scoreImageCandidate(u, w, h, 26, aspectRatio),
+      score: scoreImageCandidate(u, w, h, 26, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -249,6 +300,7 @@ async function searchNasaImages(
   const json = (await r.json()) as any;
   const items = Array.isArray(json?.collection?.items) ? json.collection.items : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items) {
     const data = item?.data?.[0] ?? {};
     const links: any[] = Array.isArray(item?.links) ? item.links : [];
@@ -259,22 +311,25 @@ async function searchNasaImages(
       links[0];
     const thumbLink = links.find((l) => l?.rel === 'preview') || altLink;
     const rawUrl = String(altLink?.href || '');
-    if (!rawUrl || isBadImageUrl(rawUrl, q)) continue;
+    const title = String(data?.title || q);
+    if (!rawUrl || isBadImageUrl(rawUrl, q) || isUnsafeOrNsfwImage(rawUrl, title)) continue;
     // Upgrade ~thumb.jpg -> ~medium.jpg for higher res when NASA canonical is thumb
     const fullUrl = rawUrl.replace(/~thumb\.(jpe?g|png)$/i, '~medium.$1');
     const w = Number(altLink?.width || thumbLink?.width || 0);
     const h = Number(altLink?.height || thumbLink?.height || 0);
+    const matches = countQueryMatches(`${title} ${data?.description || ''} ${fullUrl}`, q);
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: fullUrl,
       thumbUrl: String(thumbLink?.href || fullUrl),
-      title: String(data?.title || q),
+      title,
       source: 'nasa-images',
       sourceLabel: 'NASA Library',
       width: w,
       height: h,
       author: data?.center ? `NASA ${data.center}` : 'NASA',
       license: 'Public Domain (NASA)',
-      score: scoreImageCandidate(fullUrl, w, h, 24, aspectRatio),
+      score: scoreImageCandidate(fullUrl, w, h, 24, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -293,21 +348,27 @@ async function searchArticImages(
   const iiif = String(json?.config?.iiif_url || 'https://www.artic.edu/iiif/2').replace(/\/+$/, '');
   const items = Array.isArray(json?.data) ? json.data : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items) {
     if (!item?.image_id) continue;
     const fullUrl = `${iiif}/${item.image_id}/full/1200,/0/default.jpg`;
     const thumbUrl = `${iiif}/${item.image_id}/full/400,/0/default.jpg`;
+    const title = String(item?.title || q);
+    const author = item?.artist_display ? String(item.artist_display).split('\n')[0] : undefined;
+    if (isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
+    const matches = countQueryMatches(`${title} ${author || ''}`, q);
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: fullUrl,
       thumbUrl,
-      title: String(item?.title || q),
+      title,
       source: 'artic',
       sourceLabel: 'Art Institute of Chicago',
       width: 1200,
       height: 900,
-      author: item?.artist_display ? String(item.artist_display).split('\n')[0] : undefined,
+      author,
       license: 'CC0 Public Domain',
-      score: scoreImageCandidate(fullUrl, 1200, 900, 21, aspectRatio),
+      score: scoreImageCandidate(fullUrl, 1200, 900, 21, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -325,24 +386,29 @@ async function searchClevelandImages(
   const json = (await r.json()) as any;
   const items = Array.isArray(json?.data) ? json.data : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items) {
     const web = item?.images?.web;
     const print = item?.images?.print;
     const fullUrl = String(web?.url || print?.url || '');
-    if (!fullUrl || isBadImageUrl(fullUrl, q)) continue;
+    const title = String(item?.title || q);
+    const author = item?.creators?.[0]?.description ? String(item.creators[0].description) : undefined;
+    if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
     const w = Number(web?.width || print?.width || 0);
     const h = Number(web?.height || print?.height || 0);
+    const matches = countQueryMatches(`${title} ${author || ''}`, q);
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: fullUrl,
       thumbUrl: String(web?.url || fullUrl),
-      title: String(item?.title || q),
+      title,
       source: 'cleveland',
       sourceLabel: 'Cleveland Museum',
       width: w,
       height: h,
-      author: item?.creators?.[0]?.description ? String(item.creators[0].description) : undefined,
+      author,
       license: String(item?.share_license_status || 'CC0'),
-      score: scoreImageCandidate(fullUrl, w, h, 21, aspectRatio),
+      score: scoreImageCandidate(fullUrl, w, h, 21, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -360,22 +426,27 @@ async function searchVamImages(
   const json = (await r.json()) as any;
   const records = Array.isArray(json?.records) ? json.records : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const rec of records) {
     const base = String(rec?._images?._iiif_image_base_url || '').replace(/\/+$/, '');
     const thumb = String(rec?._images?._primary_thumbnail || '');
     const fullUrl = base ? `${base}/full/!1200,1200/0/default.jpg` : thumb;
-    if (!fullUrl || isBadImageUrl(fullUrl, q)) continue;
+    const title = String(rec?._primaryTitle || rec?.objectType || q);
+    const author = rec?._primaryMaker?.name ? String(rec._primaryMaker.name) : undefined;
+    if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
+    const matches = countQueryMatches(`${title} ${author || ''}`, q);
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: fullUrl,
       thumbUrl: thumb || fullUrl,
-      title: String(rec?._primaryTitle || rec?.objectType || q),
+      title,
       source: 'vam',
       sourceLabel: 'V&A Museum',
       width: 1200,
       height: 1200,
-      author: rec?._primaryMaker?.name ? String(rec._primaryMaker.name) : undefined,
+      author,
       license: 'V&A Open Access',
-      score: scoreImageCandidate(fullUrl, 1200, 1200, 20, aspectRatio),
+      score: scoreImageCandidate(fullUrl, 1200, 1200, 20, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -394,21 +465,27 @@ async function searchInternetArchiveImages(
   const json = (await r.json()) as any;
   const docs = Array.isArray(json?.response?.docs) ? json.response.docs : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const doc of docs) {
     const id = String(doc?.identifier || '').trim();
     if (!id) continue;
     const imgUrl = `https://archive.org/services/img/${encodeURIComponent(id)}`;
+    const title = Array.isArray(doc?.title) ? String(doc.title[0] || id) : String(doc?.title || id);
+    const author = Array.isArray(doc?.creator) ? String(doc.creator[0]) : doc?.creator ? String(doc.creator) : undefined;
+    if (isUnsafeOrNsfwImage(imgUrl, title, `${id} ${author || ''}`)) continue;
+    const matches = countQueryMatches(`${title} ${id}`, q);
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: imgUrl,
       thumbUrl: imgUrl,
-      title: Array.isArray(doc?.title) ? String(doc.title[0] || id) : String(doc?.title || id),
+      title,
       source: 'archive',
       sourceLabel: 'Internet Archive',
       width: 800,
       height: 600,
-      author: Array.isArray(doc?.creator) ? String(doc.creator[0]) : doc?.creator ? String(doc.creator) : undefined,
+      author,
       license: 'Archive.org',
-      score: scoreImageCandidate(imgUrl, 800, 600, 18, aspectRatio),
+      score: scoreImageCandidate(imgUrl, 800, 600, 18, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -426,18 +503,21 @@ async function searchINaturalistImages(
   const json = (await r.json()) as any;
   const results = Array.isArray(json?.results) ? json.results : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const obs of results) {
     const photo = obs?.photos?.[0];
     const sqUrl = String(photo?.url || '');
     if (!sqUrl) continue;
     const fullUrl = sqUrl.replace('/square.', '/large.');
     const thumbUrl = sqUrl.replace('/square.', '/medium.');
-    if (isBadImageUrl(fullUrl, q)) continue;
-    const w = Number(photo?.original_dimensions?.width || 1024);
-    const h = Number(photo?.original_dimensions?.height || 768);
     const title = String(
       obs?.taxon?.preferred_common_name || obs?.taxon?.name || obs?.species_guess || q
     );
+    if (isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title)) continue;
+    const w = Number(photo?.original_dimensions?.width || 1024);
+    const h = Number(photo?.original_dimensions?.height || 768);
+    const matches = countQueryMatches(`${title} ${obs?.place_guess || ''}`, q);
+    if (qTokenCount >= 2 && matches === 0) continue;
     out.push({
       url: fullUrl,
       thumbUrl,
@@ -448,7 +528,7 @@ async function searchINaturalistImages(
       height: h,
       author: obs?.user?.name || obs?.user?.login || undefined,
       license: photo?.license_code ? String(photo.license_code).toUpperCase() : 'CC',
-      score: scoreImageCandidate(fullUrl, w, h, 20, aspectRatio),
+      score: scoreImageCandidate(fullUrl, w, h, 20, aspectRatio, matches, qTokenCount),
     });
   }
   return out;
@@ -464,22 +544,25 @@ async function searchWallhavenImages(
   const json = (await r.json()) as any;
   const items = Array.isArray(json?.data) ? json.data : [];
   const out: FreeImageCandidate[] = [];
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items.slice(0, 12)) {
+    if (item?.purity && item.purity !== 'sfw') continue;
     const fullUrl = String(item?.path || '');
-    if (!fullUrl || isBadImageUrl(fullUrl, q)) continue;
+    const title = `${q} (${item?.resolution || 'HD'})`;
+    if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, String(item?.category || ''))) continue;
     const w = Number(item?.dimension_x || 0);
     const h = Number(item?.dimension_y || 0);
     const thumbUrl = String(item?.thumbs?.large || item?.thumbs?.original || fullUrl);
     out.push({
       url: fullUrl,
       thumbUrl,
-      title: `${q} (${item?.resolution || 'HD'})`,
+      title,
       source: 'wallhaven',
       sourceLabel: 'Wallhaven HD',
       width: w,
       height: h,
       license: 'Wallhaven',
-      score: scoreImageCandidate(fullUrl, w, h, 25, aspectRatio),
+      score: scoreImageCandidate(fullUrl, w, h, 20, aspectRatio, qTokenCount > 0 ? 1 : 0, qTokenCount),
     });
   }
   return out;
@@ -731,6 +814,75 @@ async function searchEuropeanaImages(
   });
 }
 
+async function searchNewsPhotoCandidates(
+  region: 'all' | 'id' | 'global',
+  q: string,
+  aspectRatio?: string
+): Promise<FreeImageCandidate[]> {
+  const sourceId: Exclude<FreeImageProviderId, 'auto'> =
+    region === 'id' ? 'news-id' : region === 'global' ? 'news-global' : 'news-auto';
+  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
+  const articles = await searchNewsArticles({
+    query: q,
+    region,
+    category: 'all',
+    provider: 'auto',
+    limit: 16,
+    enrichImages: true,
+  });
+
+  const out: FreeImageCandidate[] = [];
+  const seen = new Set<string>();
+  const pushImg = (imgUrl: string, artTitle: string, srcLabel: string, artSummary?: string) => {
+    const clean = String(imgUrl || '').trim();
+    if (!clean || seen.has(clean)) return;
+    if (isBadImageUrl(clean, q) || isUnsafeOrNsfwImage(clean, artTitle, artSummary)) return;
+    const matches = countQueryMatches(`${artTitle} ${artSummary || ''} ${clean}`, q);
+    if (qTokenCount >= 2 && matches === 0) return;
+    seen.add(clean);
+    out.push({
+      url: clean,
+      thumbUrl: clean,
+      title: artTitle || q,
+      source: sourceId,
+      sourceLabel: `Berita · ${srcLabel}`,
+      width: 1200,
+      height: 675,
+      license: `Berita (${srcLabel})`,
+      score: scoreImageCandidate(clean, 1200, 675, 34, aspectRatio, matches, qTokenCount),
+    });
+  };
+
+  for (const art of articles) {
+    const imgs = [art.imageUrl, ...(art.images || [])].filter((u): u is string => Boolean(u));
+    for (const u of imgs) {
+      pushImg(u, art.title, art.sourceLabel, art.summary);
+    }
+  }
+
+  // Jika artikel cocok ditemukan namun foto artikel masih < 4, ekstrak galeri foto dari 3 artikel teratas
+  if (out.length < 4 && articles.length > 0) {
+    const topRelevant = articles
+      .filter((a) => countQueryMatches(`${a.title} ${a.summary || ''}`, q) > 0 || qTokenCount <= 1)
+      .slice(0, 3);
+    const extractedLists = await Promise.allSettled(
+      topRelevant.map(async (art) => ({
+        art,
+        photos: await extractPhotosFromNewsArticle(art.url),
+      }))
+    );
+    for (const item of extractedLists) {
+      if (item.status !== 'fulfilled') continue;
+      const { art, photos } = item.value;
+      for (const pUrl of photos.slice(0, 5)) {
+        pushImg(pUrl, art.title, art.sourceLabel, art.summary);
+      }
+    }
+  }
+
+  return out;
+}
+
 export function getFreeImageProviderCatalog(): ProviderStatus['freeImage'] {
   const hasPexels = getApiKeys('PEXELS_API_KEY').length > 0;
   const hasUnsplash = getApiKeys('UNSPLASH_ACCESS_KEY').length > 0;
@@ -748,6 +900,33 @@ export function getFreeImageProviderCatalog(): ProviderStatus['freeImage'] {
       configured: true,
       requiresKey: false,
       quotaLabel: 'Tanpa Batas / Gabungan',
+    },
+    {
+      id: 'news-auto',
+      label: 'Berita Terkini ID & Dunia (Foto Artikel Berita)',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key',
+    },
+    {
+      id: 'news-id',
+      label: 'Berita Indonesia (Detik, ANTARA, Liputan6, Tempo...)',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key',
+    },
+    {
+      id: 'news-global',
+      label: 'Berita Dunia (BBC, France24, Euronews, NYTimes...)',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key',
     },
     {
       id: 'wikipedia-en',
@@ -923,6 +1102,12 @@ async function runSingleProvider(
   aspectRatio?: string
 ): Promise<FreeImageCandidate[]> {
   switch (provider) {
+    case 'news-auto':
+      return searchNewsPhotoCandidates('all', query, aspectRatio);
+    case 'news-id':
+      return searchNewsPhotoCandidates('id', query, aspectRatio);
+    case 'news-global':
+      return searchNewsPhotoCandidates('global', query, aspectRatio);
     case 'wikipedia-en':
       return searchWikipediaImages('en.wikipedia.org', query, aspectRatio);
     case 'wikipedia-id':
@@ -986,12 +1171,12 @@ export async function searchFreeImages(params: {
       .filter(Boolean)
   );
 
-  // Bila user mengetik langsung di kotak search tanpa keywords terpisah, tetap prioritaskan query persis terlebih dahulu
+  // Prioritaskan kata kunci spesifik (`keywords`) atau query ringkas, jangan mengirim kalimat prompt AI yang panjang
   const rawExact = String(params.query || '').trim();
   const extracted = extractCleanSearchQueries(params.keywords, params.query);
   const searchQueries =
-    rawExact && rawExact.split(/\s+/).length <= 6 && !extracted.includes(rawExact)
-      ? [rawExact, ...extracted].slice(0, 6)
+    rawExact && rawExact.split(/\s+/).length <= 5 && !extracted.includes(rawExact)
+      ? [rawExact, ...extracted].slice(0, 5)
       : extracted;
 
   const collected = new Map<string, FreeImageCandidate>();
@@ -1025,6 +1210,7 @@ export async function searchFreeImages(params: {
     for (const item of settled) {
       if (item.status !== 'fulfilled') continue;
       for (const cand of item.value) {
+        if (isUnsafeOrNsfwImage(cand.url, cand.title, cand.author)) continue;
         const norm = cand.url.split('?')[0];
         if (excluded.has(norm) || excluded.has(cand.url)) continue;
         const prev = collected.get(norm);
@@ -1033,11 +1219,15 @@ export async function searchFreeImages(params: {
         }
       }
     }
-    if (provider === 'auto' ? collected.size >= 10 : collected.size >= 6) break;
+    const relevantCount = Array.from(collected.values()).filter((c) => c.score >= 25).length;
+    if (provider === 'auto' ? relevantCount >= 6 || collected.size >= 10 : relevantCount >= 4 || collected.size >= 6) {
+      break;
+    }
   }
 
   const maxLimit = Math.max(1, Math.min(36, params.limit ?? 20));
   return Array.from(collected.values())
+    .filter((c) => !isUnsafeOrNsfwImage(c.url, c.title, c.author))
     .sort((a, b) => b.score - a.score)
     .slice(0, maxLimit);
 }

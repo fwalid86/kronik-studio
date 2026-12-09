@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Calendar,
   Captions,
   Check,
   Clapperboard,
@@ -11,6 +12,7 @@ import {
   Loader2,
   Mic,
   Music,
+  Newspaper,
   Pause,
   PenLine,
   Play,
@@ -18,12 +20,14 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  X,
 } from 'lucide-react';
 import type {
   AiImageProviderId,
   AspectRatioMode,
   FreeImageProviderId,
   NarrationStyleId,
+  NewsStoryboardSource,
   ProviderStatus,
 } from '../../shared/comicTypes';
 import { NARRATION_STYLES } from '../../shared/narrationStyles';
@@ -58,6 +62,11 @@ export interface QuickCreateConfig {
   narrationStyle?: NarrationStyleId;
   aiImageProvider?: AiImageProviderId;
   freeImageProvider?: FreeImageProviderId;
+  includeNewsPhotos?: boolean;
+  newsAutoResearch?: boolean;
+  newsDateFrom?: string;
+  newsDateTo?: string;
+  newsArticles?: NewsStoryboardSource[];
 }
 
 export interface QuickPreviewStats {
@@ -94,6 +103,12 @@ interface QuickCreatePaneProps {
   renderEtaSec: number | null;
   resultVideoUrl: string | null;
   resultFormat: 'mp4' | 'webm';
+  attachedNewsSources?: NewsStoryboardSource[];
+  attachedNewsTopic?: string | null;
+  attachedNewsPresetId?: number;
+  onRemoveAttachedNewsSource?: (url: string) => void;
+  onClearAttachedNewsSources?: () => void;
+  onOpenNewsPicker?: () => void;
   onStartPipeline: (config: QuickCreateConfig) => void;
   onCancelPipeline: () => void;
   onTogglePlay: () => void;
@@ -132,6 +147,12 @@ const TOPIC_EXAMPLES = [
     topic:
       'Mengapa palung Mariana lebih dalam dari tinggi Gunung Everest dan fakta ekstrem di dasarnya',
     style: 'edukasi',
+  },
+  {
+    label: 'Berita Terkini',
+    topic:
+      'Sorotan berita terkini Indonesia hari ini dan dampaknya bagi masyarakat',
+    style: 'investigatif',
   },
 ];
 
@@ -203,6 +224,12 @@ export function QuickCreatePane({
   renderEtaSec,
   resultVideoUrl,
   resultFormat,
+  attachedNewsSources = [],
+  attachedNewsTopic,
+  attachedNewsPresetId = 0,
+  onRemoveAttachedNewsSource,
+  onClearAttachedNewsSources,
+  onOpenNewsPicker,
   onStartPipeline,
   onCancelPipeline,
   onTogglePlay,
@@ -221,29 +248,59 @@ export function QuickCreatePane({
   const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>('serius');
   const [aiImageProvider, setAiImageProvider] = useState<AiImageProviderId>('pollinations-flux');
   const [freeImageProvider, setFreeImageProvider] = useState<FreeImageProviderId>('auto');
+  const [includeNewsPhotos, setIncludeNewsPhotos] = useState(true);
+  const [newsAutoResearch, setNewsAutoResearch] = useState(false);
+  const [newsDateFrom, setNewsDateFrom] = useState('');
+  const [newsDateTo, setNewsDateTo] = useState('');
   const [showOptions, setShowOptions] = useState(false);
 
   const [renderFormat, setRenderFormat] = useState<'mp4' | 'webm'>('mp4');
   const [renderQuality, setRenderQuality] = useState<'standard' | 'hd'>('standard');
   const [previewTab, setPreviewTab] = useState<'live' | 'rendered'>('live');
 
+  useEffect(() => {
+    if (!attachedNewsPresetId) return;
+    if (attachedNewsTopic) {
+      setTopic(attachedNewsTopic);
+    }
+    setStyle('investigatif');
+    setIncludeNewsPhotos(true);
+    setNewsAutoResearch(true);
+    setFreeImageProvider('news-auto');
+  }, [attachedNewsPresetId, attachedNewsTopic]);
+
   const hasStarted =
     running || stages.some((st) => st.status !== 'pending') || previewReady || Boolean(resultVideoUrl);
 
-  const canSubmit = topic.trim().length >= 3 && !running && !renderRunning && !repairingMissing;
+  const canSubmit =
+    (topic.trim().length >= 3 || attachedNewsSources.length > 0) &&
+    !running &&
+    !renderRunning &&
+    !repairingMissing;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
     setPreviewTab('live');
+    const resolvedTopic =
+      topic.trim() ||
+      attachedNewsSources
+        .map((s) => s.title)
+        .slice(0, 2)
+        .join(' — ');
     onStartPipeline({
-      topic: topic.trim(),
+      topic: resolvedTopic,
       style,
       aspectRatio,
       sceneCount,
       narrationStyle,
       aiImageProvider,
       freeImageProvider,
+      includeNewsPhotos,
+      newsAutoResearch: newsAutoResearch || attachedNewsSources.length > 0,
+      newsDateFrom: newsDateFrom.trim() || undefined,
+      newsDateTo: newsDateTo.trim() || undefined,
+      newsArticles: attachedNewsSources.length > 0 ? attachedNewsSources : undefined,
     });
   };
 
@@ -368,6 +425,158 @@ export function QuickCreatePane({
                   </button>
                 </div>
 
+                {/* Sumber Foto & Berita Terkini + Riset Kronik */}
+                <div className="space-y-3 rounded-lg border border-[#242938] bg-[#090B10] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="quick-free-img-provider"
+                      className="text-xs font-medium text-slate-300"
+                    >
+                      Sumber Foto &amp; Berita (berbasis narasi)
+                    </label>
+                    {onOpenNewsPicker && (
+                      <button
+                        type="button"
+                        disabled={running}
+                        onClick={onOpenNewsPicker}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#6366F1]/50 bg-[#6366F1]/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 transition-colors hover:bg-[#6366F1]/25 disabled:opacity-50"
+                      >
+                        <Newspaper className="h-3.5 w-3.5" />
+                        <span>
+                          {attachedNewsSources.length > 0
+                            ? `Ubah Berita (${attachedNewsSources.length})`
+                            : 'Pilih Berita'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {attachedNewsSources.length > 0 && (
+                    <div className="space-y-1.5 rounded-md border border-[#6366F1]/40 bg-[#131826] p-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-indigo-200">
+                          {attachedNewsSources.length} artikel berita terverifikasi siap diriset
+                        </span>
+                        {onClearAttachedNewsSources && (
+                          <button
+                            type="button"
+                            disabled={running}
+                            onClick={onClearAttachedNewsSources}
+                            className="text-slate-400 hover:text-slate-200"
+                          >
+                            Hapus semua
+                          </button>
+                        )}
+                      </div>
+                      <ul className="space-y-1">
+                        {attachedNewsSources.map((src) => (
+                          <li
+                            key={src.url}
+                            className="flex items-start justify-between gap-2 rounded border border-[#242938] bg-[#0D1017] px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-slate-100">{src.title}</p>
+                              <p className="truncate text-[10px] text-slate-400">
+                                {src.sourceLabel}
+                                {src.images && src.images.length > 0
+                                  ? ` · ${src.images.length} foto artikel`
+                                  : ''}
+                              </p>
+                            </div>
+                            {onRemoveAttachedNewsSource && (
+                              <button
+                                type="button"
+                                disabled={running}
+                                onClick={() => onRemoveAttachedNewsSource(src.url)}
+                                aria-label={`Hapus ${src.title}`}
+                                className="mt-0.5 text-slate-500 hover:text-rose-300"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div>
+                    <select
+                      id="quick-free-img-provider"
+                      value={freeImageProvider}
+                      onChange={(e) => setFreeImageProvider(e.target.value as FreeImageProviderId)}
+                      disabled={running}
+                      className="h-9 w-full rounded-md border border-[#242938] bg-[#11141C] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                    >
+                      {(providers?.freeImage ?? [
+                        { id: 'auto', label: 'Auto · Semua Sumber Gratis (Multi-Provider)', envVar: undefined, configured: true },
+                        { id: 'news-auto', label: 'Berita Terkini ID & Dunia (Foto Artikel Berita)', envVar: undefined, configured: true },
+                        { id: 'news-id', label: 'Berita Indonesia (Detik, ANTARA, Liputan6, Tempo...)', envVar: undefined, configured: true },
+                        { id: 'news-global', label: 'Berita Dunia (BBC, France24, Euronews, NYTimes...)', envVar: undefined, configured: true },
+                      ]).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                          {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {!freeImageProvider.startsWith('news-') && (
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300 select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeNewsPhotos}
+                        disabled={running}
+                        onChange={(e) => setIncludeNewsPhotos(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[#242938] bg-[#11141C] accent-[#6366F1]"
+                      />
+                      <span>Sertakan foto dari berita terkini (ID &amp; Dunia) bila cocok dengan narasi</span>
+                    </label>
+                  )}
+
+                  {attachedNewsSources.length === 0 && (
+                    <div className="space-y-2 border-t border-[#242938] pt-2">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300 select-none">
+                        <input
+                          type="checkbox"
+                          checked={newsAutoResearch}
+                          disabled={running}
+                          onChange={(e) => setNewsAutoResearch(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-[#242938] bg-[#11141C] accent-[#6366F1]"
+                        />
+                        <span>Riset berita lengkap otomatis (baca artikel &amp; fakta sebelum menulis naskah)</span>
+                      </label>
+
+                      {newsAutoResearch && (
+                        <div className="flex flex-wrap items-center gap-2 pl-5 text-[11px] text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="h-3 w-3 text-indigo-400" />
+                            <span>Periode berita:</span>
+                          </span>
+                          <input
+                            type="date"
+                            aria-label="Tanggal mulai riset berita"
+                            value={newsDateFrom}
+                            disabled={running}
+                            onChange={(e) => setNewsDateFrom(e.target.value)}
+                            className="rounded border border-[#242938] bg-[#11141C] px-2 py-1 text-[11px] text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                          />
+                          <span>s/d</span>
+                          <input
+                            type="date"
+                            aria-label="Tanggal akhir riset berita"
+                            value={newsDateTo}
+                            disabled={running}
+                            onChange={(e) => setNewsDateTo(e.target.value)}
+                            className="rounded border border-[#242938] bg-[#11141C] px-2 py-1 text-[11px] text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {showOptions && (
                   <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
                     <div>
@@ -436,29 +645,6 @@ export function QuickCreatePane({
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="quick-free-img-provider"
-                        className="mb-1.5 block text-xs font-medium text-slate-400"
-                      >
-                        Sumber Foto Gratis
-                      </label>
-                      <select
-                        id="quick-free-img-provider"
-                        value={freeImageProvider}
-                        onChange={(e) => setFreeImageProvider(e.target.value as FreeImageProviderId)}
-                        disabled={running}
-                        className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
-                      >
-                        {(providers?.freeImage ?? [{ id: 'auto', label: 'Auto · Semua Sumber Gratis', envVar: undefined, configured: true }]).map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.label}
-                            {!p.configured && p.envVar ? ` (Perlu ${p.envVar})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="sm:col-span-2">
                       <label
                         htmlFor="quick-ai-img-provider"
                         className="mb-1.5 block text-xs font-medium text-slate-400"

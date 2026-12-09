@@ -41,6 +41,7 @@ import {
   searchFreeImages,
 } from './server/freeImageProviders.ts';
 import {
+  extractFullNewsArticle,
   extractPhotosFromNewsArticle,
   getNewsProviderCatalog,
   searchNewsArticles,
@@ -51,6 +52,7 @@ import type {
   NewsCategory,
   NewsProviderId,
   NewsRegion,
+  NewsStoryboardSource,
 } from './src/shared/comicTypes.ts';
 import {
   cancelRenderJob,
@@ -58,6 +60,7 @@ import {
   getRenderLogPath,
   getRenderOutputPath,
   startVideoRenderJob,
+  type RenderSpeedMode,
   type VideoFormat,
   type VideoQuality,
 } from './server/renderVideo.ts';
@@ -721,14 +724,16 @@ app.get('/api/news/providers', (_req, res) => {
   res.json({ providers: getNewsProviderCatalog() });
 });
 
-// Cari berita terkini Indonesia & Dunia beserta foto-foto artikel
+// Cari berita terkini Indonesia & Dunia beserta foto-foto artikel (mendukung filter tanggal)
 app.post('/api/news/search', async (req, res) => {
   try {
-    const { query, region, category, provider, limit, enrichImages } = req.body as {
+    const { query, region, category, provider, dateFrom, dateTo, limit, enrichImages } = req.body as {
       query?: string;
       region?: NewsRegion;
       category?: NewsCategory;
       provider?: NewsProviderId;
+      dateFrom?: string;
+      dateTo?: string;
       limit?: number;
       enrichImages?: boolean;
     };
@@ -737,6 +742,8 @@ app.post('/api/news/search', async (req, res) => {
       region,
       category,
       provider,
+      dateFrom,
+      dateTo,
       limit,
       enrichImages,
     });
@@ -744,6 +751,23 @@ app.post('/api/news/search', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Gagal mengambil berita terkini.';
     const status = /membutuhkan .* di Secrets/i.test(message) ? 400 : 502;
+    res.status(status).json({ error: message });
+  }
+});
+
+// Ekstrak isi artikel berita lengkap (penulis, tanggal, paragraf isi, dan semua foto HD)
+app.post('/api/news/article', async (req, res) => {
+  try {
+    const { url } = req.body as { url?: string };
+    if (!url || typeof url !== 'string') {
+      res.status(400).json({ error: 'URL artikel berita wajib diisi.' });
+      return;
+    }
+    const article = await extractFullNewsArticle(url);
+    res.json({ article });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Gagal membaca isi artikel berita.';
+    const status = /tidak valid|tidak diizinkan|bukan dokumen HTML/i.test(message) ? 400 : 502;
     res.status(status).json({ error: message });
   }
 });
@@ -808,28 +832,117 @@ app.post('/api/ai/generate-comic', async (req, res) => {
   }
 });
 
-// Generate multi-scene storyboard script using Gemini
+// Generate multi-scene storyboard script using Gemini (opsional: riset berita & artikel lengkap)
 app.post('/api/ai/generate-storyboard', async (req, res) => {
   try {
-    const { topic, sceneCount, style, narrationStyle, aspectRatio } = req.body as {
+    const {
+      topic,
+      sceneCount,
+      style,
+      narrationStyle,
+      aspectRatio,
+      newsArticles,
+      newsAutoResearch,
+      newsDateFrom,
+      newsDateTo,
+    } = req.body as {
       topic: string;
       sceneCount?: number;
       style?: string;
       narrationStyle?: NarrationStyleId;
       aspectRatio?: '9:16' | '16:9';
+      newsArticles?: NewsStoryboardSource[];
+      newsAutoResearch?: boolean;
+      newsDateFrom?: string;
+      newsDateTo?: string;
     };
     if (!topic || !topic.trim()) {
       res.status(400).json({ error: 'Topik cerita tidak boleh kosong.' });
       return;
     }
+
+    let resolvedNewsSources: NewsStoryboardSource[] = Array.isArray(newsArticles)
+      ? newsArticles.slice(0, 5)
+      : [];
+
+    // Jika ada artikel terpilih yang isinya masih ringkasan pendek, tarik isi lengkapnya di server
+    if (resolvedNewsSources.length > 0) {
+      const enriched = await Promise.all(
+        resolvedNewsSources.map(async (src) => {
+          if (src.content && src.content.trim().length >= 350) return src;
+          try {
+            const full = await extractFullNewsArticle(src.url);
+            return {
+              ...src,
+              title: full.title || src.title,
+              author: full.author || src.author,
+              publishedAt: full.publishedAt || src.publishedAt,
+              sourceLabel: full.sourceLabel || src.sourceLabel,
+              content: full.content || src.content,
+              images: Array.from(new Set([...(src.images || []), ...(full.images || [])])),
+            };
+          } catch {
+            return src;
+          }
+        })
+      );
+      resolvedNewsSources = enriched;
+    } else if (newsAutoResearch) {
+      // Riset berita otomatis sesuai topik & rentang tanggal sebelum menulis naskah
+      try {
+        const found = await searchNewsArticles({
+          query: topic.trim().slice(0, 120),
+          region: 'all',
+          dateFrom: newsDateFrom,
+          dateTo: newsDateTo,
+          limit: 12,
+          enrichImages: false,
+        });
+        const topCandidates = found.slice(0, 4);
+        const fetched = await Promise.all(
+          topCandidates.map(async (item): Promise<NewsStoryboardSource> => {
+            try {
+              const full = await extractFullNewsArticle(item.url);
+              return {
+                title: full.title || item.title,
+                sourceLabel: item.sourceLabel || full.sourceLabel,
+                publishedAt: item.publishedAt || full.publishedAt,
+                author: full.author || item.author,
+                url: item.url,
+                content: full.content || item.summary || item.title,
+                images: Array.from(new Set([...(item.images || []), ...(full.images || [])])),
+              };
+            } catch {
+              return {
+                title: item.title,
+                sourceLabel: item.sourceLabel,
+                publishedAt: item.publishedAt,
+                author: item.author,
+                url: item.url,
+                content: item.summary || item.title,
+                images: item.images || (item.imageUrl ? [item.imageUrl] : []),
+              };
+            }
+          })
+        );
+        resolvedNewsSources = fetched.filter((s) => s.content.length > 20);
+      } catch {
+        // Fallback halus ke penulisan naskah standar jika jaringan berita gagal
+      }
+    }
+
     const result = await generateStoryboardFromTopic({
       topic: topic.trim(),
       sceneCount: sceneCount ?? 4,
       style: typeof style === 'string' && style.trim() ? style.trim() : undefined,
       narrationStyle,
       aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
+      newsSources: resolvedNewsSources,
     });
-    res.json(result);
+    res.json({
+      ...result,
+      sourceNewsArticles: resolvedNewsSources,
+    });
   } catch (err) {
     const formatted = formatGeminiRouteError(err, 'Gagal membuat naskah adegan AI.');
     res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
@@ -839,7 +952,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
 // Start Node.js FFmpeg video render job (MP4 or WebM)
 app.post('/api/render', (req, res) => {
   try {
-    const { project, projectId, format, quality, aspectRatio, sceneIndex, includeAudio } = req.body as {
+    const { project, projectId, format, quality, aspectRatio, sceneIndex, includeAudio, speedMode } = req.body as {
       project?: ComicProject;
       projectId?: string;
       format?: VideoFormat;
@@ -847,6 +960,7 @@ app.post('/api/render', (req, res) => {
       aspectRatio?: ComicProject['aspectRatio'];
       sceneIndex?: number;
       includeAudio?: boolean;
+      speedMode?: RenderSpeedMode;
     };
 
     const targetProject = project?.scenes
@@ -863,6 +977,8 @@ app.post('/api/render', (req, res) => {
     const fmt: VideoFormat = format === 'webm' ? 'webm' : 'mp4';
     const qual: VideoQuality =
       quality === 'hd' ? 'hd' : quality === 'preview' ? 'preview' : 'standard';
+    const resolvedSpeedMode: RenderSpeedMode =
+      speedMode === 'fast' || speedMode === 'quality' ? speedMode : 'balanced';
     const job = startVideoRenderJob(targetProject, fmt, qual, {
       aspectRatio:
         aspectRatio === '16:9' || aspectRatio === '9:16' || aspectRatio === '1:1'
@@ -870,6 +986,7 @@ app.post('/api/render', (req, res) => {
           : undefined,
       sceneIndex: typeof sceneIndex === 'number' ? sceneIndex : undefined,
       includeAudio: includeAudio !== false,
+      speedMode: resolvedSpeedMode,
     });
     res.status(202).json({ job });
   } catch (err) {

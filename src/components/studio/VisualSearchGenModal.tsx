@@ -1,10 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeft,
+  BookOpen,
+  Calendar,
   Camera,
   Check,
+  Clapperboard,
+  ExternalLink,
   FileText,
   Globe,
   Image as ImageIcon,
+  Layers,
   Loader2,
   Newspaper,
   Search,
@@ -18,13 +24,16 @@ import type {
   FreeImageProviderId,
   NewsArticleItem,
   NewsCategory,
+  NewsFullArticle,
   NewsProviderId,
   NewsRegion,
+  NewsStoryboardSource,
   ProviderStatus,
 } from '../../shared/comicTypes';
 import {
   downloadFreeImageOnServer,
   extractNewsPhotosOnServer,
+  fetchFullNewsArticleOnServer,
   generateComicImageOnServer,
   searchFreeImageOnServer,
   searchNewsOnServer,
@@ -44,6 +53,7 @@ interface VisualSearchGenModalProps {
   aspectRatio: AspectRatioMode;
   providers: ProviderStatus | null;
   defaultTab?: VisualStudioTab;
+  pickerMode?: 'visual' | 'news-kronik';
   initialQuery?: string;
   initialPrompt?: string;
   targetLabel?: string;
@@ -52,7 +62,21 @@ interface VisualSearchGenModalProps {
   onChangeFreeProvider: (provider: FreeImageProviderId) => void;
   onChangeAiProvider: (provider: AiImageProviderId) => void;
   onApplyImage: (imageUrl: string, meta?: { title?: string; sourceLabel?: string }) => void;
+  onApplyImageAsNewLayer?: (imageUrl: string, meta?: { title?: string; sourceLabel?: string }) => void;
   onApplyNewsNarration?: (article: NewsArticleItem) => void;
+  onCreateKronikFromNews?: (articles: NewsStoryboardSource[]) => void;
+}
+
+type NewsDatePreset = 'all' | '24h' | '7d' | '30d' | 'custom';
+
+function getJakartaDateString(offsetDays = 0): string {
+  const dt = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dt);
 }
 
 function formatNewsRelativeTime(isoDate: string | null): string {
@@ -72,6 +96,19 @@ function formatNewsRelativeTime(isoDate: string | null): string {
   });
 }
 
+function formatFullNewsDate(isoDate: string | null): string {
+  if (!isoDate) return '';
+  const ts = Date.parse(isoDate);
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts).toLocaleString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function isHttpUrl(url: string | null | undefined): url is string {
   return Boolean(url && /^https?:\/\//i.test(url.trim()));
 }
@@ -87,6 +124,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   aspectRatio,
   providers,
   defaultTab = 'search',
+  pickerMode = 'visual',
   initialQuery = '',
   initialPrompt = '',
   targetLabel,
@@ -95,7 +133,9 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   onChangeFreeProvider,
   onChangeAiProvider,
   onApplyImage,
+  onApplyImageAsNewLayer,
   onApplyNewsNarration,
+  onCreateKronikFromNews,
 }) => {
   const [activeTab, setActiveTab] = useState<VisualStudioTab>(defaultTab);
   const [searchProvider, setSearchProvider] = useState<FreeImageProviderId>(initialFreeProvider || 'auto');
@@ -110,11 +150,22 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   const [newsCategory, setNewsCategory] = useState<NewsCategory>('all');
   const [newsProvider, setNewsProvider] = useState<NewsProviderId>('auto');
   const [newsQuery, setNewsQuery] = useState('');
+  const [newsDatePreset, setNewsDatePreset] = useState<NewsDatePreset>('all');
+  const [newsDateFrom, setNewsDateFrom] = useState('');
+  const [newsDateTo, setNewsDateTo] = useState('');
+  const [newsPhotosOnly, setNewsPhotosOnly] = useState(false);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState<string | null>(null);
   const [newsArticles, setNewsArticles] = useState<NewsArticleItem[]>([]);
   const [extractingArticleId, setExtractingArticleId] = useState<string | null>(null);
   const [expandedPhotosId, setExpandedPhotosId] = useState<string | null>(null);
+
+  // Pembaca Artikel Lengkap & Multi-Pilih Video Kronik
+  const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
+  const [readerArticle, setReaderArticle] = useState<NewsFullArticle | null>(null);
+  const [readerSourceItem, setReaderSourceItem] = useState<NewsArticleItem | null>(null);
+  const [selectedNewsMap, setSelectedNewsMap] = useState<Record<string, NewsArticleItem>>({});
+  const [creatingKronik, setCreatingKronik] = useState(false);
 
   // Tab Generate Gambar AI
   const [aiProvider, setAiProvider] = useState<AiImageProviderId>(initialAiProvider || 'pollinations-flux');
@@ -130,11 +181,15 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
       region?: NewsRegion;
       category?: NewsCategory;
       provider?: NewsProviderId;
+      dateFrom?: string;
+      dateTo?: string;
     }) => {
       const q = opts?.q !== undefined ? opts.q : newsQuery;
       const reg = opts?.region ?? newsRegion;
       const cat = opts?.category ?? newsCategory;
       const prov = opts?.provider ?? newsProvider;
+      const dFrom = opts?.dateFrom !== undefined ? opts.dateFrom : newsDateFrom;
+      const dTo = opts?.dateTo !== undefined ? opts.dateTo : newsDateTo;
       setNewsLoading(true);
       setNewsError(null);
       try {
@@ -143,12 +198,14 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
           region: reg,
           category: cat,
           provider: prov,
-          limit: 24,
+          dateFrom: dFrom.trim() || undefined,
+          dateTo: dTo.trim() || undefined,
+          limit: 60,
           enrichImages: true,
         });
         setNewsArticles(res.articles || []);
         if (!res.articles || res.articles.length === 0) {
-          setNewsError('Belum ada berita yang cocok untuk filter atau kata kunci ini.');
+          setNewsError('Belum ada berita yang cocok untuk filter, rentang tanggal, atau kata kunci ini.');
         }
       } catch (err) {
         setNewsArticles([]);
@@ -157,12 +214,12 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
         setNewsLoading(false);
       }
     },
-    [newsQuery, newsRegion, newsCategory, newsProvider]
+    [newsQuery, newsRegion, newsCategory, newsProvider, newsDateFrom, newsDateTo]
   );
 
   useEffect(() => {
     if (!open) return;
-    setActiveTab(defaultTab);
+    setActiveTab(pickerMode === 'news-kronik' ? 'news' : defaultTab);
     setSearchProvider(initialFreeProvider || 'auto');
     setAiProvider(initialAiProvider || 'pollinations-flux');
     setSearchQuery(initialQuery || '');
@@ -171,11 +228,26 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     setGenError(null);
     setNewsError(null);
     setGeneratedPreviewUrl(null);
-    if (defaultTab === 'news' && newsArticles.length === 0) {
-      void runNewsSearch({ q: '' });
+    setReaderArticle(null);
+    setReaderSourceItem(null);
+    setSelectedNewsMap({});
+    setCreatingKronik(false);
+    const cleanedInitNewsQ =
+      (defaultTab === 'news' || pickerMode === 'news-kronik') &&
+      initialQuery &&
+      !/^adegan\s+\d+$/i.test(initialQuery.trim())
+        ? initialQuery.trim()
+        : '';
+    if (defaultTab === 'news' || pickerMode === 'news-kronik') {
+      if (cleanedInitNewsQ) {
+        setNewsQuery(cleanedInitNewsQ);
+        void runNewsSearch({ q: cleanedInitNewsQ });
+      } else if (newsArticles.length === 0) {
+        void runNewsSearch({ q: '' });
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultTab, initialQuery, initialPrompt, narrationText, initialFreeProvider, initialAiProvider]);
+  }, [open, defaultTab, pickerMode, initialQuery, initialPrompt, narrationText, initialFreeProvider, initialAiProvider]);
 
   if (!open) return null;
 
@@ -233,22 +305,24 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
 
   const handleApplyExternalPhoto = async (
     imageUrl: string,
-    meta: { title?: string; sourceLabel?: string }
+    meta: { title?: string; sourceLabel?: string; asNewLayer?: boolean }
   ) => {
     if (!isHttpUrl(imageUrl)) return;
     setApplyingUrl(imageUrl);
     setSearchError(null);
     setNewsError(null);
+    const applyFn =
+      meta.asNewLayer && onApplyImageAsNewLayer ? onApplyImageAsNewLayer : onApplyImage;
     try {
       const dl = await downloadFreeImageOnServer({
         projectId,
         sceneId,
         sourceUrl: imageUrl,
       });
-      onApplyImage(dl.imageUrl, meta);
+      applyFn(dl.imageUrl, meta);
       onClose();
     } catch {
-      onApplyImage(imageUrl, meta);
+      applyFn(imageUrl, meta);
       onClose();
     } finally {
       setApplyingUrl(null);
@@ -295,6 +369,153 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     void executeFreeImageSearch(cleanKeywords);
   };
 
+  const handleApplyDatePreset = (preset: Exclude<NewsDatePreset, 'custom'>) => {
+    setNewsDatePreset(preset);
+    let nextFrom = '';
+    let nextTo = '';
+    if (preset === '24h') {
+      nextFrom = getJakartaDateString(-1);
+      nextTo = getJakartaDateString(0);
+    } else if (preset === '7d') {
+      nextFrom = getJakartaDateString(-7);
+      nextTo = getJakartaDateString(0);
+    } else if (preset === '30d') {
+      nextFrom = getJakartaDateString(-30);
+      nextTo = getJakartaDateString(0);
+    }
+    setNewsDateFrom(nextFrom);
+    setNewsDateTo(nextTo);
+    void runNewsSearch({ dateFrom: nextFrom, dateTo: nextTo });
+  };
+
+  const handleReadFullArticle = async (article: NewsArticleItem) => {
+    if (!isHttpUrl(article.url)) return;
+    setReadingArticleId(article.id);
+    setNewsError(null);
+    try {
+      const res = await fetchFullNewsArticleOnServer(article.url);
+      const full = res.article;
+      const mergedImages = Array.from(
+        new Set([...(full.images || []), ...(article.images || []), ...(article.imageUrl ? [article.imageUrl] : [])])
+      ).filter(isHttpUrl);
+      const enrichedFull: NewsFullArticle = {
+        ...full,
+        title: full.title || article.title,
+        sourceLabel: article.sourceLabel || full.sourceLabel,
+        author: full.author || article.author || null,
+        publishedAt: full.publishedAt || article.publishedAt,
+        images: mergedImages,
+      };
+      setNewsArticles((prev) =>
+        prev.map((it) =>
+          it.id === article.id
+            ? {
+                ...it,
+                images: mergedImages,
+                imageUrl: it.imageUrl || mergedImages[0] || null,
+                author: enrichedFull.author || it.author,
+              }
+            : it
+        )
+      );
+      setReaderSourceItem(article);
+      setReaderArticle(enrichedFull);
+    } catch (err) {
+      setNewsError(
+        err instanceof Error
+          ? err.message
+          : 'Isi artikel lengkap gagal dibaca (portal mungkin membatasi akses).'
+      );
+    } finally {
+      setReadingArticleId(null);
+    }
+  };
+
+  const handleToggleSelectNews = (article: NewsArticleItem) => {
+    setSelectedNewsMap((prev) => {
+      if (prev[article.url]) {
+        const next = { ...prev };
+        delete next[article.url];
+        return next;
+      }
+      if (Object.keys(prev).length >= 4) {
+        setNewsError('Maksimal 4 artikel berita dapat digabung menjadi satu Video Kronik.');
+        return prev;
+      }
+      setNewsError(null);
+      return { ...prev, [article.url]: article };
+    });
+  };
+
+  const handleCreateKronikFromItems = async (
+    items: NewsArticleItem[],
+    preloadedFull?: NewsFullArticle | null
+  ) => {
+    if (!onCreateKronikFromNews || items.length === 0) return;
+    setCreatingKronik(true);
+    setNewsError(null);
+    try {
+      const resolved = await Promise.all(
+        items.slice(0, 4).map(async (item): Promise<NewsStoryboardSource> => {
+          if (preloadedFull && preloadedFull.url === item.url && preloadedFull.content.length >= 200) {
+            return {
+              title: preloadedFull.title || item.title,
+              sourceLabel: item.sourceLabel || preloadedFull.sourceLabel,
+              publishedAt: preloadedFull.publishedAt || item.publishedAt,
+              author: preloadedFull.author || item.author,
+              url: item.url,
+              content: preloadedFull.content,
+              images: Array.from(
+                new Set([
+                  ...(preloadedFull.images || []),
+                  ...(item.images || []),
+                  ...(item.imageUrl ? [item.imageUrl] : []),
+                ])
+              ).filter(isHttpUrl),
+            };
+          }
+          try {
+            const res = await fetchFullNewsArticleOnServer(item.url);
+            const full = res.article;
+            return {
+              title: full.title || item.title,
+              sourceLabel: item.sourceLabel || full.sourceLabel,
+              publishedAt: full.publishedAt || item.publishedAt,
+              author: full.author || item.author,
+              url: item.url,
+              content: full.content || item.summary || item.title,
+              images: Array.from(
+                new Set([
+                  ...(full.images || []),
+                  ...(item.images || []),
+                  ...(item.imageUrl ? [item.imageUrl] : []),
+                ])
+              ).filter(isHttpUrl),
+            };
+          } catch {
+            return {
+              title: item.title,
+              sourceLabel: item.sourceLabel,
+              publishedAt: item.publishedAt,
+              author: item.author,
+              url: item.url,
+              content: item.summary || item.title,
+              images: Array.from(
+                new Set([...(item.images || []), ...(item.imageUrl ? [item.imageUrl] : [])])
+              ).filter(isHttpUrl),
+            };
+          }
+        })
+      );
+      onCreateKronikFromNews(resolved);
+      onClose();
+    } catch (err) {
+      setNewsError(err instanceof Error ? err.message : 'Gagal menyiapkan riset artikel untuk Video Kronik.');
+    } finally {
+      setCreatingKronik(false);
+    }
+  };
+
   const handleGenerateAi = async () => {
     const prompt = aiPrompt.trim() || narrationText.trim();
     if (!prompt) {
@@ -335,17 +556,32 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
         <div className="flex items-center justify-between border-b border-[#242938] bg-[#0D1017] px-5 py-3.5">
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <ImageIcon className="h-4 w-4 text-indigo-400" />
-              <span>Studio Visual: Foto Gratis, Berita &amp; Foto Terkini, dan Generate AI</span>
+              {pickerMode === 'news-kronik' ? (
+                <>
+                  <Newspaper className="h-4 w-4 text-indigo-400" />
+                  <span>Riset Berita &amp; Foto Terkini untuk Video Kronik</span>
+                </>
+              ) : (
+                <>
+                  <ImageIcon className="h-4 w-4 text-indigo-400" />
+                  <span>Studio Visual: Foto Gratis, Berita &amp; Foto Terkini, dan Generate AI</span>
+                </>
+              )}
             </h2>
             <p className="mt-0.5 truncate text-[11px] text-slate-400">
-              Adegan: <span className="text-slate-200">{sceneTitle}</span>
-              {targetLabel ? (
+              {pickerMode === 'news-kronik' ? (
+                <span>Pilih 1–4 artikel berita untuk dibaca isinya dan dijadikan video kronik faktual</span>
+              ) : (
                 <>
-                  {' '}
-                  · Target: <span className="text-indigo-300">{targetLabel}</span>
+                  Adegan: <span className="text-slate-200">{sceneTitle}</span>
+                  {targetLabel ? (
+                    <>
+                      {' '}
+                      · Target: <span className="text-indigo-300">{targetLabel}</span>
+                    </>
+                  ) : null}
                 </>
-              ) : null}
+              )}
             </p>
           </div>
           <button
@@ -358,49 +594,51 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
         </div>
 
         {/* Tab Bar */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#242938] bg-[#0F131C] px-5 py-2.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab('search')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-              activeTab === 'search'
-                ? 'bg-[#6366F1] text-white'
-                : 'border border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
-            }`}
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span>Cari Gambar Gratis ({freeCatalog.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('news');
-              if (newsArticles.length === 0 && !newsLoading) {
-                void runNewsSearch({ q: '' });
-              }
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-              activeTab === 'news'
-                ? 'bg-[#6366F1] text-white'
-                : 'border border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
-            }`}
-          >
-            <Newspaper className="h-3.5 w-3.5" />
-            <span>Berita &amp; Foto Terkini ({newsCatalog.length || 20})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('generate')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-              activeTab === 'generate'
-                ? 'bg-[#6366F1] text-white'
-                : 'border border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
-            }`}
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-            <span>Generate Gambar AI ({aiCatalog.length})</span>
-          </button>
-        </div>
+        {pickerMode !== 'news-kronik' && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-[#242938] bg-[#0F131C] px-5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('search')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'search'
+                  ? 'bg-[#6366F1] text-white'
+                  : 'border border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Cari Gambar Gratis ({freeCatalog.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('news');
+                if (newsArticles.length === 0 && !newsLoading) {
+                  void runNewsSearch({ q: '' });
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'news'
+                  ? 'bg-[#6366F1] text-white'
+                  : 'border border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
+              }`}
+            >
+              <Newspaper className="h-3.5 w-3.5" />
+              <span>Berita &amp; Foto Terkini ({newsCatalog.length || 28})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('generate')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'generate'
+                  ? 'bg-[#6366F1] text-white'
+                  : 'border border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
+              }`}
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span>Generate Gambar AI ({aiCatalog.length})</span>
+            </button>
+          </div>
+        )}
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5">
@@ -562,6 +800,159 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
               )}
             </div>
           ) : activeTab === 'news' ? (
+            readerArticle && readerSourceItem ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242938] pb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReaderArticle(null);
+                      setReaderSourceItem(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#242938] bg-[#181C27] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#6366F1] hover:text-white"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Kembali ke Daftar Berita</span>
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onCreateKronikFromNews && (
+                      <button
+                        type="button"
+                        disabled={creatingKronik}
+                        onClick={() =>
+                          void handleCreateKronikFromItems([readerSourceItem], readerArticle)
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#6366F1] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-50"
+                      >
+                        {creatingKronik ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Clapperboard className="h-3.5 w-3.5" />
+                        )}
+                        <span>Jadikan Video Kronik</span>
+                      </button>
+                    )}
+
+                    {isHttpUrl(readerArticle.url) && (
+                      <a
+                        href={readerArticle.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#242938] bg-[#181C27] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>Sumber Asli</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                <article className="rounded-xl border border-[#242938] bg-[#0D1017] p-5 space-y-4">
+                  <div className="space-y-2 border-b border-[#242938] pb-4">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+                      <span className="font-semibold text-indigo-300">{readerArticle.sourceLabel}</span>
+                      {readerArticle.category && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-slate-300">{readerArticle.category}</span>
+                        </>
+                      )}
+                      {readerArticle.author && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>Oleh {readerArticle.author}</span>
+                        </>
+                      )}
+                      {readerArticle.publishedAt && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatFullNewsDate(readerArticle.publishedAt)}</span>
+                        </>
+                      )}
+                    </div>
+                    <h3 className="font-serif text-lg font-semibold leading-snug text-white sm:text-xl">
+                      {readerArticle.title}
+                    </h3>
+                    {readerArticle.summary && (
+                      <p className="text-xs leading-relaxed text-slate-300">
+                        {readerArticle.summary}
+                      </p>
+                    )}
+                  </div>
+
+                  {readerArticle.images.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-medium text-slate-400">
+                        Foto Artikel Terverifikasi ({readerArticle.images.length})
+                        {pickerMode !== 'news-kronik' ? ' — klik untuk pasang ke adegan:' : ':'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                        {readerArticle.images.map((photoUrl) => (
+                          <div
+                            key={photoUrl}
+                            className="group relative overflow-hidden rounded-lg border border-[#242938] bg-[#090B10]"
+                          >
+                            <img
+                              src={photoUrl}
+                              alt={readerArticle.title}
+                              referrerPolicy="no-referrer"
+                              className="aspect-video w-full object-cover"
+                            />
+                            {pickerMode !== 'news-kronik' && (
+                              <div className="flex items-center gap-1 border-t border-[#242938] bg-[#141824] p-1.5">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(applyingUrl)}
+                                  onClick={() =>
+                                    void handleApplyExternalPhoto(photoUrl, {
+                                      title: readerArticle.title,
+                                      sourceLabel: readerArticle.sourceLabel,
+                                    })
+                                  }
+                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-[#6366F1] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-50"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  <span>Pasang Foto</span>
+                                </button>
+                                {onApplyImageAsNewLayer && (
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(applyingUrl)}
+                                    onClick={() =>
+                                      void handleApplyExternalPhoto(photoUrl, {
+                                        title: readerArticle.title,
+                                        sourceLabel: readerArticle.sourceLabel,
+                                        asNewLayer: true,
+                                      })
+                                    }
+                                    className="inline-flex items-center justify-center rounded border border-[#242938] bg-[#181C27] px-2 py-1 text-[10px] font-medium text-indigo-200 hover:border-indigo-400 disabled:opacity-50"
+                                  >
+                                    + Layer
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {readerArticle.paragraphs.length > 0 ? (
+                    <div className="space-y-3 pt-1 text-[13px] leading-relaxed text-slate-200">
+                      {readerArticle.paragraphs.map((p, idx) => (
+                        <p key={idx}>{p}</p>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      Paragraf lengkap tidak tersedia secara terbuka dari portal asal; ringkasan headline tetap dapat dipakai sebagai bahan narasi.
+                    </p>
+                  )}
+                </article>
+              </div>
+            ) : (
             <div className="space-y-4">
               <form
                 onSubmit={(e) => {
@@ -656,6 +1047,71 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                   </select>
                 </div>
 
+                {/* Rentang Tanggal Berita */}
+                <div className="sm:col-span-12 flex flex-wrap items-center gap-2 rounded-lg border border-[#242938] bg-[#0D1017] px-3 py-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                    <Calendar className="h-3.5 w-3.5 text-indigo-400" />
+                    <span>Periode:</span>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'all', label: 'Semua Waktu' },
+                        { id: '24h', label: '24 Jam' },
+                        { id: '7d', label: '7 Hari' },
+                        { id: '30d', label: '30 Hari' },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleApplyDatePreset(preset.id)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          newsDatePreset === preset.id
+                            ? 'bg-[#6366F1] text-white'
+                            : 'border border-[#242938] bg-[#181C27] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
+                    <input
+                      type="date"
+                      aria-label="Tanggal mulai berita"
+                      value={newsDateFrom}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewsDateFrom(val);
+                        setNewsDatePreset(val || newsDateTo ? 'custom' : 'all');
+                      }}
+                      className="rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[11px] text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                    />
+                    <span className="text-[11px] text-slate-500">s/d</span>
+                    <input
+                      type="date"
+                      aria-label="Tanggal akhir berita"
+                      value={newsDateTo}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewsDateTo(val);
+                        setNewsDatePreset(newsDateFrom || val ? 'custom' : 'all');
+                      }}
+                      className="rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[11px] text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                    />
+                    {(newsDateFrom || newsDateTo) && (
+                      <button
+                        type="button"
+                        onClick={() => void runNewsSearch()}
+                        className="rounded border border-[#6366F1]/50 bg-[#6366F1]/20 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-[#6366F1]/30"
+                      >
+                        Terapkan
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className="sm:col-span-12">
                   <label className="mb-1 block text-[11px] font-medium text-slate-400">
                     Cari Topik Berita &amp; Foto (kosongkan untuk berita utama terkini)
@@ -686,15 +1142,87 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
 
               {selectedNewsMeta && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#242938] bg-[#0D1017] px-3 py-2 text-[11px] text-slate-300">
-                  <span>
-                    Sumber aktif: <strong className="text-white">{selectedNewsMeta.label}</strong>
-                  </span>
-                  <span className="text-slate-400">
-                    {selectedNewsMeta.quotaLabel || 'Gratis'}
-                    {selectedNewsMeta.requiresKey && !selectedNewsMeta.configured && selectedNewsMeta.envVar
-                      ? ` · Atur ${selectedNewsMeta.envVar} di Settings > Secrets`
-                      : ''}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      Sumber aktif: <strong className="text-white">{selectedNewsMeta.label}</strong>
+                    </span>
+                    {!newsLoading && newsArticles.length > 0 && (
+                      <span className="text-indigo-300">· {newsArticles.length} berita</span>
+                    )}
+                    {newsQuery.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewsQuery('');
+                          void runNewsSearch({ q: '' });
+                        }}
+                        className="rounded border border-[#242938] bg-[#141824] px-2 py-0.5 text-[10px] text-slate-300 hover:border-[#6366F1] hover:text-white"
+                      >
+                        Reset kata kunci
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={newsPhotosOnly}
+                        onChange={(e) => setNewsPhotosOnly(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-900 text-indigo-500"
+                      />
+                      <span>Hanya yang berfoto</span>
+                    </label>
+                    <span className="text-slate-400">
+                      {selectedNewsMeta.quotaLabel || 'Gratis'}
+                      {selectedNewsMeta.requiresKey && !selectedNewsMeta.configured && selectedNewsMeta.envVar
+                        ? ` · Atur ${selectedNewsMeta.envVar} di Settings > Secrets`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Multi-Article Selection Bar untuk Video Kronik */}
+              {onCreateKronikFromNews && Object.keys(selectedNewsMap).length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#6366F1]/50 bg-[#6366F1]/12 px-4 py-2.5 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-white">
+                      {Object.keys(selectedNewsMap).length}/4 berita dipilih untuk diriset menjadi Video Kronik
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-indigo-200/80">
+                      {Object.values(selectedNewsMap)
+                        .map((a) => a.title)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={creatingKronik}
+                      onClick={() => setSelectedNewsMap({})}
+                      className="rounded-lg border border-[#242938] bg-[#11141C] px-3 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white"
+                    >
+                      Batal Pilih
+                    </button>
+                    <button
+                      type="button"
+                      disabled={creatingKronik}
+                      onClick={() => void handleCreateKronikFromItems(Object.values(selectedNewsMap))}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#6366F1] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-50"
+                    >
+                      {creatingKronik ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Membaca Artikel...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Clapperboard className="h-3.5 w-3.5" />
+                          <span>Jadikan Video Kronik ({Object.keys(selectedNewsMap).length})</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -711,19 +1239,39 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                 </div>
               )}
 
-              {newsArticles.length > 0 && (
+              {(() => {
+                const visibleNewsArticles = newsPhotosOnly
+                  ? newsArticles.filter(
+                      (a) => isHttpUrl(a.imageUrl) || (a.images || []).some(isHttpUrl)
+                    )
+                  : newsArticles;
+                if (newsArticles.length > 0 && visibleNewsArticles.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-dashed border-[#242938] bg-[#090B10]/60 px-6 py-8 text-center text-xs text-slate-400">
+                      Tidak ada artikel yang menyertakan foto langsung. Matikan filter <strong>Hanya yang berfoto</strong> atau klik <strong>Foto Artikel</strong> untuk mengekstrak foto dari halaman beritanya.
+                    </div>
+                  );
+                }
+                if (visibleNewsArticles.length === 0) return null;
+                return (
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {newsArticles.map((art) => {
+                  {visibleNewsArticles.map((art) => {
                     const validPhotos = (art.images || []).filter(isHttpUrl);
                     const mainImg = isHttpUrl(art.imageUrl) ? art.imageUrl : validPhotos[0] || null;
                     const isExtracting = extractingArticleId === art.id;
+                    const isReading = readingArticleId === art.id;
                     const isExpanded = expandedPhotosId === art.id;
+                    const isSelectedForKronik = Boolean(selectedNewsMap[art.url]);
                     const timeLabel = formatNewsRelativeTime(art.publishedAt);
 
                     return (
                       <div
                         key={art.id}
-                        className="flex flex-col overflow-hidden rounded-lg border border-[#242938] bg-[#181C27] transition-colors hover:border-[#6366F1]/60"
+                        className={`flex flex-col overflow-hidden rounded-lg border transition-colors ${
+                          isSelectedForKronik
+                            ? 'border-[#6366F1] bg-[#1B2032]'
+                            : 'border-[#242938] bg-[#181C27] hover:border-[#6366F1]/60'
+                        }`}
                       >
                         <div className="flex gap-3 p-3">
                           <div className="relative h-24 w-32 shrink-0 overflow-hidden rounded-md border border-[#242938] bg-[#090B10]">
@@ -741,15 +1289,12 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                                 <span className="text-[9px]">Tanpa Foto</span>
                               </div>
                             )}
-                            <span className="absolute left-1 top-1 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-200">
-                              {art.region === 'id' ? 'ID' : 'GLOBAL'}
-                            </span>
                           </div>
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
                               <span className="truncate font-semibold text-indigo-300">
-                                {art.sourceLabel}
+                                {art.sourceLabel} · {art.region === 'id' ? 'Indonesia' : 'Global'}
                               </span>
                               {timeLabel && <span className="shrink-0">{timeLabel}</span>}
                             </div>
@@ -767,21 +1312,23 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                         {isExpanded && validPhotos.length > 0 && (
                           <div className="border-t border-[#242938] bg-[#0D1017] px-3 py-2">
                             <p className="mb-1.5 text-[10px] font-medium text-slate-400">
-                              Foto dari artikel ({validPhotos.length}) — klik untuk memasang:
+                              Foto dari artikel ({validPhotos.length})
+                              {pickerMode !== 'news-kronik' ? ' — klik untuk memasang:' : ':'}
                             </p>
                             <div className="flex gap-2 overflow-x-auto pb-1">
                               {validPhotos.map((photoUrl) => (
                                 <button
                                   key={photoUrl}
                                   type="button"
-                                  disabled={Boolean(applyingUrl)}
-                                  onClick={() =>
+                                  disabled={Boolean(applyingUrl) || pickerMode === 'news-kronik'}
+                                  onClick={() => {
+                                    if (pickerMode === 'news-kronik') return;
                                     void handleApplyExternalPhoto(photoUrl, {
                                       title: art.title,
                                       sourceLabel: art.sourceLabel,
-                                    })
-                                  }
-                                  className="relative h-16 w-24 shrink-0 overflow-hidden rounded border border-[#242938] hover:border-indigo-400"
+                                    });
+                                  }}
+                                  className="relative h-16 w-24 shrink-0 overflow-hidden rounded border border-[#242938] hover:border-indigo-400 disabled:cursor-default"
                                 >
                                   <img
                                     src={photoUrl}
@@ -796,7 +1343,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                         )}
 
                         <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-[#242938] bg-[#111520] px-3 py-2">
-                          {mainImg && (
+                          {pickerMode !== 'news-kronik' && mainImg && (
                             <button
                               type="button"
                               disabled={Boolean(applyingUrl)}
@@ -817,6 +1364,39 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                             </button>
                           )}
 
+                          {pickerMode !== 'news-kronik' && mainImg && onApplyImageAsNewLayer && (
+                            <button
+                              type="button"
+                              disabled={Boolean(applyingUrl)}
+                              onClick={() =>
+                                void handleApplyExternalPhoto(mainImg, {
+                                  title: art.title,
+                                  sourceLabel: art.sourceLabel,
+                                  asNewLayer: true,
+                                })
+                              }
+                              title="Tambahkan sebagai foto melayang baru di atas adegan"
+                              className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 py-1 text-[11px] font-medium text-indigo-200 hover:border-[#6366F1]/60 disabled:opacity-50"
+                            >
+                              <Layers className="h-3 w-3" />
+                              <span>+ Layer</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={isReading}
+                            onClick={() => void handleReadFullArticle(art)}
+                            className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-[#6366F1]/60 disabled:opacity-50"
+                          >
+                            {isReading ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <BookOpen className="h-3 w-3 text-indigo-300" />
+                            )}
+                            <span>{isReading ? 'Membaca...' : 'Baca Artikel'}</span>
+                          </button>
+
                           <button
                             type="button"
                             disabled={isExtracting}
@@ -836,19 +1416,27 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                             ) : (
                               <Camera className="h-3 w-3 text-indigo-300" />
                             )}
-                            <span>{isExtracting ? 'Mengambil...' : 'Foto Artikel'}</span>
+                            <span>
+                              {isExtracting
+                                ? 'Mengambil...'
+                                : validPhotos.length > 1
+                                  ? `Foto (${validPhotos.length})`
+                                  : 'Foto Artikel'}
+                            </span>
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => handleSearchRelatedPhotosForArticle(art)}
-                            className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-[#6366F1]/60"
-                          >
-                            <Search className="h-3 w-3 text-slate-400" />
-                            <span>Cari Foto Terkait</span>
-                          </button>
+                          {pickerMode !== 'news-kronik' && (
+                            <button
+                              type="button"
+                              onClick={() => handleSearchRelatedPhotosForArticle(art)}
+                              className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-[#6366F1]/60"
+                            >
+                              <Search className="h-3 w-3 text-slate-400" />
+                              <span>Cari Foto Terkait</span>
+                            </button>
+                          )}
 
-                          {onApplyNewsNarration && (
+                          {pickerMode !== 'news-kronik' && onApplyNewsNarration && (
                             <button
                               type="button"
                               onClick={() => {
@@ -860,13 +1448,54 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                               <span>Pakai ke Narasi</span>
                             </button>
                           )}
+
+                          {onCreateKronikFromNews && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSelectNews(art)}
+                                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                  isSelectedForKronik
+                                    ? 'border-[#6366F1] bg-[#6366F1] text-white'
+                                    : 'border-[#242938] bg-[#181C27] text-slate-200 hover:border-[#6366F1]/60'
+                                }`}
+                              >
+                                <Check className="h-3 w-3" />
+                                <span>{isSelectedForKronik ? 'Dipilih' : 'Pilih'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={creatingKronik}
+                                onClick={() => void handleCreateKronikFromItems([art])}
+                                className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-950/40 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-900/50 disabled:opacity-50"
+                              >
+                                <Clapperboard className="h-3 w-3" />
+                                <span>Jadikan Kronik</span>
+                              </button>
+                            </>
+                          )}
+
+                          {isHttpUrl(art.url) && (
+                            <a
+                              href={art.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Baca berita asli"
+                              className="ml-auto inline-flex items-center gap-1 rounded border border-[#242938] bg-[#0D1017] px-2 py-1 text-[11px] text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              )}
+                );
+              })()}
             </div>
+            )
           ) : (
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

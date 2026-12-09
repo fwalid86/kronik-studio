@@ -1,5 +1,62 @@
 [
   {
+    "id": "http-check",
+    "title": "HTTP Check",
+    "subtitle": "",
+    "aspectRatio": "16:9",
+    "globalSubtitleEnabled": true,
+    "audioSettings": {
+      "narrationMode": "per-scene-gapless",
+      "autoFitSceneDuration": false
+    },
+    "scenes": [
+      {
+        "id": "s1",
+        "title": "Test",
+        "yearLocation": "",
+        "durationSec": 0.5,
+        "narrationText": "Tes render cepat.",
+        "atmosphere": "none",
+        "transition": {
+          "mode": "none",
+          "durationSec": 0
+        },
+        "vignetteIntensity": 0,
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1,
+          "tilt": 0
+        },
+        "layers": [
+          {
+            "id": "l1",
+            "name": "Bg",
+            "imageSrc": "/api/media/pala-banda-2026/01-pulau.jpg",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "motionPreset": "none",
+            "keyframes": [
+              {
+                "id": "k1",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "linear"
+              }
+            ]
+          }
+        ],
+        "shapes": []
+      }
+    ],
+    "updatedAt": "2026-12-08T23:39:41.775Z"
+  },
+  {
     "id": "proj-naskah-1796667134743-5gjt",
     "title": "Papua: Tanah Timur yang Menyimpan Sejarah Besar",
     "subtitle": "Dokumenter Sejarah · Cinematic Historical Documentary",
@@ -7,7 +64,7 @@
     "globalSubtitleEnabled": true,
     "ttsProvider": "edge-tts",
     "ttsVoice": "id-ID-ArdiNeural",
-    "aiImageProvider": "pollinations-flux",
+    "aiImageProvider": "aihorde",
     "comicStylePrompt": "Cinematic Historical Documentary",
     "audioSettings": {
       "narrationMode": "per-scene-gapless",
@@ -191,7 +248,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ],
             "mediaType": "image",
@@ -199,7 +262,7 @@
             "visibleToSec": 2.15,
             "transitionIn": {
               "mode": "none",
-              "durationSec": 0
+              "durationSec": 0.1
             },
             "transitionOut": {
               "mode": "zoom-in",
@@ -3639,7 +3702,7 @@
       }
     ],
     "createdAt": "2026-12-07T18:12:14.742Z",
-    "updatedAt": "2026-12-08T21:18:37.289Z"
+    "updatedAt": "2026-12-08T23:39:16.209Z"
   },
   {
     "id": "kronik-papua-sejarah-tersembunyi",

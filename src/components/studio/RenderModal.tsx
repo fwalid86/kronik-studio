@@ -7,6 +7,7 @@ import {
   revealRenderOutput,
   startRenderOnServer,
   type RenderAspectRatio,
+  type RenderSpeedMode,
   type RenderStage,
   type ServerRenderJob,
 } from '../../utils/studioApi';
@@ -34,6 +35,7 @@ export function RenderModal({
 }: RenderModalProps) {
   const [format, setFormat] = useState<'mp4' | 'webm'>('mp4');
   const [quality, setQuality] = useState<'standard' | 'hd'>('standard');
+  const [speedMode, setSpeedMode] = useState<RenderSpeedMode>('balanced');
   const [outputRatio, setOutputRatio] = useState<RenderAspectRatio>(project.aspectRatio);
   const [job, setJob] = useState<ServerRenderJob | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -80,7 +82,9 @@ export function RenderModal({
   const handleStartRender = async () => {
     setErrorMsg(null);
     try {
-      const started = await startRenderOnServer(project, format, quality, outputRatio);
+      const started = await startRenderOnServer(project, format, quality, outputRatio, {
+        speedMode,
+      });
       setRevealMsg(null);
       setJob(started);
     } catch (err) {
@@ -342,6 +346,37 @@ export function RenderModal({
                     ? '1:1 Persegi'
                     : '16:9 Horizontal'}
                 {ratio === project.aspectRatio ? ' · asli' : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Mode Kecepatan Render */}
+        <div className="mt-4">
+          <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            Mode Kecepatan Render
+          </label>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'fast', label: 'Turbo · Sangat Cepat', hint: '18 fps · ultrafast' },
+                { id: 'balanced', label: 'Seimbang (Disarankan)', hint: '24 fps · superfast' },
+                { id: 'quality', label: 'Detail Maksimal', hint: '24 fps · CRF rendah' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={isRendering}
+                onClick={() => setSpeedMode(opt.id)}
+                className={`rounded border px-2.5 py-2 text-left transition-colors ${
+                  speedMode === opt.id
+                    ? 'border-[#4F46E5] bg-[#4F46E5]/20 text-white'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <span className="block text-[11px] font-semibold leading-tight">{opt.label}</span>
+                <span className="mt-0.5 block font-mono text-[10px] text-slate-400">{opt.hint}</span>
               </button>
             ))}
           </div>

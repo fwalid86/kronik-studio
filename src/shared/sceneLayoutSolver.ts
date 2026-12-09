@@ -250,10 +250,36 @@ export function estimateFloatingLayerBox(
     rotation: 0,
   });
   const effScale = clamp(getEffectiveScale(layer.keyframes, settled.scale), 0.24, 0.88);
-  // Gunakan estimasi konservatif (mencakup foto 4:3 hingga 1:1/placeholder 9:16 agar teks tidak menabrak foto tinggi)
+  // Estimasi konservatif (mencakup foto lanskap, 4:3, 1:1, hingga potret) agar gambar tidak menyentuh tulisan
   const wPct = Math.min(92, 78 * effScale);
-  const hPct = isPortrait ? Math.min(72, 78 * effScale * 0.78) : Math.min(72, 78 * effScale * 0.88);
+  const hPct = isPortrait ? Math.min(74, 78 * effScale * 0.86) : Math.min(74, 78 * effScale * 0.94);
   return makeBox(settled.x, settled.y, wPct, hPct);
+}
+
+/** Estimasi kotak bounding subtitle dalam persen kanvas (0..100) agar seluruh elemen menghindari area subtitle. */
+export function estimateSubtitleBox(
+  scene: ComicScene,
+  aspectRatio: AspectRatioMode
+): LayoutBoxPct | null {
+  const sub = scene.subtitle;
+  if (!sub || sub.enabled === false) return null;
+  const isPortrait = aspectRatio !== '16:9';
+  const W = isPortrait ? 1080 : 1920;
+  const H = isPortrait ? 1920 : 1080;
+  const cx = typeof sub.xPct === 'number' && Number.isFinite(sub.xPct) ? sub.xPct : 50;
+  const cy = typeof sub.yPct === 'number' && Number.isFinite(sub.yPct) ? sub.yPct : 83;
+  const wPct = clamp(typeof sub.widthPct === 'number' && Number.isFinite(sub.widthPct) ? sub.widthPct : 86, 28, 96);
+  const fontPx = (typeof sub.fontSize === 'number' && sub.fontSize > 0 ? sub.fontSize : 16) * 2;
+  const maxLines = Math.max(1, Math.min(4, Math.ceil((sub.text || '').split(/\s+/).filter(Boolean).length / Math.max(3, sub.maxWordsPerLine ?? 6))));
+  const estHeightPx = fontPx * 1.4 * Math.min(3, Math.max(2, maxLines)) + (sub.showTitleTag ? fontPx * 1.2 : 0) + 44;
+  const hPct = clamp(
+    typeof sub.heightPct === 'number' && Number.isFinite(sub.heightPct) && sub.heightPct > 4
+      ? sub.heightPct
+      : (estHeightPx / H) * 100,
+    10,
+    28
+  );
+  return makeBox(cx, cy, Math.min(96, (W * (wPct / 100)) / W * 100), hPct);
 }
 
 function getTimeWindow(
@@ -762,11 +788,23 @@ export function syncSceneShapesWithTargets(
     }
   }
 
+  const orphanShapeIds = new Set<string>();
+  for (const sh of shapes) {
+    if (sh.purpose === 'photo_frame' && !sh.linkedLayerId) {
+      orphanShapeIds.add(sh.id);
+    } else if (sh.purpose === 'text_backdrop' && !sh.linkedTextId) {
+      orphanShapeIds.add(sh.id);
+    }
+  }
+  const activeShapes = orphanShapeIds.size > 0
+    ? shapes.filter((sh) => !orphanShapeIds.has(sh.id))
+    : shapes;
+
   return {
     ...scene,
     layers,
     ...(texts.length > 0 || scene.textOverlays ? { textOverlays: texts } : {}),
-    ...(shapes.length > 0 || scene.shapes ? { shapes } : {}),
+    ...(activeShapes.length > 0 || scene.shapes ? { shapes: activeShapes } : {}),
     groups,
   };
 }
@@ -782,22 +820,35 @@ interface LayoutUnit {
   shapeIndices: number[];
 }
 
-function getSafeVerticalBand(scene: ComicScene): {
+function getSafeVerticalBand(
+  scene: ComicScene,
+  aspectRatio: AspectRatioMode
+): {
   safeLeft: number;
   safeRight: number;
   safeTop: number;
   safeBottom: number;
+  subtitleBox: LayoutBoxPct | null;
 } {
-  const sub = scene.subtitle;
-  const subY = typeof sub?.yPct === 'number' && Number.isFinite(sub.yPct) ? sub.yPct : 83;
-  const subActive = sub?.enabled !== false;
-  // Subtitle di yPct 83 memakan area ~73..95%; beri margin aman di atasnya
-  const safeBottom = subActive ? clamp(subY - 12.5, 52, 71) : 92;
+  const subtitleBox = estimateSubtitleBox(scene, aspectRatio);
+  if (!subtitleBox) {
+    return {
+      safeLeft: 4,
+      safeRight: 96,
+      safeTop: 6.5,
+      safeBottom: 92,
+      subtitleBox: null,
+    };
+  }
+  const subY = subtitleBox.cy;
+  const safeTop = subY <= 34 ? clamp(subtitleBox.bottom + 2.2, 18, 46) : 6.5;
+  const safeBottom = subY >= 60 ? clamp(subtitleBox.top - 2.0, 52, 71) : 92;
   return {
     safeLeft: 4,
     safeRight: 96,
-    safeTop: 6.5,
+    safeTop,
     safeBottom,
+    subtitleBox,
   };
 }
 
@@ -835,7 +886,7 @@ export function resolveSceneLayoutCollisions(
 ): ComicScene {
   const synced = syncSceneShapesWithTargets(scene, aspectRatio, hints);
   const dur = Math.max(0.5, synced.durationSec || 7);
-  const band = getSafeVerticalBand(synced);
+  const band = getSafeVerticalBand(synced, aspectRatio);
 
   const layers = (synced.layers || []).map((l) => ({
     ...l,
@@ -1058,6 +1109,7 @@ export function resolveSceneLayoutCollisions(
     };
 
     const hasCollision = (candidateBox: LayoutBoxPct) =>
+      (band.subtitleBox ? boxesOverlap(candidateBox, band.subtitleBox, 2.0, 2.4) : false) ||
       placed.some((other) => unitsCollideAtBox(candidateBox, other));
 
     if (hasCollision(unit.box)) {
@@ -1093,7 +1145,7 @@ export function resolveSceneLayoutCollisions(
           : unit.box.w <= 62
             ? [origCx, 50, 36, 64, leftEdgeCx, rightEdgeCx]
             : [origCx, 50, leftEdgeCx, rightEdgeCx];
-      const yAnchors = [14, 19, 25, 34, 42, 50, 58, 63];
+      const yAnchors = [14, 19, 25, 34, 42, 50, 58, 63, 72, 80];
       for (const ya of yAnchors) {
         for (const xa of xSlots) {
           pushCandidate(xa, ya, 1);
@@ -1133,15 +1185,35 @@ export function resolveSceneLayoutCollisions(
       if (best) {
         applyUnitShift(unit, best.cx - unit.box.cx, best.cy - unit.box.cy, best.scaleMul);
       } else if (isUnitText) {
-        // Jaminan mutlak: jika teks masih bertabrakan dengan gambar melayang besar, kecilkan/geser gambar yang menghalangi
-        for (const other of placed) {
-          if (other.layerIndices.length === 0 || other.textIndices.length > 0) continue;
-          if (!windowsOverlap(unit.timeWindow, other.timeWindow)) continue;
-          if (!boxesOverlap(unit.box, other.box, 2.0, 2.4)) continue;
-          const pushDy = other.box.cy >= unit.box.cy ? -6 : 6;
-          applyUnitShift(other, 0, pushDy, 0.78);
-          const otherClamp = clampBoxToSafeBand(other.box, band);
-          applyUnitShift(other, otherClamp.dx, otherClamp.dy);
+        // Jaminan mutlak: tulisan TIDAK BOLEH tumpang tindih dengan gambar/ilustrasi maupun shape.
+        for (let pass = 0; pass < 4; pass++) {
+          let movedAny = false;
+          for (const other of placed) {
+            if (other.textIndices.length > 0) continue;
+            if (!windowsOverlap(unit.timeWindow, other.timeWindow)) continue;
+            if (!boxesOverlap(unit.box, other.box, 2.0, 2.4)) continue;
+            const spaceAbove = unit.box.top - band.safeTop;
+            const spaceBelow = band.safeBottom - unit.box.bottom;
+            const pushDy =
+              other.box.cy < unit.box.cy
+                ? spaceAbove >= 6
+                  ? -6
+                  : 8
+                : spaceBelow >= 6
+                  ? 6
+                  : -8;
+            const pushDx =
+              Math.abs(other.box.cx - unit.box.cx) < 12
+                ? other.box.cx <= 50
+                  ? -4
+                  : 4
+                : 0;
+            applyUnitShift(other, pushDx, pushDy, 0.78);
+            const otherClamp = clampBoxToSafeBand(other.box, band);
+            applyUnitShift(other, otherClamp.dx, otherClamp.dy);
+            movedAny = true;
+          }
+          if (!movedAny || !hasCollision(unit.box)) break;
         }
       }
     }

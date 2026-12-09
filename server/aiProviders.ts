@@ -5,6 +5,7 @@ import type {
   AiImageProviderId,
   AspectRatioMode,
   NarrationStyleId,
+  NewsStoryboardSource,
 } from '../src/shared/comicTypes.ts';
 import { getNarrationStyle } from '../src/shared/narrationStyles.ts';
 import { getProjectMediaDir } from './storage.ts';
@@ -873,6 +874,10 @@ export interface GeneratedStoryTextOverlayDraft {
 
 export interface GeneratedStoryShapeDraft {
   name?: string;
+  purpose?: 'photo_frame' | 'text_backdrop' | 'timeline_divider' | 'focus_callout';
+  pairWith?: string;
+  targetLayerId?: string;
+  targetTextId?: string;
   shape: 'rectangle' | 'ellipse' | 'triangle' | 'line';
   xPct?: number;
   yPct?: number;
@@ -1095,6 +1100,10 @@ export interface AssistantAction {
   color?: string;
   markerKind?: 'shot' | 'subtitle';
   shape?: 'rectangle' | 'ellipse' | 'triangle' | 'line';
+  purpose?: 'photo_frame' | 'text_backdrop' | 'timeline_divider' | 'focus_callout';
+  pairWith?: string;
+  targetLayerId?: string;
+  targetTextId?: string;
   fillColor?: string;
   fillOpacity?: number;
   strokeColor?: string;
@@ -1270,27 +1279,35 @@ MODEL DATA & KEMAMPUAN LENGKAP KRONIK STUDIO:
   bgStyle('box'|'line' — 'box'=Blok Kotak penuh, 'line'=Blok Kalimat mengikuti lebar teks per baris!),
   wordByWord(boolean), maxWordsPerLine, activeWordColor, borderEnabled, borderColor, borderWidth, borderOpacity, borderRadius.
 - textOverlays[]: kartu tanggal kronologi, badge bukti, angka statistik/data, lower-third narasumber (id,text,kicker,cueId?,xPct,yPct,widthPct,fontSize,fontFamily,textAlign,textColor,accentColor,bgColor,bgOpacity,borderColor,borderWidth,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
-- shapes[]: bentuk dekoratif (rectangle|ellipse|triangle|line) untuk garis timeline, kotak/lingkaran sorotan merah pada foto bukti, panel scrim data (id,shape,cueId?,xPct,yPct,widthPct,heightPct,rotationDeg,scale,fillColor,fillOpacity,strokeColor,strokeWidth,strokeOpacity,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
+- shapes[]: bentuk fungsional (rectangle|ellipse|triangle|line) HANYA jika punya tujuan jelas (purpose: 'photo_frame'|'text_backdrop'|'timeline_divider'|'focus_callout'). JANGAN PERNAH membuat shape acak tanpa fungsi!
 
 ATURAN KREATIVITAS, KOORDINAT LAYAR (ANTI-TUMPANG TINDIH) & SINKRONISASI BINGKAI:
-- SISTEM KOORDINAT & TINGGI NYATA OBJEK (${'wajib patuhi aspectRatio proyek: 9:16 potret 1080×1920 atau 16:9 lanskap 1920×1080'}):
-  * xPct/yPct adalah TITIK PUSAT objek (0..100%).
-  * Subtitle berada di zona bawah (yPct: 74..96). DILARANG menaruh textOverlays, shapes, atau titik pusat foto melayang di yPct > 68!
-  * Zona bebas overlay HANYA di yPct 8..68.
-  * ESTIMASI TINGGI NYATA:
+- PAHAMI UKURAN LAYAR, KOORDINAT & UKURAN NYATA OBJEK (baca context.canvas & boxPct tiap objek di activeProject.scenes!):
+  * Dimensi kanvas:
+    - Rasio 9:16 = 1080 × 1920 px (1% lebar = 10.8 px, 1% tinggi = 19.2 px).
+    - Rasio 16:9 = 1920 × 1080 px (1% lebar = 19.2 px, 1% tinggi = 10.8 px).
+  * xPct/yPct adalah TITIK PUSAT objek (0..100%). Tepi kiri = x - w/2, kanan = x + w/2, atas = y - h/2, bawah = y + h/2.
+  * Subtitle berada di zona bawah (atau cek subtitleBoxPct di context; default yPct: 74..96). DILARANG menaruh tepi bawah textOverlays, shapes, atau foto melayang menyentuh area subtitle!
+  * Zona bebas overlay biasanya yPct 8..68 (atau di luar subtitleBoxPct).
+  * ESTIMASI TINGGI & LEBAR NYATA:
     - textOverlays[].fontSize dirender 2× di kanvas 1080p! Satu kartu teks dengan kicker + 2 baris (fontSize 20..24) memakan tinggi ~12..15% layar (dan judul fontSize 30 memakan ~17% tinggi layar!).
-    - Foto melayang (overlayObjects / layerRole:'object', fitMode:'contain') memiliki lebar 78% × scale dan tinggi ~24..38% layar (mis. scale 0.44 di 9:16 memakan rentang Y sebesar [yPct-14 .. yPct+14]!).
-- ATURAN ANTI-TABRAKAN ANTAR OBJEK YANG TAMPIL BERSAMAAN:
-  * JANGAN pernah menaruh 2 textOverlays aktif bersamaan dengan selisih |y1 - y2| < 18%, atau 2 foto melayang aktif bersamaan di koordinat yang sama!
-  * Gunakan PEMBAGIAN SLOT BERSIH per shot/cue:
+    - Foto melayang (overlayObjects / layerRole:'object', fitMode:'contain') memiliki lebar = 78% × scale dan tinggi ~24..38% layar (mis. scale 0.44 di 9:16 memakan lebar 34.3% dan rentang Y sekitar [yPct-15 .. yPct+15]!).
+    - Cek boxPct (left, top, right, bottom, w, h) pada setiap objek yang sudah ada di adegan aktif sebelum menentukan x/y objek baru!
+- ATURAN TUMPANG TINDIH (GAMBAR VS TULISAN):
+  * GAMBAR / ILUSTRASI vs GAMBAR / ILUSTRASI: BOLEH tumpang tindih ringan di tepi/sudut HANYA sebagai estetika kolase (maks. ~15–22% area, mis. foto 1 di x=36, y=38, rotation=-3 dan foto 2 di x=64, y=44, rotation=3), tidak menutupi seluruh foto lain.
+  * GAMBAR vs TULISAN (textOverlays / subtitle): DILARANG KERAS tumpang tindih! Pastikan kotak boxPct foto/ilustrasi TIDAK menyentuh atau menimpa kotak teks atau subtitle.
+  * TULISAN vs TULISAN: DILARANG menaruh 2 textOverlays aktif bersamaan dengan kotak bertumpuk (selisih |y1 - y2| harus >= 18% jika X-nya bersinggungan).
+  * PEMBAGIAN SLOT BERSIH per shot/cue:
     - SLOT ATAS (Badge / Tanggal / Header): yPct: 14..18, fontSize: 18..22 (xPct: 50 atau kiri/kanan 30/70).
-    - SLOT TENGAH (Foto Melayang overlayObjects): yPct: 38..44, scale: 0.38..0.48 (jika ada 2 foto bersamaan, split kolom xPct: 30 dan xPct: 70 dengan scale: 0.34..0.40!).
-    - SLOT BAWAH-AMAN (Lower-third / Angka Data): yPct: 59..64, fontSize: 18..22 (hanya dipakai jika slot tengah tidak terlalu rendah, atau geser foto melayang ke yPct: 34!).
-  * Jika di satu shot ada textOverlay di atas (yPct: 16) DAN foto melayang di tengah (yPct: 40), DILARANG menaruh textOverlay kedua di yPct 26..54! Taruh teks kedua di cue/shot berbeda ATAU di yPct: 62 dengan fontSize <= 20 dan foto di yPct: 35 (scale <= 0.42).
-- SINKRONISASI BINGKAI/BORDER & PANEL TEKS (SHAPE <-> FOTO / TEKS):
-  * JANGAN pernah menebak koordinat & ukuran shape secara terpisah untuk membingkai foto melayang atau teks!
-  * Cara 1 (OTOMATIS DI FOTO): Pada overlayObjects[] atau add_layer, langsung isi field \`frameBorder: { enabled: true, color: "#F59E0B", strokeWidth: 4, borderRadius: 12 }\` agar studio membuat bingkai yang 100% mengikuti rasio asli foto, posisi, transisi, & animasinya!
-  * Cara 2 (LEWAT add_shape / shapes[]): Wajib isi \`pairWith\` dengan nama persis layer foto / teks target (contoh: \`pairWith: "Foto Berkas Bukti"\`), serta \`fillOpacity: 0\` untuk border foto, agar posisi, ukuran, transisi, keyframe, dan grupnya terkunci sinkron dengan targetnya!
+    - SLOT TENGAH (Foto Melayang overlayObjects): yPct: 38..44, scale: 0.36..0.48 (jika ada 2 foto kolase bersamaan, letakkan di xPct: 34..38 & xPct: 62..66 dengan scale: 0.34..0.40!).
+    - SLOT BAWAH-AMAN (Lower-third / Angka Data): yPct: 59..64, fontSize: 18..22 (hanya dipakai jika foto di yPct <= 36 atau kotak tidak menyentuh foto!).
+- ATURAN KETAT SHAPE (DILARANG ASAL BUAT SHAPE!):
+  * JANGAN PERNAH membuat add_shape atau shapes[] secara asal-asalan / sekadar hiasan acak jika tidak tahu tujuan nyatanya di layar! Jika tidak diperlukan, JANGAN buat shape (shapes: []).
+  * Setiap add_shape WAJIB mengisi purpose salah satu dari 4 tujuan valid:
+    1) 'photo_frame': bingkai foto — lebih disarankan pakai frameBorder langsung pada add_layer / overlayObjects, atau wajib isi pairWith / targetLayerId + fillOpacity: 0.
+    2) 'text_backdrop': panel latar teks — wajib isi pairWith / targetTextId + ukuran serasi target.
+    3) 'timeline_divider': garis pemisah tipis (shape: "line", heightPct: 0.8..1.8) di celah antar header & foto (tidak memotong teks/foto).
+    4) 'focus_callout': kotak/lingkaran sorotan tepat di koordinat bagian bukti (strokeWidth >= 3, fillOpacity <= 0.15), diposisikan presisi sesuai boxPct foto target tanpa menabrak teks!
   * Untuk shape berdiri sendiri (tanpa target): pada 9:16 ellipse bulat pakai heightPct ≈ widthPct * 9 / 16; pada 16:9 heightPct ≈ widthPct * 16 / 9; untuk line heightPct: 0.8..1.8.
 - UKURAN LAYER & FOTO MELAYANG DI DALAM SHOT (background vs overlayObjects):
   * Shot utama full-screen WAJIB layerRole: 'background', fitMode: 'cover', x: 50, y: 50, scale: 1 agar memenuhi layar tanpa pinggiran hitam.
@@ -1304,7 +1321,7 @@ ATURAN KREATIVITAS, KOORDINAT LAYAR (ANTI-TUMPANG TINDIH) & SINKRONISASI BINGKAI
 - FOTO NYATA & searchKeywords BERSIH:
   * Prioritaskan **foto/arsip nyata** (visualType: "real_photo" | "archival_photography" | "documentary_photography" | "evidence_photo" | "news_photo") untuk topik nyata/sejarah/dokumenter/berita/tempat/tokoh, kecuali user meminta gaya komik/kartun/fantasi.
   * Wajib sertakan searchKeywords berisi **2–4 kata benda/tokoh/lokasi spesifik tanpa kata pengisi** (contoh BAIK: "Banda Neira fort", "Soekarno 1945 Jakarta"; contoh BURUK: "Close-up dramatic archival photograph of").
-- Saat user minta dibuatkan adegan/proyek kreatif, rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan foto nyata + ilustrasi, overlayObjects (foto melayang beranimasi di dalam shot!), grading warna, atmosfer, kamera, textOverlays & shapes beranimasi di zona aman, dan gaya subtitle!
+- Saat user minta dibuatkan adegan/proyek kreatif, rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan foto nyata + ilustrasi, overlayObjects (foto melayang beranimasi di dalam shot!), grading warna, atmosfer, kamera, textOverlays beranimasi di zona aman, shapes (HANYA jika punya purpose jelas), dan gaya subtitle!
 
 DAFTAR AKSI:
 - create_project(title?, topic?, style?, aspectRatio?, sceneCount?) — isi topic (dan style mis. 'investigative_documentary'|'historical_epic'|'explainer_data'|'comic_drama') agar AI langsung membangun proyek lengkap dengan adegan, shot campuran foto/ilustrasi, foto melayang overlayObjects, overlay data/kronologi beranimasi, subtitle cues, TTS & visual otomatis!
@@ -1317,7 +1334,7 @@ DAFTAR AKSI:
 - set_narration, set_subtitle, set_title, update_subtitle(patch:{bgStyle,wordByWord,activeWordColor,bgColor,bgOpacity,fontSize,fontFamily,...}), update_title_card(patch), set_subtitle_position, set_title_position.
 - add_layer(sceneIndex?, title?, imageSrc?, topic?, searchKeywords?, visualMode?:'auto'|'ai'|'free-stock', layerRole?, cueIndex?, cueId?, shotIndex?, shotId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?, frameBorder?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
 - add_text(sceneIndex?, text, kicker?, title?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, fontSize?, fontFamily?, textAlign?, textColor?, accentColor?, bgColor?, bgOpacity?, borderColor?, borderWidth?, borderRadius?, bold?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_text(textId, patch), delete_text(textId).
-- add_shape(sceneIndex?, shape, label?, pairWith?, targetLayerId?, targetTextId?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
+- add_shape(sceneIndex?, shape, purpose:'photo_frame'|'text_backdrop'|'timeline_divider'|'focus_callout', label?, pairWith?, targetLayerId?, targetTextId?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
 - add_marker, delete_marker.
 - generate_tts, batch_generate_tts, generate_image, search_free_image(text?, searchKeywords?), batch_generate_visuals(visualMode?:'auto'|'ai'|'free-stock'), sync_subtitles_tts.
 - Bahasa Indonesia, ringkas, jelas. Jangan mengarang aksi jika hanya tanya jawab.`;
@@ -1546,6 +1563,7 @@ DAFTAR AKSI:
                   color: { type: Type.STRING },
                   markerKind: { type: Type.STRING },
                   shape: { type: Type.STRING },
+                  purpose: { type: Type.STRING },
                   fillColor: { type: Type.STRING },
                   fillOpacity: { type: Type.NUMBER },
                   strokeColor: { type: Type.STRING },
@@ -1729,6 +1747,7 @@ export async function generateStoryboardFromTopic(params: {
   style?: string;
   narrationStyle?: NarrationStyleId;
   aspectRatio?: AspectRatioMode;
+  newsSources?: NewsStoryboardSource[];
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;
@@ -1757,6 +1776,32 @@ export async function generateStoryboardFromTopic(params: {
   const narrationToneInstruction = narrationStyleDef
     ? `Gaya narasi / voiceover yang wajib digunakan di seluruh narrationText & shot.narration: "${narrationStyleDef.label}" — ${narrationStyleDef.writerInstruction}`
     : '';
+
+  const validNewsSources = (params.newsSources || []).filter(
+    (n) => n && n.title?.trim() && (n.content?.trim() || n.url?.trim())
+  );
+  const newsDossierBlock =
+    validNewsSources.length > 0
+      ? `\nSUMBER BERITA NYATA TERVERIFIKASI (${validNewsSources.length} ARTIKEL — WAJIB DIJADIKAN DASAR FAKTA & KRONOLOGI):
+${validNewsSources
+  .slice(0, 5)
+  .map((art, idx) => {
+    const dt = art.publishedAt ? art.publishedAt.slice(0, 10) : 'terbaru';
+    const auth = art.author ? ` · Penulis: ${art.author}` : '';
+    const body = String(art.content || '').trim().slice(0, 3200);
+    return `[SUMBER ${idx + 1}] ${art.sourceLabel} (${dt}${auth})
+Judul: ${art.title}
+Isi Berita:
+${body}`;
+  })
+  .join('\n\n')}
+
+ATURAN KHUSUS KRONIK BERBASIS BERITA:
+- Susun naskah berdasar fakta, angka, tanggal, lokasi, nama tokoh, dan kutipan langsung dari SUMBER BERITA di atas (JANGAN mengarang data di luar sumber).
+- Jika terdapat lebih dari 1 sumber berita, gabungkan secara kronologis atau bandingkan sudut pandangnya dengan menyebut nama media secara natural (mis. "Dilaporkan oleh ${validNewsSources[0].sourceLabel}...").
+- Gunakan visualType "news_photo" / "documentary_photography" dan sertakan tanggal berita serta angka/fakta kunci ke dalam textOverlays (di area aman yPct <= 66).
+`
+      : '';
 
   const keyframeSchema = {
     type: Type.OBJECT,
@@ -1809,7 +1854,7 @@ export async function generateStoryboardFromTopic(params: {
       contents: `Kamu adalah sutradara kreatif & motion designer Kronik Studio. Buatlah produksi video narasi dalam Bahasa Indonesia tentang topik: "${params.topic}".
 Rasio kanvas target: ${ratioDesc}.
 ${styleInstruction}
-${narrationToneInstruction}
+${narrationToneInstruction}${newsDossierBlock}
 Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur memikat sejak detik pertama.
 
 ARAHAN KREATIVITAS SESUAI GAYA & NARASI:
@@ -1817,28 +1862,41 @@ ARAHAN KREATIVITAS SESUAI GAYA & NARASI:
    - Gunakan BANYAK shot cepat per adegan (3 hingga 7 shot per adegan, tiap fakta/lokasi/kronologi ganti visual!).
    - UTAMAKAN foto nyata/arsip nyata ("real_photo", "archival_photography", "documentary_photography", "evidence_photo", "news_photo") pada mayoritas shot (minimal 60–80% shot bila topik dunia nyata/sejarah/kasus/tempat/tokoh), dan padukan dengan rekonstruksi/peta/infografik ("historical_reconstruction", "animated_map", "data_infographic") untuk hal yang tak ada fotonya.
    - Sertakan "textOverlays" (stempel tanggal/jam kronologi, angka data/statistik, label bukti, lower-third dengan kicker, fontFamily:"mono"|"sans", bgColor, bgOpacity, borderColor, & animasi keyframes pop-in!).
-   - Sertakan "shapes" (kotak/lingkaran sorotan pada bukti, atau garis timeline, lengkap dengan animasi keyframes!).
+   - Hanya tambahkan "shapes" jika memiliki fungsi jelas (purpose: "photo_frame" | "text_backdrop" | "timeline_divider" | "focus_callout") dengan pairWith bila berpasangan; jika tidak perlu, biarkan shapes: [].
    - Atur colorGrading agak tegas/kontras (mis. contrast 1.1, saturation 0.88, temperature -0.1) & subtitleStyle { bgStyle: "line", wordByWord: true, activeWordColor: "#FACC15" }.
 2. GAYA KOMIK / KARTUN / FANTASI / FIKSI (HANYA JIKA TOPIK/GAYA MEMINTA):
    - 2–4 shot sinematik per adegan dengan "historical_illustration" / "ai_illustration" + atmosphere (dust/embers/rain/sunbeams), transisi dissolve/iris/page-turn, dan gerak kamera/layer halus.
 3. GAYA EDUKASI / EXPLAINER:
-   - Pacing terstruktur (2–5 shot), campuran foto nyata objek/tempat + diagram/infografik + kartu poin kunci beranimasi (textOverlays + shapes) yang muncul selaras shot/cue.
+   - Pacing terstruktur (2–5 shot), campuran foto nyata objek/tempat + diagram/infografik + kartu poin kunci beranimasi (textOverlays, plus shape hanya jika berfungsi sebagai backdrop/divider/callout).
 
-ATURAN PRESISI LAYOUT, UKURAN, KEYFRAME & PENCARIAN FOTO (WAJIB DIPATUHI):
-- ZONA AMAN LAYAR (${ratio}):
-  * Subtitle berada di zona bawah (yPct 74..96). DILARANG menaruh textOverlays atau shapes di yPct > 68!
-  * Kartu header/badge tanggal di atas: xPct 50 (atau 28..72), yPct 14..24, widthPct ${ratio === '9:16' ? '62..82' : '38..58'}.
+ATURAN PRESISI KOORDINAT SCREEN, UKURAN OBJEK, OVERLAP & SHAPE (WAJIB DIPATUHI):
+- DIMENSI KANVAS & MATEMATIKA PIKSEL (${ratio}):
+  * ${ratio === '9:16'
+    ? 'Kanvas potret 1080 × 1920 px: 1% lebar = 10.8 px, 1% tinggi = 19.2 px. Area subtitle bawah: yPct 74..96 (tinggi ~422 px). Area aman utama untuk konten non-subtitle: xPct 8..92, yPct 8..68.'
+    : 'Kanvas lanskap 1920 × 1080 px: 1% lebar = 19.2 px, 1% tinggi = 10.8 px. Area subtitle bawah: yPct 74..96 (tinggi ~238 px). Area aman utama untuk konten non-subtitle: xPct 6..94, yPct 8..68.'}
+  * DILARANG menaruh textOverlays, overlayObjects, atau shapes di area subtitle (yPct > 68)!
+  * Kartu header/badge tanggal di atas: xPct 50 (atau 28..72), yPct 12..22, widthPct ${ratio === '9:16' ? '62..82' : '38..58'}.
   * Kartu info tengah/lower-third aman: xPct 28..72, yPct 54..66.
-- UKURAN TEKS & BENTUK:
+- UKURAN TEKS & OVERLAY OBJECTS:
   * textOverlays.fontSize dirender 2× lebih besar pada kanvas 1080p! Pakai fontSize 18..24 untuk badge/info data dan 26..32 untuk headline utama. JANGAN gunakan fontSize >= 40!
-  * shapes pada ${ratio}: ${ratio === '9:16' ? 'untuk lingkaran (ellipse) bulat di kanvas potret 9:16, heightPct harus ≈ widthPct * 9 / 16 (mis. widthPct: 36, heightPct: 20)' : 'untuk lingkaran (ellipse) bulat di kanvas 16:9, heightPct harus ≈ widthPct * 16 / 9 (mis. widthPct: 18, heightPct: 32)'}. Untuk shape "line", pakai heightPct 0.8..1.8.
+  * Kotak perkiraan overlayObject (fitMode: "contain"): lebar ≈ 78% × scale, tinggi ≈ ${ratio === '9:16' ? '39% × scale' : '70% × scale'}. Jadi pada scale 0.44 di 9:16, objek berukuran ±34% × 17% layar (±370 × 330 px).
+- ATURAN TUMPANG TINDIH (ESTETIKA GAMBAR vs TEKS):
+  * Gambar/ilustrasi (overlayObjects) BOLEH sedikit tumpang tindih sudut/tepinya (overlap estetika ~15–22% untuk efek kolase majalah/dokumenter) dengan gambar lain selama fokus utama tetap terlihat.
+  * DILARANG KERAS gambar/ilustrasi atau shape apa pun bertumpuk/menutupi teks (textOverlays maupun area subtitle yPct > 68)! Pastikan jarak antar pusat teks dan gambar memberi ruang bersih sehingga semua tulisan 100% terbaca jelas.
+- ATURAN KETAT PEMBUATAN SHAPE (JANGAN ASAL BUAT):
+  * DILARANG membuat shape acak/dekoratif tanpa tujuan! Jika tidak ada fungsi visual yang jelas, WAJIB biarkan shapes: [].
+  * Setiap shape WAJIB mengisi "purpose" dengan salah satu dari 4 fungsi ini saja:
+    1) "photo_frame": bingkai belakang kartu foto/overlayObject — isi "pairWith" sesuai overlayObject.name dan pastikan widthPct/heightPct = ukuran objek + 4..6% padding, fillOpacity rendah/0.
+    2) "text_backdrop": panel belakang textOverlay agar kontras — isi "pairWith" sesuai teks terkait, ukuran lebih besar 4..6% dari teks.
+    3) "timeline_divider": garis pemisah/penunjuk kronologi ("line", heightPct 0.8..1.8).
+    4) "focus_callout": penanda sorotan bukti/lokasi penting ("ellipse"/"rectangle", fillOpacity 0..0.12, stroke tegas, ukuran pas dengan rasio kanvas: ${ratio === '9:16' ? 'lingkaran heightPct ≈ widthPct * 9 / 16' : 'lingkaran heightPct ≈ widthPct * 16 / 9'}).
 - SHOT LAYER, OBJEK MELAYANG DI DALAM SHOT (overlayObjects) & MOTION:
   * Setiap shot utama full-screen WAJIB layerRole: "background", fitMode: "cover" agar latar belakang memenuhi layar tanpa celah hitam.
-  * JANGAN hanya membuat 1 layer datar per shot! Di setiap adegan, WAJIB sertakan 1 hingga 3 "overlayObjects[]" (foto melayang / potret tokoh / bukti dokumen / artefak / peta) yang muncul tepat di atas background shot selaras dengan kata kunci narasi!
+  * Di setiap adegan, sertakan 1 hingga 3 "overlayObjects[]" (foto melayang / potret tokoh / bukti dokumen / artefak / peta) yang muncul tepat di atas background shot selaras dengan kata kunci narasi dan TIDAK bertumpuk dengan textOverlays/subtitle!
   * Aturan penempatan, ukuran & animasi overlayObjects[]:
     - Kaitkan via shotIndex (0-based) dan cueIndex (0-based frasa subtitle ke-berapa di adegan saat objek itu disebut narator) sehingga objek muncul tepat saat kata kuncinya diucapkan dan bertahan sampai akhir shot!
-    - Posisi aman: xPct 30..70 (variasikan posisi kiri/tengah/kanan antar objek mis. 36, 64, atau 50), yPct 26..56 (WAJIB di atas subtitle yPct > 68 dan di bawah header yPct < 22).
-    - Ukuran proporsional: scale 0.36..0.56 (jangan >= 0.8), rotationDeg halus -4..4 (mis. -2.5 atau 2.5 agar seperti kartu/foto dokumenter hidup).
+    - Posisi aman: xPct 28..72 (variasikan kiri/tengah/kanan antar objek mis. 34, 66, atau 50), yPct 28..56 (jauhi badge header yPct < 22 dan jauhi subtitle yPct > 68). Jika ada textOverlay di sisi kiri/atas, taruh overlayObject di sisi berlawanan!
+    - Ukuran proporsional: scale 0.36..0.54 (jangan >= 0.78), rotationDeg halus -4..4 (mis. -2.5 atau 2.5 agar seperti kartu/foto dokumenter hidup).
     - Transisi & gerak melayang WAJIB hidup: isi transitionIn (pilih bervariasi: "zoom-in" | "slide-up" | "slide-left" | "slide-right" | "wipe-left" | "fade", durationSec: 0.35), transitionOut ("fade" | "zoom-out" | "slide-down", durationSec: 0.26), motionPreset ("float" | "sway" | "ken-zoom-in"), DAN minimal 2 keyframes lokal (time mulai 0, mis. t=0 {y: y+3, scale: scale*0.86, opacity: 0.9} -> t=0.35 {y, scale, opacity: 1} -> t=2.2 {y: y-1.5, scale: scale*1.04, opacity: 1}).
     - searchKeywords pada overlayObjects[] WAJIB berbeda dan lebih spesifik daripada searchKeywords shot background-nya (mis. background adalah lokasi kejadian/suasana, overlayObjects adalah foto tokoh/dokumen/peta/benda yang dibahas narator).
   * Tiap background shot juga wajib mengisi motionPreset (ken-zoom-in | ken-zoom-out | pan-left | pan-right | pan-up | float) ATAU keyframes (x/y/scale/opacity) dengan >= 2 titik mulus. Untuk keyframes di dalam shot/overlayObject/textOverlay/shape, tulis waktu mulai dari 0 (detik awal kemunculan item itu) lalu 0.35 atau 2.2.
@@ -1859,16 +1917,16 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
     - layerRole ('background'), fitMode ('cover'),
     - cameraMovement, motionPreset, transitionIn, transitionOut,
     - keyframes (opsional, animasi gerak/zoom shot selaras narasi).
-  * overlayObjects[]: WAJIB berisi 1–3 foto/potret/dokumen/peta melayang per adegan yang muncul di dalam shot! Tiap item punya:
+  * overlayObjects[]: WAJIB berisi 1–3 foto/potret/dokumen/peta melayang per adegan yang muncul di dalam shot tanpa menutupi teks! Tiap item punya:
     - name, visualPrompt, searchKeywords (berbeda dari background shot!), visualType ('real_photo'|'evidence_photo'|'archival_photography'|'animated_map'|'data_infographic'),
     - shotIndex (0-based), cueIndex (0-based indeks frasa subtitle seadegan saat objek muncul),
-    - xPct (30..70), yPct (26..56), scale (0.36..0.56), rotationDeg (-4..4),
+    - xPct (28..72), yPct (28..56), scale (0.36..0.54), rotationDeg (-4..4),
     - motionPreset ('float'|'sway'|'ken-zoom-in'),
     - transitionIn ({mode:'zoom-in'|'slide-up'|'slide-left'|'slide-right'|'wipe-left'|'fade', durationSec:0.35}),
     - transitionOut ({mode:'fade'|'zoom-out'|'slide-down', durationSec:0.26}),
     - keyframes[] (>= 2 titik animasi mulai time: 0).
-  * textOverlays[]: kartu tanggal/fakta/angka di zona aman (yPct <= 66, fontSize 18..32), shotIndex (0-based), cueIndex (opsional), styling lengkap, & keyframes[] (mis. t=0 scale=0.82 opacity=0 -> t=0.3 scale=1 opacity=1).
-  * shapes[]: rectangle/ellipse/line penanda sorotan/timeline di zona aman (yPct <= 68), shotIndex (0-based), xPct/yPct/widthPct/heightPct, fillColor/fillOpacity/strokeColor/strokeWidth, & keyframes[].`,
+  * textOverlays[]: kartu tanggal/fakta/angka di zona aman (yPct <= 66, fontSize 18..32) yang terpisah dari overlayObjects, shotIndex (0-based), cueIndex (opsional), styling lengkap, & keyframes[] (mis. t=0 scale=0.82 opacity=0 -> t=0.3 scale=1 opacity=1).
+  * shapes[]: HANYA isi jika punya "purpose" valid ('photo_frame'|'text_backdrop'|'timeline_divider'|'focus_callout') + "pairWith" bila berpasangan, di zona aman (yPct <= 68), shotIndex (0-based), xPct/yPct/widthPct/heightPct, fillColor/fillOpacity/strokeColor/strokeWidth, & keyframes[]. Jika tidak ada fungsi jelas, kembalikan [].`,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
@@ -1985,8 +2043,11 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                       type: Type.OBJECT,
                       properties: {
                         name: { type: Type.STRING },
+                        purpose: { type: Type.STRING },
                         shape: { type: Type.STRING },
                         pairWith: { type: Type.STRING },
+                        targetLayerId: { type: Type.STRING },
+                        targetTextId: { type: Type.STRING },
                         xPct: { type: Type.NUMBER },
                         yPct: { type: Type.NUMBER },
                         widthPct: { type: Type.NUMBER },
@@ -2006,7 +2067,7 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                           items: keyframeSchema,
                         },
                       },
-                      required: ['shape'],
+                      required: ['shape', 'purpose'],
                     },
                   },
                   subtitleCues: {

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createCanvas, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
 import type { ComicProject, ComicScene } from '../src/shared/comicTypes.ts';
 import { isVideoSrc } from '../src/shared/layerMedia.ts';
 import { resolveFrameCamera } from '../src/shared/cameraFrame.ts';
@@ -15,6 +15,7 @@ import {
   drawSubtitleCanvas,
   getSubtitleDisplayDurationSec,
   hexToRgba,
+  layoutSubtitle,
   resolveVoiceoverStartSec,
   roundedRectPath,
 } from '../src/shared/subtitleLayout.ts';
@@ -39,6 +40,7 @@ import { RENDERS_DIR, resolveLocalAssetPath } from './storage.ts';
 
 export type VideoFormat = 'mp4' | 'webm';
 export type VideoQuality = 'standard' | 'hd' | 'preview';
+export type RenderSpeedMode = 'fast' | 'balanced' | 'quality';
 
 export type RenderStage =
   | 'queued'
@@ -62,6 +64,8 @@ export interface RenderJobStatus {
   error?: string;
   /** Rasio output yang dipakai (bisa berbeda dari rasio project). */
   outputAspectRatio?: string;
+  /** Mode kecepatan render yang dipakai. */
+  speedMode?: RenderSpeedMode;
   /** Perkiraan sisa waktu render dalam detik. */
   etaSec?: number;
   /** Durasi tiap tahap dalam milidetik. */
@@ -83,6 +87,8 @@ export interface RenderOptions {
   sceneIndex?: number;
   /** Sertakan audio saat render. Default true. */
   includeAudio?: boolean;
+  /** Mode kecepatan render: fast (18 fps + ultrafast), balanced (24 fps + superfast), quality (24 fps + fast). */
+  speedMode?: RenderSpeedMode;
 }
 
 const renderJobs = new Map<string, RenderJobStatus>();
@@ -121,44 +127,74 @@ function dataUriToBuffer(src: string): Buffer | null {
   }
 }
 
-// Cache for extracted video frames: key = `${localPath}::${seconds}`
-const videoFrameCache = new Map<string, Image>();
-
-async function extractVideoFrame(localPath: string, timeSec: number): Promise<Image | null> {
-  const q = Math.max(0, timeSec);
-  const key = `${localPath}::${q.toFixed(2)}`;
-  if (videoFrameCache.has(key)) return videoFrameCache.get(key) ?? null;
-  // batasi ukuran cache agar tidak memakan memori berlebihan
-  if (videoFrameCache.size > 64) {
-    const firstKey = videoFrameCache.keys().next().value;
-    if (firstKey) videoFrameCache.delete(firstKey);
-  }
-  const tmp = path.join(os.tmpdir(), `vframe-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
-  try {
-    execFileSync(
-      'ffmpeg',
-      ['-y', '-ss', q.toFixed(3), '-i', localPath, '-frames:v', '1', '-q:v', '2', tmp],
-      { stdio: 'ignore' }
-    );
-    if (fs.existsSync(tmp)) {
-      const img = await loadImage(tmp);
-      videoFrameCache.set(key, img);
-      try {
-        fs.unlinkSync(tmp);
-      } catch {
-        /* ignore */
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let idx = 0;
+  const n = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: n }, async () => {
+      while (true) {
+        const current = idx++;
+        if (current >= items.length) break;
+        await worker(items[current], current);
       }
-      return img;
-    }
-  } catch {
-    // ignore
-  }
+    })
+  );
+}
+
+/**
+ * Ekstrak seluruh frame video layer sekali di awal secara paralel agar loop frame tidak menjalankan
+ * `execFileSync('ffmpeg')` berulang 24 kali per detik.
+ */
+async function extractVideoFramesBatch(
+  localPath: string,
+  fps: number,
+  maxDurationSec: number,
+  targetW: number,
+  outDir: string
+): Promise<string[]> {
+  fs.mkdirSync(outDir, { recursive: true });
+  const pattern = path.join(outDir, 'frame_%06d.jpg');
+  const scaleExpr = `scale='min(${Math.max(320, targetW)},iw)':-2:flags=fast_bilinear`;
+  const args = [
+    '-y',
+    '-i',
+    localPath,
+    '-t',
+    Math.max(0.5, maxDurationSec).toFixed(2),
+    '-vf',
+    `fps=${fps},${scaleExpr}`,
+    '-q:v',
+    '3',
+    pattern,
+  ];
+  await new Promise<void>((resolve) => {
+    const proc = spawn('ffmpeg', args, { stdio: 'ignore' });
+    proc.on('error', () => resolve());
+    proc.on('close', () => resolve());
+  });
   try {
-    fs.unlinkSync(tmp);
+    return fs
+      .readdirSync(outDir)
+      .filter((f) => f.endsWith('.jpg'))
+      .sort()
+      .map((f) => path.join(outDir, f));
   } catch {
-    /* ignore */
+    return [];
   }
-  return null;
+}
+
+interface BakedLayerSurface {
+  surface: Canvas;
+  baseW: number;
+  baseH: number;
+  pad: number;
+  aspect: number;
+  bakedFilter: boolean;
 }
 
 export function getRenderJob(jobId: string): RenderJobStatus | null {
@@ -178,6 +214,10 @@ export function startVideoRenderJob(
     options.aspectRatio === '1:1'
       ? options.aspectRatio
       : project.aspectRatio;
+  const speedMode: RenderSpeedMode =
+    options.speedMode === 'fast' || options.speedMode === 'quality'
+      ? options.speedMode
+      : 'balanced';
   const safeTitle =
     project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') ||
     'komik';
@@ -194,11 +234,20 @@ export function startVideoRenderJob(
     message: 'Mempersiapkan aset visual dan audio...',
     filename,
     outputAspectRatio,
+    speedMode,
     startedAt: new Date().toISOString(),
   };
   renderJobs.set(jobId, job);
 
-  void executeRenderJob(job, project, format, quality, filename, outputAspectRatio, options);
+  void executeRenderJob(
+    job,
+    project,
+    format,
+    quality,
+    filename,
+    outputAspectRatio,
+    { ...options, speedMode }
+  );
   return job;
 }
 
@@ -224,11 +273,15 @@ async function executeRenderJob(
     job.message = label;
     log(`Tahap ${stage}: ${label}`);
   };
+
+  let videoTmpRoot: string | null = null;
+
   try {
     if (!project.scenes || project.scenes.length === 0) {
       throw new Error('Proyek tidak memiliki adegan untuk dirender.');
     }
 
+    const speedMode: RenderSpeedMode = options.speedMode ?? 'balanced';
     const isPortrait = outputAspectRatio === '9:16';
     const isSquare = outputAspectRatio === '1:1';
     const isPreview = quality === 'preview';
@@ -268,51 +321,16 @@ async function executeRenderJob(
             : isSquare
               ? 720
               : 720;
-    const fps = isPreview ? 12 : 24;
+    const fps = isPreview ? 12 : speedMode === 'fast' ? 18 : 24;
     const includeAudio = options.includeAudio !== false;
     job.outputAspectRatio = outputAspectRatio;
 
     job.status = 'rendering';
     job.stage = 'prepare';
     job.progress = 3;
-    job.message = 'Menyiapkan frame: memuat gambar layer dan audio...';
-    log(`Render ${job.id} · ${width}x${height} · ${format} · ${quality}`);
+    job.message = 'Menyiapkan frame: memuat gambar layer dan audio secara paralel...';
+    log(`Render ${job.id} · ${width}x${height} · ${fps}fps · ${format} · ${quality} · mode=${speedMode}`);
 
-    // Preload all unique images across all scene layers (videos are extracted per-frame)
-    const loadedImages = new Map<string, Image>();
-    for (const scene of project.scenes) {
-      for (const layer of scene.layers) {
-        if (!layer.visible || !layer.imageSrc || loadedImages.has(layer.imageSrc)) {
-          continue;
-        }
-        if (isVideoSrc(layer.imageSrc)) continue;
-        const source = resolveLocalAssetPath(layer.imageSrc) ?? dataUriToBuffer(layer.imageSrc);
-        if (source) {
-          try {
-            const img = await loadImage(source);
-            loadedImages.set(layer.imageSrc, img);
-          } catch {
-            // Skip unreadable asset gracefully
-          }
-        } else if (/^https?:\/\//i.test(layer.imageSrc)) {
-          try {
-            const imgRes = await fetch(layer.imageSrc, {
-              headers: { 'User-Agent': 'KronikStudio/1.0 (comic-studio)' },
-              signal: AbortSignal.timeout(15000),
-            });
-            if (imgRes.ok) {
-              const buf = Buffer.from(await imgRes.arrayBuffer());
-              const img = await loadImage(buf);
-              loadedImages.set(layer.imageSrc, img);
-            }
-          } catch {
-            // Skip unreachable remote asset gracefully
-          }
-        }
-      }
-    }
-
-    // Calculate continuous scene timeline
     const autoFit = project.audioSettings?.autoFitSceneDuration ?? true;
     const scenesToRender =
       typeof options.sceneIndex === 'number' &&
@@ -320,21 +338,103 @@ async function executeRenderJob(
       options.sceneIndex < project.scenes.length
         ? [project.scenes[options.sceneIndex]]
         : project.scenes;
+
+    // 1. Kumpulkan semua aset gambar & video unik pada scene yang dirender
+    const uniqueImageSrcs: string[] = [];
+    const seenImageSrcs = new Set<string>();
+    const videoLayerMaxDur = new Map<string, number>();
+
+    for (const scene of scenesToRender) {
+      const dur = getEffectiveSceneDuration(scene, autoFit);
+      for (const layer of scene.layers || []) {
+        if (!layer.visible || !layer.imageSrc) continue;
+        if (isVideoSrc(layer.imageSrc)) {
+          const localPath = resolveLocalAssetPath(layer.imageSrc);
+          if (localPath) {
+            videoLayerMaxDur.set(
+              localPath,
+              Math.max(videoLayerMaxDur.get(localPath) ?? 0, dur)
+            );
+          }
+          continue;
+        }
+        if (!seenImageSrcs.has(layer.imageSrc)) {
+          seenImageSrcs.add(layer.imageSrc);
+          uniqueImageSrcs.push(layer.imageSrc);
+        }
+      }
+    }
+
+    // 2. Muat semua gambar secara paralel (hingga 6 bersamaan)
+    const loadedImages = new Map<string, Image>();
+    await runWithConcurrency(uniqueImageSrcs, 6, async (imageSrc) => {
+      const source = resolveLocalAssetPath(imageSrc) ?? dataUriToBuffer(imageSrc);
+      if (source) {
+        try {
+          const img = await loadImage(source);
+          loadedImages.set(imageSrc, img);
+        } catch {
+          // Skip unreadable asset gracefully
+        }
+      } else if (/^https?:\/\//i.test(imageSrc)) {
+        try {
+          const imgRes = await fetch(imageSrc, {
+            headers: { 'User-Agent': 'KronikStudio/1.0 (comic-studio)' },
+            signal: AbortSignal.timeout(15000),
+          });
+          if (imgRes.ok) {
+            const buf = Buffer.from(await imgRes.arrayBuffer());
+            const img = await loadImage(buf);
+            loadedImages.set(imageSrc, img);
+          }
+        } catch {
+          // Skip unreachable remote asset gracefully
+        }
+      }
+    });
+
+    // 3. Jika ada video layer, ekstrak frame video sekali di awal secara batch (bukan per-frame sync)
+    const videoFramePaths = new Map<string, string[]>();
+    const videoFrameImageCache = new Map<string, Image>();
+    if (videoLayerMaxDur.size > 0) {
+      videoTmpRoot = path.join(os.tmpdir(), `kronik-vframes-${job.id}`);
+      const videoEntries = Array.from(videoLayerMaxDur.entries());
+      await runWithConcurrency(videoEntries, 2, async ([localPath, maxDur], idx = 0) => {
+        const subDir = path.join(videoTmpRoot!, `vid-${idx}-${Math.random().toString(36).slice(2, 6)}`);
+        const frames = await extractVideoFramesBatch(
+          localPath,
+          fps,
+          maxDur,
+          Math.round(width * 1.35),
+          subDir
+        );
+        if (frames.length > 0) {
+          videoFramePaths.set(localPath, frames);
+        }
+      });
+    }
+
+    // Calculate continuous scene timeline
     const timeline: Array<{
       scene: ComicScene;
       startSec: number;
       durationSec: number;
       particles: AtmosphereParticle[];
+      hasVideoInCam: boolean;
     }> = [];
 
     let cursorSec = 0;
     for (const scene of scenesToRender) {
       const dur = getEffectiveSceneDuration(scene, autoFit);
+      const hasVideoInCam = (scene.layers || []).some(
+        (l) => l.visible && isVideoSrc(l.imageSrc) && !isCameraIsolatedFloatingObject(l, scene)
+      );
       timeline.push({
         scene,
         startSec: cursorSec,
         durationSec: dur,
         particles: createAtmosphereParticles(scene.atmosphere),
+        hasVideoInCam,
       });
       cursorSec += dur;
     }
@@ -413,6 +513,10 @@ async function executeRenderJob(
 
     const ffArgs: string[] = [
       '-y',
+      '-threads',
+      '0',
+      '-thread_queue_size',
+      '64',
       '-f',
       'rawvideo',
       '-pix_fmt',
@@ -445,12 +549,12 @@ async function executeRenderJob(
         const fadeOut = Math.max(0, project.audioSettings?.bgmFadeOutSec ?? 2);
         const fadeOutStart = Math.max(0, totalDurationSec - fadeOut);
         filterParts.push(
-          `[${inputIdx}:a]atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${aud.volume.toFixed(3)},afade=t=in:st=0:d=${fadeIn.toFixed(2)},afade=t=out:st=${fadeOutStart.toFixed(2)}:d=${fadeOut.toFixed(2)}[${outLabel}]`
+          `[${inputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${aud.volume.toFixed(3)},afade=t=in:st=0:d=${fadeIn.toFixed(2)},afade=t=out:st=${fadeOutStart.toFixed(2)}:d=${fadeOut.toFixed(2)}[${outLabel}]`
         );
         bgmLabel = outLabel;
       } else {
         filterParts.push(
-          `[${inputIdx}:a]adelay=${aud.delayMs}|${aud.delayMs},volume=${aud.volume.toFixed(3)},apad=whole_dur=${totalDurationSec.toFixed(3)}[${outLabel}]`
+          `[${inputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=${aud.delayMs}|${aud.delayMs},volume=${aud.volume.toFixed(3)},apad=whole_dur=${totalDurationSec.toFixed(3)}[${outLabel}]`
         );
         voLabels.push(outLabel);
       }
@@ -461,6 +565,12 @@ async function executeRenderJob(
     const duckingRatio = Math.max(2, Math.min(20, project.audioSettings?.duckingRatio ?? 8));
     const duckingActive =
       duckingRequested && Boolean(bgmLabel) && voLabels.length > 0;
+
+    // Mode cepat memakai alimiter ringan agar audio tidak menunggu analisis loudnorm penuh di akhir encoding
+    const audioNormFilter =
+      speedMode === 'fast' || isPreview
+        ? 'alimiter=limit=0.95,aformat=sample_rates=48000:channel_layouts=stereo'
+        : 'loudnorm=I=-14:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo';
 
     if (duckingActive && bgmLabel) {
       // Narasi di-mix dulu, lalu dipakai sebagai sidechain untuk menurunkan BGM.
@@ -476,15 +586,15 @@ async function executeRenderJob(
         `[${bgmLabel}][vo_key]sidechaincompress=threshold=0.03:ratio=${duckingRatio.toFixed(1)}:attack=25:release=420[bgm_duck]`
       );
       filterParts.push(
-        `[vo_main][bgm_duck]amix=inputs=2:duration=longest:normalize=0,atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]`
+        `[vo_main][bgm_duck]amix=inputs=2:duration=longest:normalize=0,atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,${audioNormFilter}[aout]`
       );
     } else if (mixLabels.length === 1) {
       filterParts.push(
-        `${mixLabels[0]}atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]`
+        `${mixLabels[0]}atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,${audioNormFilter}[aout]`
       );
     } else if (mixLabels.length > 1) {
       filterParts.push(
-        `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:normalize=0,atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]`
+        `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:normalize=0,atrim=0:${totalDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,${audioNormFilter}[aout]`
       );
     }
 
@@ -496,29 +606,46 @@ async function executeRenderJob(
     }
 
     if (format === 'mp4') {
+      const x264Preset = isPreview
+        ? 'ultrafast'
+        : speedMode === 'fast'
+          ? 'ultrafast'
+          : speedMode === 'quality'
+            ? 'fast'
+            : 'superfast';
+      const x264Crf = isPreview
+        ? '24'
+        : quality === 'hd'
+          ? speedMode === 'fast'
+            ? '20'
+            : '19'
+          : speedMode === 'fast'
+            ? '23'
+            : '22';
       ffArgs.push(
         '-c:v',
         'libx264',
         '-preset',
-        'veryfast',
+        x264Preset,
         '-crf',
-        quality === 'hd' ? '19' : '22',
+        x264Crf,
         '-pix_fmt',
         'yuv420p',
         '-movflags',
         '+faststart'
       );
       if (mixLabels.length > 0) {
-        ffArgs.push('-c:a', 'aac', '-b:a', '192k');
+        ffArgs.push('-c:a', 'aac', '-b:a', speedMode === 'fast' ? '160k' : '192k');
       }
     } else {
+      const vp9CpuUsed = isPreview ? '8' : speedMode === 'fast' ? '8' : speedMode === 'quality' ? '4' : '6';
       ffArgs.push(
         '-c:v',
         'libvpx-vp9',
         '-deadline',
         'realtime',
         '-cpu-used',
-        '6',
+        vp9CpuUsed,
         '-crf',
         quality === 'hd' ? '26' : '31',
         '-b:v',
@@ -543,9 +670,19 @@ async function executeRenderJob(
     log(`Filter audio: ${filterParts.join(';') || '(tanpa filter)'}`);
     log(`FFmpeg: ffmpeg ${ffArgs.join(' ')}`);
 
+    let ffExited = false;
+    let stdinBroken = false;
+    ffProc.stdin.on('error', () => {
+      stdinBroken = true;
+    });
+
     const ffDonePromise = new Promise<void>((resolve, reject) => {
-      ffProc.on('error', (err) => reject(err));
+      ffProc.on('error', (err) => {
+        ffExited = true;
+        reject(err);
+      });
       ffProc.on('close', (code) => {
+        ffExited = true;
         if (code === 0) resolve();
         else {
           log(`FFmpeg stderr:\n${ffStderr.slice(-2000)}`);
@@ -554,14 +691,306 @@ async function executeRenderJob(
       });
     });
 
-    // Reset cache tiap job agar memori tidak bocor dan tidak pakai frame lama
-    videoFrameCache.clear();
+    // 4. Pre-bake permukaan layer offscreen (downscale 1x + color grading + drop shadow) & vignette cache
+    const shortEdge = Math.min(width, height);
+    const canvasRatio = width / height;
+    const shadowBlur = Math.max(8, Math.round(height * 0.022));
+    const shadowOffsetY = Math.max(3, Math.round(height * 0.009));
+    const floatingPad = Math.ceil(shadowBlur * 2 + shadowOffsetY + 4);
+
+    const bakedSurfaceCache = new Map<string, BakedLayerSurface>();
+    const vignetteCache = new Map<string, Canvas>();
+
+    const getColorGradingFilter = (scene: ComicScene): string | null => {
+      const cg = scene.colorGrading;
+      if (!cg) return null;
+      const b = cg.brightness ?? 1;
+      const c = cg.contrast ?? 1;
+      const s = cg.saturation ?? 1;
+      const t = cg.temperature ?? 0;
+      const ti = cg.tint ?? 0;
+      const hue = -t * 12 + ti * 8;
+      if (
+        Math.abs(b - 1) < 0.005 &&
+        Math.abs(c - 1) < 0.005 &&
+        Math.abs(s - 1) < 0.005 &&
+        Math.abs(hue) < 0.05
+      ) {
+        return null;
+      }
+      return `brightness(${b}) contrast(${c}) saturate(${s}) hue-rotate(${hue.toFixed(1)}deg)`;
+    };
+
+    const getOrBakeLayerSurface = (
+      scene: ComicScene,
+      layer: ComicScene['layers'][number],
+      img: Image
+    ): BakedLayerSurface => {
+      const imgRatio = img.width / img.height;
+      let baseW = width;
+      let baseH = height;
+      if (layer.fitMode === 'cover') {
+        if (imgRatio > canvasRatio) {
+          baseH = height;
+          baseW = height * imgRatio;
+        } else {
+          baseW = width;
+          baseH = width / imgRatio;
+        }
+        baseW = baseW * 1.3 + 2;
+        baseH = baseH * 1.3 + 2;
+      } else {
+        if (imgRatio > canvasRatio) {
+          baseW = width * 0.78;
+          baseH = baseW / imgRatio;
+        } else {
+          baseH = height * 0.78;
+          baseW = baseH * imgRatio;
+        }
+      }
+
+      const isFloatingObject =
+        layer.layerRole === 'object' ||
+        (layer.layerRole === undefined && layer.fitMode === 'contain');
+      const isolated = isCameraIsolatedFloatingObject(layer, scene);
+      const filterStr = isolated ? null : getColorGradingFilter(scene);
+
+      // Skala offscreen hingga ~1.3x agar tetap tajam saat zoom, tapi tidak lebih besar dari gambar asli
+      const desiredMult = img.width > baseW * 1.35 ? 1.25 : 1.0;
+      const scaleMult = Math.min(desiredMult, Math.max(1, img.width / Math.max(1, baseW)));
+      const pad = isFloatingObject ? floatingPad : 0;
+      const key = `${layer.imageSrc}|${layer.fitMode}|${Math.round(baseW)}x${Math.round(baseH)}|${scaleMult.toFixed(2)}|${filterStr || 'none'}|${pad}`;
+
+      const cached = bakedSurfaceCache.get(key);
+      if (cached) return cached;
+
+      const surfW = Math.max(2, Math.round((baseW + pad * 2) * scaleMult));
+      const surfH = Math.max(2, Math.round((baseH + pad * 2) * scaleMult));
+      const surf = createCanvas(surfW, surfH);
+      const sctx = surf.getContext('2d');
+      sctx.save();
+      sctx.scale(scaleMult, scaleMult);
+      if (filterStr) {
+        sctx.filter = filterStr;
+      }
+      if (isFloatingObject) {
+        sctx.shadowColor = 'rgba(2, 6, 23, 0.6)';
+        sctx.shadowBlur = shadowBlur;
+        sctx.shadowOffsetX = 0;
+        sctx.shadowOffsetY = shadowOffsetY;
+      }
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(img, pad, pad, baseW, baseH);
+      sctx.restore();
+
+      const entry: BakedLayerSurface = {
+        surface: surf,
+        baseW,
+        baseH,
+        pad,
+        aspect: imgRatio,
+        bakedFilter: Boolean(filterStr),
+      };
+      bakedSurfaceCache.set(key, entry);
+      return entry;
+    };
+
+    const getVignetteCanvas = (intensity: number): Canvas => {
+      const vigKey = intensity.toFixed(2);
+      const cached = vignetteCache.get(vigKey);
+      if (cached) return cached;
+      const vc = createCanvas(width, height);
+      const vctx = vc.getContext('2d');
+      const vig = vctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        shortEdge * 0.25,
+        width / 2,
+        height / 2,
+        Math.max(width, height) * 0.75
+      );
+      vig.addColorStop(0, 'rgba(12, 10, 9, 0)');
+      vig.addColorStop(1, `rgba(12, 10, 9, ${(intensity * 0.72).toFixed(2)})`);
+      vctx.fillStyle = vig;
+      vctx.fillRect(0, 0, width, height);
+      vignetteCache.set(vigKey, vc);
+      return vc;
+    };
+
+    for (const item of timeline) {
+      for (const layer of item.scene.layers || []) {
+        if (!layer.visible || isVideoSrc(layer.imageSrc)) continue;
+        const img = loadedImages.get(layer.imageSrc);
+        if (img) {
+          getOrBakeLayerSurface(item.scene, layer, img);
+        }
+      }
+      if (item.scene.vignetteIntensity > 0.02) {
+        getVignetteCanvas(item.scene.vignetteIntensity);
+      }
+    }
+
     startStage('frames', 'Menyiapkan frame: menggambar layer, keyframe, dan transisi...');
     const framesStartedAt = Date.now();
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
     const totalFrames = Math.max(1, Math.ceil(totalDurationSec * fps));
-    const shortEdge = Math.min(width, height);
+
+    // Cache subtitle canvas per word/cue agar teks tidak diukur & digambar ulang tiap frame
+    let cachedSubKey = '';
+    let cachedSubCanvas: Canvas | null = null;
+
+    const getVideoFrameImage = async (imageSrc: string, timeSec: number): Promise<Image | null> => {
+      const localPath = resolveLocalAssetPath(imageSrc);
+      if (!localPath) return null;
+      const paths = videoFramePaths.get(localPath);
+      if (!paths || paths.length === 0) return null;
+      const idx = Math.max(0, Math.min(paths.length - 1, Math.floor(Math.max(0, timeSec) * fps)));
+      const framePath = paths[idx];
+      const existing = videoFrameImageCache.get(framePath);
+      if (existing) return existing;
+      if (videoFrameImageCache.size > 48) {
+        const firstKey = videoFrameImageCache.keys().next().value;
+        if (firstKey) videoFrameImageCache.delete(firstKey);
+      }
+      try {
+        const img = await loadImage(framePath);
+        videoFrameImageCache.set(framePath, img);
+        return img;
+      } catch {
+        return null;
+      }
+    };
+
+    const measureTextForSub = (text: string, fontCss: string): number => {
+      ctx.font = fontCss;
+      return ctx.measureText(text).width;
+    };
+
+    const getStaticFrameSignature = (
+      item: (typeof timeline)[number],
+      localT: number
+    ): string | null => {
+      const { scene } = item;
+      if (scene.atmosphere !== 'none') return null;
+      if (
+        (scene.layers || []).some((l) => {
+          if (!l.visible || !isVideoSrc(l.imageSrc)) return false;
+          const vf = typeof l.visibleFromSec === 'number' ? l.visibleFromSec : 0;
+          const vt = typeof l.visibleToSec === 'number' ? l.visibleToSec : null;
+          return localT >= vf && (vt === null || localT <= vt);
+        })
+      ) {
+        return null;
+      }
+
+      const cam = resolveFrameCamera(evaluateCameraAtTime(scene, localT), width, height);
+      const parts: string[] = [
+        scene.id,
+        `${cam.zoom.toFixed(4)},${cam.panX.toFixed(3)},${cam.panY.toFixed(3)},${cam.tilt.toFixed(3)}`,
+      ];
+
+      for (const layer of scene.layers || []) {
+        if (!layer.visible) continue;
+        const vf = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
+        const vt = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
+        if (localT < vf || (vt !== null && localT > vt)) continue;
+        const tr = evaluateLayerAtTime(layer, scene, localT, item.durationSec);
+        const objTr = evaluateObjectTransitionAtTime({
+          timeSec: localT,
+          visibleFromSec: layer.visibleFromSec,
+          visibleToSec: layer.visibleToSec,
+          sceneDurationSec: item.durationSec,
+          transitionIn: layer.transitionIn,
+          transitionOut: layer.transitionOut,
+        });
+        parts.push(
+          `L:${layer.id}:${tr.xPct.toFixed(3)}:${tr.yPct.toFixed(3)}:${tr.scale.toFixed(4)}:${(tr.scaleX ?? 1).toFixed(4)}:${(tr.scaleY ?? 1).toFixed(4)}:${tr.rotationDeg.toFixed(3)}:${tr.opacity.toFixed(3)}:${objTr.opacity.toFixed(3)}:${objTr.scale.toFixed(4)}:${objTr.offsetXPct.toFixed(3)}:${objTr.offsetYPct.toFixed(3)}:${objTr.clipInset ? objTr.clipInset.join(',') : ''}`
+        );
+      }
+
+      for (const s of scene.shapes || []) {
+        const linked = resolveLinkedShapeFrame({
+          shape: s,
+          scene,
+          timeSec: localT,
+          sceneDurationSec: item.durationSec,
+          aspectRatio: width < height ? '9:16' : '16:9',
+        });
+        if (linked && !linked.inRange) continue;
+        const vf = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
+        const vt = typeof s.visibleToSec === 'number' ? s.visibleToSec : null;
+        if (!linked && (localT < vf || (vt !== null && localT > vt))) continue;
+        const shapeKfs = s.keyframes || [];
+        const shapeKf = !linked && shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, localT) : null;
+        const objTr = !linked
+          ? evaluateObjectTransitionAtTime({
+              timeSec: localT,
+              visibleFromSec: s.visibleFromSec,
+              visibleToSec: s.visibleToSec,
+              sceneDurationSec: item.durationSec,
+              transitionIn: s.transitionIn,
+              transitionOut: s.transitionOut,
+            })
+          : null;
+        const cx = linked ? linked.xPct : (shapeKf?.xPct ?? s.xPct) + objTr!.offsetXPct;
+        const cy = linked ? linked.yPct : (shapeKf?.yPct ?? s.yPct) + objTr!.offsetYPct;
+        const sc = linked ? linked.scale : (s.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr!.scale;
+        const rot = linked ? linked.rotationDeg : (s.rotationDeg || 0) + (shapeKf?.rotationDeg ?? 0);
+        const alpha = linked ? linked.opacity : (shapeKf?.opacity ?? 1) * objTr!.opacity;
+        parts.push(
+          `S:${s.id}:${cx.toFixed(3)}:${cy.toFixed(3)}:${sc.toFixed(4)}:${rot.toFixed(3)}:${alpha.toFixed(3)}`
+        );
+      }
+
+      const checkTextItem = (tag: string, t: any) => {
+        if (!t) return;
+        const vf = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
+        const vt = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
+        if (localT < vf || (vt !== null && localT > vt)) return;
+        const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
+        const objTr = evaluateObjectTransitionAtTime({
+          timeSec: localT,
+          visibleFromSec: t.visibleFromSec,
+          visibleToSec: t.visibleToSec,
+          sceneDurationSec: item.durationSec,
+          transitionIn: t.transitionIn,
+          transitionOut: t.transitionOut,
+        });
+        parts.push(
+          `${tag}:${kf ? `${kf.xPct.toFixed(3)},${kf.yPct.toFixed(3)},${kf.scale.toFixed(4)},${kf.rotationDeg.toFixed(3)},${kf.opacity.toFixed(3)}` : '0'}:${objTr.opacity.toFixed(3)},${objTr.scale.toFixed(4)},${objTr.offsetXPct.toFixed(3)},${objTr.offsetYPct.toFixed(3)},${objTr.clipInset ? objTr.clipInset.join(',') : ''}`
+        );
+      };
+
+      if (scene.titleCard?.enabled && !(scene.textOverlays || []).some((t: any) => t.id === '__title_card__')) {
+        checkTextItem('TC', scene.titleCard);
+      }
+      (scene.textOverlays || []).forEach((t: any, idx: number) => checkTextItem(`TO${idx}`, t));
+
+      const subDur = getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec);
+      const voStart = resolveVoiceoverStartSec(scene);
+      const subLayout = layoutSubtitle(
+        scene.subtitle,
+        { width, height },
+        measureTextForSub,
+        localT,
+        subDur,
+        scene.narrationText,
+        scene.audio?.wordTimings,
+        voStart
+      );
+      if (subLayout) {
+        const activeTokenStr = subLayout.lineTokens
+          ? subLayout.lineTokens.map((row) => row.map((tk) => (tk.isActive ? '1' : '0')).join('')).join('/')
+          : '';
+        parts.push(`SUB:${subLayout.lines.join('\n')}|${activeTokenStr}`);
+      } else {
+        parts.push('SUB:none');
+      }
+
+      return parts.join('|');
+    };
 
     const drawSceneFrame = async (
       item: (typeof timeline)[number],
@@ -570,45 +999,40 @@ async function executeRenderJob(
       drawOverlays = true
     ) => {
       const { scene, particles } = item;
+      const filterStr = getColorGradingFilter(scene);
       ctx.save();
       ctx.globalAlpha = globalAlpha;
 
-      // Color grading (matches the stage preview CSS filter)
-      const cg = scene.colorGrading ?? {
-        brightness: 1,
-        contrast: 1,
-        saturation: 1,
-        temperature: 0,
-        tint: 0,
-      };
-      ctx.filter = `brightness(${cg.brightness}) contrast(${cg.contrast}) saturate(${cg.saturation}) hue-rotate(${(
-        -cg.temperature * 12 + cg.tint * 8
-      ).toFixed(1)}deg)`;
+      // Hanya pasang filter canvas jika ada video layer di dalam kamera (gambar statis sudah pre-baked!)
+      if (filterStr && item.hasVideoInCam) {
+        ctx.filter = filterStr;
+      }
 
-      // Camera rig (matches the stage preview transform). Zoom dinaikkan bila
-      // perlu agar geseran kamera tidak membuka celah di tepi frame.
       const cam = resolveFrameCamera(evaluateCameraAtTime(scene, localT), width, height);
       ctx.translate(width / 2, height / 2);
       ctx.scale(cam.zoom, cam.zoom);
       ctx.rotate((cam.tilt * Math.PI) / 180);
       ctx.translate(-width / 2 + (cam.panX / 100) * width, -height / 2 + (cam.panY / 100) * height);
 
+      const layerAspectById = new Map<string, number>();
+
       const renderSingleLayer = async (layer: ComicScene['layers'][number]) => {
         if (!layer.visible) return;
         const visibleFrom = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
         const visibleTo = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
         if (localT < visibleFrom || (visibleTo !== null && localT > visibleTo)) return;
-        let img: Image | undefined;
+
+        let baked: BakedLayerSurface | null = null;
+        let videoImg: Image | null = null;
+
         if (isVideoSrc(layer.imageSrc)) {
-          const localPath = resolveLocalAssetPath(layer.imageSrc);
-          if (localPath) {
-            const frame = await extractVideoFrame(localPath, localT);
-            if (frame) img = frame;
-          }
+          videoImg = await getVideoFrameImage(layer.imageSrc, localT);
+          if (!videoImg) return;
         } else {
-          img = loadedImages.get(layer.imageSrc);
+          const img = loadedImages.get(layer.imageSrc);
+          if (!img) return;
+          baked = getOrBakeLayerSurface(scene, layer, img);
         }
-        if (!img) return;
 
         const tr = evaluateLayerAtTime(layer, scene, localT, item.durationSec);
         const objTr = evaluateObjectTransitionAtTime({
@@ -619,41 +1043,38 @@ async function executeRenderJob(
           transitionIn: layer.transitionIn,
           transitionOut: layer.transitionOut,
         });
-        const imgRatio = img.width / img.height;
-        layerAspectById.set(layer.id, imgRatio);
-        const canvasRatio = width / height;
 
         let drawW = width;
         let drawH = height;
-        if (layer.fitMode === 'cover') {
-          if (imgRatio > canvasRatio) {
-            drawH = height;
-            drawW = height * imgRatio;
-          } else {
-            drawW = width;
-            drawH = width / imgRatio;
-          }
-        } else {
-          // contain fit scaled cleanly
-          if (imgRatio > canvasRatio) {
-            drawW = width * 0.78;
-            drawH = drawW / imgRatio;
-          } else {
-            drawH = height * 0.78;
-            drawW = drawH * imgRatio;
-          }
-        }
+        let pad = 0;
 
-        // Perluasan cover tetap (sama dengan stage preview) supaya menggeser
-        // objek tidak mengubah ukurannya di hasil render.
-        if (layer.fitMode === 'cover') {
-          const overscan = 1.3;
-          drawW *= overscan;
-          drawH *= overscan;
-          // Sedikit bleed tambahan agar tidak ada celah subpiksel 1 px di tepi
-          // (terutama setelah transform kamera & rounding skia).
-          drawW += 2;
-          drawH += 2;
+        if (baked) {
+          drawW = baked.baseW;
+          drawH = baked.baseH;
+          pad = baked.pad;
+          layerAspectById.set(layer.id, baked.aspect);
+        } else if (videoImg) {
+          const imgRatio = videoImg.width / videoImg.height;
+          layerAspectById.set(layer.id, imgRatio);
+          if (layer.fitMode === 'cover') {
+            if (imgRatio > canvasRatio) {
+              drawH = height;
+              drawW = height * imgRatio;
+            } else {
+              drawW = width;
+              drawH = width / imgRatio;
+            }
+            drawW = drawW * 1.3 + 2;
+            drawH = drawH * 1.3 + 2;
+          } else {
+            if (imgRatio > canvasRatio) {
+              drawW = width * 0.78;
+              drawH = drawW / imgRatio;
+            } else {
+              drawH = height * 0.78;
+              drawW = drawH * imgRatio;
+            }
+          }
         }
 
         const finalScaleX = Math.max(0, tr.scale * objTr.scale * (tr.scaleX ?? 1));
@@ -681,26 +1102,41 @@ async function executeRenderJob(
           ctx.clip();
         }
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        const isFloatingObject =
-          layer.layerRole === 'object' ||
-          (layer.layerRole === undefined && layer.fitMode === 'contain');
-        if (isFloatingObject) {
-          ctx.shadowColor = 'rgba(2, 6, 23, 0.6)';
-          ctx.shadowBlur = Math.max(8, Math.round(height * 0.022));
-          ctx.shadowOffsetX = 0;
-          ctx.shadowOffsetY = Math.max(3, Math.round(height * 0.009));
+        ctx.imageSmoothingQuality = 'low';
+
+        if (baked) {
+          ctx.drawImage(
+            baked.surface,
+            -drawW / 2 - pad,
+            -drawH / 2 - pad,
+            drawW + pad * 2,
+            drawH + pad * 2
+          );
+        } else if (videoImg) {
+          const isFloatingObject =
+            layer.layerRole === 'object' ||
+            (layer.layerRole === undefined && layer.fitMode === 'contain');
+          if (isFloatingObject) {
+            ctx.shadowColor = 'rgba(2, 6, 23, 0.6)';
+            ctx.shadowBlur = shadowBlur;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = shadowOffsetY;
+          }
+          ctx.drawImage(videoImg, -drawW / 2, -drawH / 2, drawW, drawH);
         }
-        ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
 
         ctx.restore();
       };
 
-      const layerAspectById = new Map<string, number>();
       // Render background layers inside camera transform
-      for (const layer of scene.layers) {
+      for (const layer of scene.layers || []) {
         if (isCameraIsolatedFloatingObject(layer, scene)) continue;
         await renderSingleLayer(layer);
+      }
+
+      // Reset filter before drawing particles/vignette
+      if (filterStr && item.hasVideoInCam) {
+        ctx.filter = 'none';
       }
 
       // Atmospheric field (glow + particles) — same routine as the stage preview
@@ -713,31 +1149,16 @@ async function executeRenderJob(
         opacity: globalAlpha,
       });
 
-      // Radial vignette
+      // Radial vignette (pre-baked offscreen)
       if (scene.vignetteIntensity > 0.02) {
-        const vig = ctx.createRadialGradient(
-          width / 2,
-          height / 2,
-          shortEdge * 0.25,
-          width / 2,
-          height / 2,
-          Math.max(width, height) * 0.75
-        );
-        vig.addColorStop(0, 'rgba(12, 10, 9, 0)');
-        vig.addColorStop(
-          1,
-          `rgba(12, 10, 9, ${(scene.vignetteIntensity * 0.72).toFixed(2)})`
-        );
-        ctx.fillStyle = vig;
-        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(getVignetteCanvas(scene.vignetteIntensity), 0, 0);
       }
 
-      // Kembalikan transformasi kamera & filter warna sebelum menggambar objek melayang, shape, dan judul/subtitle,
-      // agar semuanya (sama seperti editor) selaras di koordinat kanvas panggung.
+      // Kembalikan transformasi kamera & filter warna sebelum menggambar objek melayang, shape, dan judul/subtitle
       ctx.restore();
 
       // Render camera-isolated floating object layers in stage coordinates
-      for (const layer of scene.layers) {
+      for (const layer of scene.layers || []) {
         if (!isCameraIsolatedFloatingObject(layer, scene)) continue;
         await renderSingleLayer(layer);
       }
@@ -905,18 +1326,52 @@ async function executeRenderJob(
           });
         });
 
-        // Subtitle — same layout as the editor preview
-        drawSubtitleCanvas(
-          ctx,
+        // Subtitle dengan cache overlay offscreen saat kata aktif / cue tidak berubah
+        const subDur = getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec);
+        const voStart = resolveVoiceoverStartSec(scene);
+        const subLayout = layoutSubtitle(
           scene.subtitle,
           { width, height },
-          globalAlpha,
+          measureTextForSub,
           localT,
-          getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec),
+          subDur,
           scene.narrationText,
           scene.audio?.wordTimings,
-          resolveVoiceoverStartSec(scene)
+          voStart
         );
+        if (subLayout) {
+          const activeTokenStr = subLayout.lineTokens
+            ? subLayout.lineTokens.map((row) => row.map((tk) => (tk.isActive ? '1' : '0')).join('')).join('/')
+            : '';
+          const subKey = `${scene.id}|${subLayout.lines.join('\n')}|${activeTokenStr}|${subLayout.boxWidth.toFixed(1)}|${subLayout.boxX.toFixed(1)}|${subLayout.boxY.toFixed(1)}`;
+          if (subKey !== cachedSubKey || !cachedSubCanvas) {
+            if (!cachedSubCanvas) {
+              cachedSubCanvas = createCanvas(width, height);
+            }
+            const subCtx = cachedSubCanvas.getContext('2d');
+            subCtx.clearRect(0, 0, width, height);
+            drawSubtitleCanvas(
+              subCtx,
+              scene.subtitle,
+              { width, height },
+              1,
+              localT,
+              subDur,
+              scene.narrationText,
+              scene.audio?.wordTimings,
+              voStart
+            );
+            cachedSubKey = subKey;
+          }
+          if (globalAlpha >= 0.999) {
+            ctx.drawImage(cachedSubCanvas, 0, 0);
+          } else {
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, Math.min(1, globalAlpha));
+            ctx.drawImage(cachedSubCanvas, 0, 0);
+            ctx.restore();
+          }
+        }
       }
     };
 
@@ -947,6 +1402,10 @@ async function executeRenderJob(
       ctx.restore();
     };
 
+    let lastStaticSig: string | null = null;
+    let lastStaticBuf: Buffer | null = null;
+    let reusedFrames = 0;
+
     for (let f = 0; f < totalFrames; f++) {
       if (cancelledJobs.has(job.id)) {
         throw new Error('Render dibatalkan.');
@@ -965,9 +1424,6 @@ async function executeRenderJob(
       const currentItem = timeline[activeIdx];
       const localT = Math.max(0, globalT - currentItem.startSec);
 
-      ctx.fillStyle = '#141210';
-      ctx.fillRect(0, 0, width, height);
-
       // Scene transition chosen per scene (applies when this scene begins)
       const transition = resolveSceneTransition(currentItem.scene.transition);
       const prevItem = activeIdx > 0 ? timeline[activeIdx - 1] : null;
@@ -978,41 +1434,74 @@ async function executeRenderJob(
             prevItem.durationSec
           )
         : 0;
-
-      if (
+      const inTransition = Boolean(
         prevItem &&
-        transition.mode !== 'none' &&
-        transitionDuration > 0 &&
-        localT < transitionDuration
-      ) {
-        const frame = computeTransitionFrame(
-          transition.mode,
-          Math.max(0, Math.min(1, localT / transitionDuration))
-        );
-        await drawTransitionFrame(prevItem, prevItem.durationSec, frame.outgoing, true);
-        await drawTransitionFrame(
-          currentItem,
-          localT,
-          frame.incoming,
-          true,
-          frame.irisRadiusRatio
-        );
+          transition.mode !== 'none' &&
+          transitionDuration > 0 &&
+          localT < transitionDuration
+      );
 
-        if (frame.veilOpacity > 0.001) {
-          ctx.save();
-          ctx.globalAlpha = frame.veilOpacity;
-          ctx.fillStyle = frame.veilColor;
-          ctx.fillRect(0, 0, width, height);
-          ctx.restore();
-        }
+      let rgba: Buffer | null = null;
+      const staticSig = !inTransition ? getStaticFrameSignature(currentItem, localT) : null;
+
+      if (staticSig && staticSig === lastStaticSig && lastStaticBuf) {
+        rgba = lastStaticBuf;
+        reusedFrames += 1;
       } else {
-        await drawSceneFrame(currentItem, localT, 1, true);
+        ctx.fillStyle = '#141210';
+        ctx.fillRect(0, 0, width, height);
+
+        if (inTransition && prevItem) {
+          const frame = computeTransitionFrame(
+            transition.mode,
+            Math.max(0, Math.min(1, localT / transitionDuration))
+          );
+          await drawTransitionFrame(prevItem, prevItem.durationSec, frame.outgoing, true);
+          await drawTransitionFrame(
+            currentItem,
+            localT,
+            frame.incoming,
+            true,
+            frame.irisRadiusRatio
+          );
+
+          if (frame.veilOpacity > 0.001) {
+            ctx.save();
+            ctx.globalAlpha = frame.veilOpacity;
+            ctx.fillStyle = frame.veilColor;
+            ctx.fillRect(0, 0, width, height);
+            ctx.restore();
+          }
+        } else {
+          await drawSceneFrame(currentItem, localT, 1, true);
+        }
+
+        rgba = (canvas as unknown as { data(): Buffer }).data();
+        if (staticSig) {
+          lastStaticSig = staticSig;
+          lastStaticBuf = rgba;
+        } else {
+          lastStaticSig = null;
+          lastStaticBuf = null;
+        }
       }
 
-      const rgba = Buffer.from(ctx.getImageData(0, 0, width, height).data.buffer);
+      if (ffExited || stdinBroken) {
+        break;
+      }
       const ok = ffProc.stdin.write(rgba);
-      if (!ok) {
-        await new Promise<void>((resolve) => ffProc.stdin.once('drain', resolve));
+      if (!ok && !ffExited && !stdinBroken) {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            ffProc.stdin.off('drain', done);
+            ffProc.stdin.off('error', done);
+            ffProc.off('close', done);
+            resolve();
+          };
+          ffProc.stdin.on('drain', done);
+          ffProc.stdin.on('error', done);
+          ffProc.on('close', done);
+        });
       }
 
       const pct = Math.min(92, Math.round(5 + (f / totalFrames) * 87));
@@ -1025,10 +1514,13 @@ async function executeRenderJob(
       }
     }
 
+    log(`Frame statis digunakan ulang (cache): ${reusedFrames}/${totalFrames}`);
     startStage('encoding', `Encoding: menyelesaikan ${format.toUpperCase()}...`);
     job.status = 'encoding';
     job.progress = 94;
-    ffProc.stdin.end();
+    if (!stdinBroken && !ffProc.stdin.destroyed) {
+      ffProc.stdin.end();
+    }
 
     await ffDonePromise;
 
@@ -1053,6 +1545,13 @@ async function executeRenderJob(
       log(`Error: ${job.error}`);
     }
   } finally {
+    if (videoTmpRoot) {
+      try {
+        fs.rmSync(videoTmpRoot, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup error
+      }
+    }
     timings[`${job.stage}Ms`] = Date.now() - stageStartedAt.value;
     job.timings = timings;
     job.etaSec = undefined;

@@ -21,6 +21,7 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  Newspaper,
   Play,
   Pause,
   SkipBack,
@@ -58,6 +59,7 @@ import type {
   SceneLayer,
   SceneMarker,
   SceneShapeOverlay,
+  SceneShapePurpose,
   SceneTextOverlay,
   SubtitleConfig,
   TitleConfig,
@@ -91,6 +93,7 @@ import {
   type PairingHint,
 } from './shared/sceneLayoutSolver';
 import { plainNarrationToProject, syncSceneFromWordTimings } from './shared/narrationHelpers';
+import { deriveNarrationSearchKeywords } from './shared/narrationKeywords';
 import {
   createBlankProject,
   createBlankScene,
@@ -4678,6 +4681,7 @@ export default function App() {
     aspectRatio: AspectRatioMode;
     provider: AiImageProviderId;
     freeImageProvider?: FreeImageProviderId;
+    includeNewsPhotos?: boolean;
     preferRealPhoto: boolean;
     strictMode?: 'ai' | 'free-stock';
     excludeSourceUrls?: string[];
@@ -4686,14 +4690,28 @@ export default function App() {
     const cleanPrompt = (opts.prompt || opts.keywords || opts.fallbackTitle || opts.narrationText || '').trim();
     const excludeList = opts.excludeSourceUrls;
 
-    const tryFreeSearch = async (queryText: string, kwText?: string, useExcludes = true): Promise<string> => {
-      if (!queryText && !kwText) return '';
+    // Pencarian foto wajib memakai kata kunci bersih dari narasi, BUKAN deskripsi gaya kamera atau judul generik
+    const searchKeywords = deriveNarrationSearchKeywords({
+      shotNarration: opts.narrationText,
+      aiSearchKeywords: opts.keywords,
+      sceneNarration: opts.narrationText,
+      topic: opts.fallbackTitle,
+    });
+
+    const tryFreeSearch = async (
+      queryText: string,
+      kwText?: string,
+      useExcludes = true,
+      providerOverride?: FreeImageProviderId
+    ): Promise<string> => {
+      const qClean = (queryText || kwText || '').trim();
+      if (!qClean) return '';
       const free = await searchFreeImageOnServer({
-        query: queryText || kwText || '',
-        keywords: kwText,
+        query: qClean,
+        keywords: kwText || qClean,
         projectId: opts.projectId,
         sceneId: opts.sceneId,
-        provider: opts.freeImageProvider,
+        provider: providerOverride ?? opts.freeImageProvider,
         excludeUrls: useExcludes ? excludeList : undefined,
         aspectRatio: opts.aspectRatio,
       });
@@ -4701,6 +4719,35 @@ export default function App() {
         excludeList.push(free.sourceUrl);
       }
       return free?.imageUrl || '';
+    };
+
+    const tryNewsAndFreeSearch = async (): Promise<string> => {
+      if (!searchKeywords) return '';
+      const selectedProv = opts.freeImageProvider || 'auto';
+      // Jika pengguna menyalakan opsi berita pada mode Auto, coba foto berita terkini dulu sesuai kata kunci narasi
+      if (opts.includeNewsPhotos && selectedProv === 'auto') {
+        try {
+          const newsUrl = await tryFreeSearch(searchKeywords, searchKeywords, true, 'news-auto');
+          if (newsUrl) return newsUrl;
+        } catch {
+          // Lanjut ke sumber foto gratis (Wikipedia/Openverse/NASA/dll.)
+        }
+      }
+      try {
+        const url = await tryFreeSearch(searchKeywords, searchKeywords, true, selectedProv);
+        if (url) return url;
+      } catch {
+        // Jika sumber khusus berita tidak menemukan artikel relevan, izinkan cadangan foto gratis lain jika bukan strict
+        if (selectedProv.startsWith('news-')) {
+          try {
+            const fallbackFreeUrl = await tryFreeSearch(searchKeywords, searchKeywords, true, 'auto');
+            if (fallbackFreeUrl) return fallbackFreeUrl;
+          } catch {
+            // Lanjut ke ilustrasi AI
+          }
+        }
+      }
+      return '';
     };
 
     const tryAiGen = async (): Promise<string> => {
@@ -4724,56 +4771,37 @@ export default function App() {
           : opts.preferRealPhoto;
 
     if (preferPhoto) {
-      try {
-        const url = await tryFreeSearch(cleanPrompt, opts.keywords, true);
-        if (url) return { imageUrl: url, usedFallback: false };
-      } catch {
-        // Coba judul lebih luas atau cadangan AI
-      }
-      if (opts.fallbackTitle && opts.fallbackTitle.trim() && opts.fallbackTitle.trim() !== cleanPrompt) {
+      const photoUrl = await tryNewsAndFreeSearch();
+      if (photoUrl) return { imageUrl: photoUrl, usedFallback: false };
+
+      if (opts.strictMode !== 'free-stock') {
         try {
-          const url = await tryFreeSearch(opts.fallbackTitle.trim(), opts.keywords, true);
-          if (url) return { imageUrl: url, usedFallback: false };
+          const url = await tryAiGen();
+          if (url) return { imageUrl: url, usedFallback: true };
         } catch {
-          // Lanjut ke AI
+          // AI gagal; coba pencarian ulang tanpa daftar eksklusi hanya jika masih memakai kata kunci narasi spesifik
         }
       }
-      try {
-        const url = await tryAiGen();
-        if (url) return { imageUrl: url, usedFallback: true };
-      } catch {
-        // Coba pencarian ulang tanpa daftar eksklusi sebagai langkah terakhir
-      }
-      try {
-        const url = await tryFreeSearch(opts.keywords || opts.fallbackTitle || cleanPrompt, undefined, false);
-        if (url) return { imageUrl: url, usedFallback: true };
-      } catch {
-        // Tidak tersedia
+      if (searchKeywords && searchKeywords.split(/\s+/).length >= 2) {
+        try {
+          const url = await tryFreeSearch(searchKeywords, searchKeywords, false);
+          if (url) return { imageUrl: url, usedFallback: true };
+        } catch {
+          // Tidak tersedia
+        }
       }
       return { imageUrl: '', usedFallback: false };
     }
 
-    // Preferensi ilustrasi AI -> cadangan foto nyata gratis jika gagal/limit
+    // Preferensi ilustrasi AI -> cadangan foto berita/nyata berbasis kata kunci narasi jika gagal/limit
     try {
       const url = await tryAiGen();
       if (url) return { imageUrl: url, usedFallback: false };
     } catch {
-      // Lanjut ke pencarian foto nyata gratis
+      // Lanjut ke pencarian foto nyata gratis berbasis kata kunci narasi
     }
-    try {
-      const url = await tryFreeSearch(cleanPrompt, opts.keywords, true);
-      if (url) return { imageUrl: url, usedFallback: true };
-    } catch {
-      // Coba judul lebih luas
-    }
-    if (opts.fallbackTitle && opts.fallbackTitle.trim()) {
-      try {
-        const url = await tryFreeSearch(opts.fallbackTitle.trim(), undefined, false);
-        if (url) return { imageUrl: url, usedFallback: true };
-      } catch {
-        // Tidak tersedia
-      }
-    }
+    const backupPhotoUrl = await tryNewsAndFreeSearch();
+    if (backupPhotoUrl) return { imageUrl: backupPhotoUrl, usedFallback: true };
     return { imageUrl: '', usedFallback: false };
   };
 
@@ -4807,11 +4835,23 @@ export default function App() {
               targetLayer.name.startsWith(`Shot ${sh.label}`)
           )
         : undefined);
+    const cueTextForLayer =
+      targetLayer?.cueId
+        ? targetScene.subtitle?.cues?.find((c) => c.id === targetLayer.cueId)?.text
+        : undefined;
+    const narrationSlice =
+      cueTextForLayer || matchedShot?.narration || targetScene.narrationText || targetScene.title;
     const promptSubject =
+      targetLayer?.visualDescription ||
       matchedShot?.visualDescription ||
-      matchedShot?.narration ||
-      targetScene.narrationText ||
-      targetScene.title;
+      narrationSlice;
+    const derivedKeywords = deriveNarrationSearchKeywords({
+      shotNarration: matchedShot?.narration,
+      cueText: cueTextForLayer,
+      aiSearchKeywords: targetLayer?.searchKeywords || matchedShot?.searchKeywords,
+      sceneNarration: targetScene.narrationText,
+      topic: projNow.title,
+    });
     const targetDisplayName =
       targetLayer?.name ||
       (matchedShot ? `Shot ${matchedShot.label}` : targetScene.title);
@@ -4826,16 +4866,16 @@ export default function App() {
       const { imageUrl } = await resolveVisualWithCascade({
         projectId: projNow.id,
         sceneId: targetScene.id,
-        narrationText: targetScene.narrationText,
+        narrationText: narrationSlice,
         prompt: promptSubject,
-        keywords: matchedShot?.searchKeywords,
+        keywords: derivedKeywords,
         stylePrompt: projNow.comicStylePrompt,
         aspectRatio: projNow.aspectRatio,
         provider: projNow.aiImageProvider,
         freeImageProvider: projNow.freeImageProvider,
         preferRealPhoto: mode === 'free-stock',
         strictMode: mode,
-        fallbackTitle: targetScene.title,
+        fallbackTitle: projNow.title,
       });
       if (!imageUrl) throw new Error('Tidak memperoleh gambar atau foto yang sesuai.');
       updateActiveProject((proj) => ({
@@ -5090,6 +5130,17 @@ export default function App() {
                   (l.shotId && sh.id === l.shotId) ||
                   l.name.startsWith(`Shot ${sh.label}`)
               );
+          const cueText = l.cueId
+            ? (sc.subtitle?.cues || []).find((c) => c.id === l.cueId)?.text
+            : undefined;
+          const narrationSlice = cueText || matchedShot?.narration || sc.narrationText || sc.title;
+          const derivedKw = deriveNarrationSearchKeywords({
+            shotNarration: matchedShot?.narration,
+            cueText,
+            aiSearchKeywords: l.searchKeywords || matchedShot?.searchKeywords,
+            sceneNarration: sc.narrationText,
+            topic: projNow.title,
+          });
           tasks.push({
             sceneId: sc.id,
             sceneTitle: sc.title,
@@ -5097,11 +5148,9 @@ export default function App() {
             prompt:
               l.visualDescription ||
               matchedShot?.visualDescription ||
-              matchedShot?.narration ||
-              sc.narrationText ||
-              sc.title,
-            keywords: l.searchKeywords || matchedShot?.searchKeywords,
-            narration: sc.narrationText,
+              narrationSlice,
+            keywords: derivedKw,
+            narration: narrationSlice,
             visualType: l.visualType || matchedShot?.visualType,
           });
         }
@@ -6759,6 +6808,13 @@ export default function App() {
                     ],
             }),
             shotId,
+            ...(cleanKeywords ? { searchKeywords: cleanKeywords } : {}),
+            ...(typeof rawShot?.visualType === 'string' && rawShot.visualType.trim()
+              ? { visualType: rawShot.visualType.trim() }
+              : {}),
+            ...(String(rawShot?.visualPrompt || '').trim()
+              ? { visualDescription: String(rawShot.visualPrompt).trim() }
+              : {}),
           });
           if (cursor > 0.05 && cursor < sc.durationSec - 0.05) {
             markers.push({
@@ -6988,12 +7044,42 @@ export default function App() {
         sc.textOverlays = [...(sc.textOverlays || []), ...aiTexts];
       }
 
-      // Materialisasi shapes[] kreatif dengan kompensasi aspek, zona aman subtitle, & keyframe berjangkar
+      // Materialisasi shapes[] yang memiliki tujuan jelas (hindari shape hiasan acak)
       const pairingHints: PairingHint[] = [];
+      const validShapePurposes = new Set<SceneShapePurpose>([
+        'photo_frame',
+        'text_backdrop',
+        'timeline_divider',
+        'focus_callout',
+      ]);
       if (Array.isArray(s.shapes) && s.shapes.length > 0) {
         const sceneCues = sc.subtitle?.cues || [];
         const scenePlans = sc.shots || [];
-        const aiShapes: SceneShapeOverlay[] = s.shapes.map((sh: any, si: number) => {
+        const aiShapes: SceneShapeOverlay[] = [];
+        s.shapes.forEach((sh: any, si: number) => {
+          const rawPurpose = typeof sh?.purpose === 'string' ? sh.purpose.trim() : '';
+          const validPurpose: SceneShapePurpose | undefined = validShapePurposes.has(
+            rawPurpose as SceneShapePurpose
+          )
+            ? (rawPurpose as SceneShapePurpose)
+            : undefined;
+          const pairWithName = typeof sh?.pairWith === 'string' ? sh.pairWith.trim() : '';
+          const targetLayerId = typeof sh?.targetLayerId === 'string' ? sh.targetLayerId.trim() : '';
+          const targetTextId = typeof sh?.targetTextId === 'string' ? sh.targetTextId.trim() : '';
+          const shapeKind =
+            sh?.shape === 'ellipse' || sh?.shape === 'triangle' || sh?.shape === 'line'
+              ? sh.shape
+              : 'rectangle';
+          const shapeName = typeof sh?.name === 'string' ? sh.name.trim() : '';
+          const hasFunctionalIntent =
+            Boolean(validPurpose) ||
+            Boolean(pairWithName || targetLayerId || targetTextId) ||
+            shapeKind === 'line' ||
+            /(border|bingkai|frame|panel|backdrop|scrim|timeline|divider|garis|sorot|highlight|callout|fokus)/i.test(
+              shapeName.toLowerCase()
+            );
+          if (!hasFunctionalIntent) return;
+
           const cueTarget = typeof sh?.cueIndex === 'number' ? sceneCues[sh.cueIndex] : undefined;
           const shotTarget = typeof sh?.shotIndex === 'number' ? scenePlans[sh.shotIndex] : undefined;
           const rawFromSec =
@@ -7006,10 +7092,6 @@ export default function App() {
               ? sh.visibleToSec
               : cueTarget?.end ?? (shotTarget ? (shotTarget.endSec >= sc.durationSec - 0.02 ? null : shotTarget.endSec) : null);
 
-          const shapeKind =
-            sh?.shape === 'ellipse' || sh?.shape === 'triangle' || sh?.shape === 'line'
-              ? sh.shape
-              : 'rectangle';
           const geom = sanitizeShapeGeometry({
             shape: shapeKind,
             xPct: sh?.xPct,
@@ -7047,9 +7129,6 @@ export default function App() {
                   style: 'pop',
                 });
 
-          const pairWithName = typeof sh?.pairWith === 'string' ? sh.pairWith.trim() : '';
-          const targetLayerId = typeof sh?.targetLayerId === 'string' ? sh.targetLayerId.trim() : '';
-          const targetTextId = typeof sh?.targetTextId === 'string' ? sh.targetTextId.trim() : '';
           if (pairWithName || targetLayerId || targetTextId) {
             pairingHints.push({
               shapeId,
@@ -7059,9 +7138,14 @@ export default function App() {
             });
           }
 
-          return {
+          aiShapes.push({
             id: shapeId,
-            name: typeof sh?.name === 'string' && sh.name.trim() ? sh.name.trim() : 'Penanda Visual',
+            name: shapeName || 'Penanda Visual',
+            ...(validPurpose
+              ? { purpose: validPurpose }
+              : shapeKind === 'line'
+                ? { purpose: 'timeline_divider' as SceneShapePurpose }
+                : {}),
             shape: shapeKind,
             xPct: geom.xPct,
             yPct: geom.yPct,
@@ -7084,7 +7168,7 @@ export default function App() {
             transitionIn: { mode: 'fade', durationSec: 0.2 },
             transitionOut: { mode: 'fade', durationSec: 0.2 },
             keyframes: finalKfs,
-          };
+          });
         });
         sc.shapes = [...(sc.shapes || []), ...aiShapes];
       }
@@ -7389,12 +7473,45 @@ export default function App() {
             synced.subtitle?.titleTag?.trim() ||
             `ADEGAN ${String(sIdx + 1).padStart(2, '0')} · ${(synced.yearLocation || 'KRONIK').toUpperCase()}`,
         };
+        // Setelah narasi dipecah menjadi cue & shot, kunci kata kunci pencarian foto langsung dari pecahan narasi masing-masing
+        const cueTextById = new Map((synced.subtitle.cues || []).map((c) => [c.id, c.text]));
+        if (Array.isArray(synced.shots)) {
+          synced.shots = synced.shots.map((sh) => {
+            const shotCueText = (sh.cueIds || [])
+              .map((cid) => cueTextById.get(cid))
+              .filter(Boolean)
+              .join(' ');
+            const kw = deriveNarrationSearchKeywords({
+              shotNarration: sh.narration,
+              cueText: shotCueText,
+              aiSearchKeywords: sh.searchKeywords,
+              sceneNarration: synced.narrationText,
+              topic: config.topic,
+            });
+            return { ...sh, searchKeywords: kw || sh.searchKeywords };
+          });
+        }
+        const syncedShotById = new Map((synced.shots || []).map((sh) => [sh.id, sh]));
+        synced.layers = synced.layers.map((l) => {
+          if (!isShotPlaceholderSrc(l.imageSrc)) return l;
+          const relCue = l.cueId ? cueTextById.get(l.cueId) : undefined;
+          const relShot = l.shotId ? syncedShotById.get(l.shotId) : undefined;
+          const kw = deriveNarrationSearchKeywords({
+            shotNarration: relShot?.narration,
+            cueText: relCue,
+            aiSearchKeywords: l.searchKeywords || relShot?.searchKeywords,
+            sceneNarration: synced.narrationText,
+            topic: config.topic,
+          });
+          return kw ? { ...l, searchKeywords: kw } : l;
+        });
+
         working.scenes[sIdx] = synced;
         totalCues += synced.subtitle.cues?.length ?? 0;
         updateQuickStage('subtitle', {
           percent: Math.round(((sIdx + 1) / totalScenesForSync) * 100),
           progressLabel: `${sIdx + 1}/${totalScenesForSync} adegan`,
-          activity: `Menyinkronkan subtitle & keyframe adegan ${sIdx + 1}/${totalScenesForSync} (${synced.subtitle.cues?.length ?? 0} cue)...`,
+          activity: `Memecah subtitle & mengekstrak kata kunci visual adegan ${sIdx + 1}/${totalScenesForSync} (${synced.subtitle.cues?.length ?? 0} cue)...`,
         });
         await new Promise((resolve) => setTimeout(resolve, 40));
       }
@@ -7403,37 +7520,51 @@ export default function App() {
         percent: 100,
         progressLabel: `${totalCues} cue`,
         activity: undefined,
-        detail: `${totalCues} pecahan subtitle & timing shot tersinkron ke audio.`,
+        detail: `${totalCues} pecahan narasi & kata kunci visual per shot tersinkron.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 4: Visual & Animasi — isi foto/ilustrasi AI & keyframe mengikuti timing shot yang sudah pasti
+      // Tahap 4: Visual & Animasi — isi foto/berita/ilustrasi AI & keyframe berdasarkan kata kunci pecahan narasi
       currentStageId = 'animation';
       type QuickVisualTask = {
         sceneIdx: number;
         layerId: string | null;
         prompt: string;
-        keywords?: string;
+        narrationSlice: string;
+        keywords: string;
         visualType?: string;
         label: string;
       };
       const visualTasks: QuickVisualTask[] = [];
       working.scenes.forEach((sc, si) => {
         const draftSc = draft.scenes[si] ?? {};
+        const cueTextById = new Map((sc.subtitle?.cues || []).map((c) => [c.id, c.text]));
         const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
         if (phLayers.length > 0) {
           phLayers.forEach((ph, pi) => {
             const isFloatingObj = ph.layerRole === 'object' || ph.id.startsWith('layer-obj-');
             const shot = isFloatingObj
-              ? (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id)
+              ? (sc.shots || []).find(
+                  (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
+                )
               : (sc.shots || []).find(
                   (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
                 );
+            const cueText = ph.cueId ? cueTextById.get(ph.cueId) : undefined;
+            const narrationSlice = cueText || shot?.narration || sc.narrationText || sc.title;
+            const derivedKeywords = deriveNarrationSearchKeywords({
+              shotNarration: shot?.narration,
+              cueText,
+              aiSearchKeywords: ph.searchKeywords || shot?.searchKeywords,
+              sceneNarration: sc.narrationText,
+              topic: config.topic,
+            });
             visualTasks.push({
               sceneIdx: si,
               layerId: ph.id,
-              prompt: ph.visualDescription || shot?.visualDescription || draftSc.visualPrompt || sc.narrationText,
-              keywords: ph.searchKeywords || shot?.searchKeywords,
+              prompt: ph.visualDescription || shot?.visualDescription || draftSc.visualPrompt || narrationSlice,
+              narrationSlice,
+              keywords: derivedKeywords,
               visualType: ph.visualType || shot?.visualType,
               label: isFloatingObj
                 ? `Adegan ${si + 1}/${working.scenes.length} · ${ph.name || `Objek ${pi + 1}`}`
@@ -7441,22 +7572,34 @@ export default function App() {
             });
           });
         } else {
+          const derivedKeywords = deriveNarrationSearchKeywords({
+            shotNarration: sc.narrationText,
+            sceneNarration: sc.narrationText,
+            topic: config.topic,
+          });
           visualTasks.push({
             sceneIdx: si,
             layerId: null,
             prompt: draftSc.visualPrompt || sc.narrationText,
+            narrationSlice: sc.narrationText || sc.title,
+            keywords: derivedKeywords,
             label: `Adegan ${si + 1}/${working.scenes.length}`,
           });
         }
       });
 
       const visualTotal = Math.max(1, visualTasks.length);
+      const usingNewsMode =
+        Boolean(config.includeNewsPhotos) ||
+        Boolean(working.freeImageProvider?.startsWith('news-'));
       updateQuickStage('animation', {
         status: 'running',
         percent: 5,
         progressLabel: `0/${visualTotal} visual`,
-        activity: `Menyiapkan ${visualTotal} slot visual & animasi keyframe...`,
-        detail: 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai timing shot...',
+        activity: `Menyiapkan ${visualTotal} slot visual sesuai kata kunci pecahan narasi...`,
+        detail: usingNewsMode
+          ? 'Mencari foto berita & arsip sesuai kata kunci pecahan narasi...'
+          : 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai kata kunci narasi...',
       });
 
       let visualOk = 0;
@@ -7472,23 +7615,30 @@ export default function App() {
         updateQuickStage('animation', {
           percent: Math.max(6, Math.round(((ti + 0.25) / visualTotal) * 100)),
           progressLabel: `${ti + 1}/${visualTotal} visual`,
-          activity: `${task.label}: ${useRealPhoto ? 'Mencari foto nyata (Wikipedia/Wikimedia/Openverse)...' : 'Membuat ilustrasi AI...'}`,
-          detail: `${task.label} (${useRealPhoto ? 'Mencari foto nyata' : 'Membuat ilustrasi AI'})...`,
+          activity: `${task.label}: ${
+            useRealPhoto
+              ? usingNewsMode
+                ? `Mencari foto berita & arsip ("${task.keywords}")...`
+                : `Mencari foto nyata ("${task.keywords}")...`
+              : 'Membuat ilustrasi AI...'
+          }`,
+          detail: `${task.label} (${useRealPhoto ? `Kata kunci: ${task.keywords}` : 'Ilustrasi AI'})...`,
         });
 
         const { imageUrl: imgUrl, usedFallback } = await resolveVisualWithCascade({
           projectId: working.id,
           sceneId: sc.id,
-          narrationText: sc.narrationText,
+          narrationText: task.narrationSlice,
           prompt: task.prompt,
           keywords: task.keywords,
           stylePrompt: working.comicStylePrompt,
           aspectRatio: working.aspectRatio,
           provider: working.aiImageProvider,
           freeImageProvider: working.freeImageProvider,
+          includeNewsPhotos: config.includeNewsPhotos,
           preferRealPhoto: useRealPhoto,
           excludeSourceUrls,
-          fallbackTitle: sc.title,
+          fallbackTitle: config.topic,
         });
 
         if (imgUrl) {
@@ -7697,13 +7847,21 @@ export default function App() {
         const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
         if (phLayers.length > 0) {
           for (const ph of phLayers) {
-            const isFloatingObj = ph.layerRole === 'object' || ph.id.startsWith('layer-obj-');
-            const shot = isFloatingObj
-              ? (sc.shots || []).find((sh) => sh.placeholderLayerId === ph.id)
-              : (sc.shots || []).find(
-                  (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
-                );
-            const prompt = ph.visualDescription || shot?.visualDescription || sc.narrationText;
+            const shot = (sc.shots || []).find(
+              (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
+            );
+            const cueText = ph.cueId
+              ? (sc.subtitle?.cues || []).find((c) => c.id === ph.cueId)?.text
+              : undefined;
+            const narrationSlice = cueText || shot?.narration || sc.narrationText;
+            const prompt = ph.visualDescription || shot?.visualDescription || narrationSlice;
+            const derivedKw = deriveNarrationSearchKeywords({
+              shotNarration: shot?.narration,
+              cueText,
+              aiSearchKeywords: ph.searchKeywords || shot?.searchKeywords,
+              sceneNarration: sc.narrationText,
+              topic: working.title,
+            });
             const useRealPhoto = prefersRealPhotoForVisual({
               visualType: ph.visualType || shot?.visualType,
               projectStyle: working.comicStylePrompt,
@@ -7711,16 +7869,17 @@ export default function App() {
             const { imageUrl: imgUrl } = await resolveVisualWithCascade({
               projectId: working.id,
               sceneId: sc.id,
-              narrationText: sc.narrationText,
+              narrationText: narrationSlice,
               prompt,
-              keywords: ph.searchKeywords || shot?.searchKeywords,
+              keywords: derivedKw,
               stylePrompt: working.comicStylePrompt,
               aspectRatio: working.aspectRatio,
               provider: working.aiImageProvider,
               freeImageProvider: working.freeImageProvider,
+              includeNewsPhotos: true,
               preferRealPhoto: useRealPhoto,
               excludeSourceUrls,
-              fallbackTitle: sc.title,
+              fallbackTitle: working.title,
             });
             if (imgUrl) {
               repairedVisual += 1;
@@ -7741,18 +7900,25 @@ export default function App() {
             }
           }
         } else if (!sc.layers.some((l) => l.visible && Boolean(l.imageSrc) && !isShotPlaceholderSrc(l.imageSrc))) {
+          const derivedKw = deriveNarrationSearchKeywords({
+            shotNarration: sc.narrationText,
+            sceneNarration: sc.narrationText,
+            topic: working.title,
+          });
           const { imageUrl: imgUrl } = await resolveVisualWithCascade({
             projectId: working.id,
             sceneId: sc.id,
             narrationText: sc.narrationText,
             prompt: sc.narrationText || sc.title,
+            keywords: derivedKw,
             stylePrompt: working.comicStylePrompt,
             aspectRatio: working.aspectRatio,
             provider: working.aiImageProvider,
             freeImageProvider: working.freeImageProvider,
+            includeNewsPhotos: true,
             preferRealPhoto: prefersRealPhotoForVisual({ projectStyle: working.comicStylePrompt }),
             excludeSourceUrls,
-            fallbackTitle: sc.title,
+            fallbackTitle: working.title,
           });
           if (imgUrl) {
             repairedVisual += 1;
@@ -9201,7 +9367,9 @@ export default function App() {
                   isMainBackground ? 'background' : 'object'
                 );
                 sc.layers = isMainBackground ? [newLayer, ...sc.layers] : [...sc.layers, newLayer];
-                scenes[idx] = sc;
+                scenes[idx] = isMainBackground
+                  ? sc
+                  : resolveSceneLayoutCollisions(sc, proj.aspectRatio);
                 return { ...proj, scenes };
               });
               setSelectedLayerId(layerId);
@@ -9258,7 +9426,9 @@ export default function App() {
                   isBg ? 'background' : 'object'
                 );
                 s.layers = isBg ? [newLayer, ...s.layers] : [...s.layers, newLayer];
-                scenes[idx] = s;
+                scenes[idx] = isBg
+                  ? s
+                  : resolveSceneLayoutCollisions(s, proj.aspectRatio);
                 return { ...proj, scenes };
               });
             } catch (err) {
@@ -9506,6 +9676,34 @@ export default function App() {
           case 'add_shape': {
             const idx =
               typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
+            const rawPurpose = typeof action.purpose === 'string' ? action.purpose.trim() : '';
+            const validPurposes = new Set<SceneShapePurpose>([
+              'photo_frame',
+              'text_backdrop',
+              'timeline_divider',
+              'focus_callout',
+            ]);
+            const validPurpose: SceneShapePurpose | undefined = validPurposes.has(
+              rawPurpose as SceneShapePurpose
+            )
+              ? (rawPurpose as SceneShapePurpose)
+              : undefined;
+            const targetLayerId = typeof action.targetLayerId === 'string' ? action.targetLayerId.trim() : '';
+            const targetTextId = typeof action.targetTextId === 'string' ? action.targetTextId.trim() : '';
+            const pairWithName = typeof action.pairWith === 'string' ? action.pairWith.trim() : '';
+            const shapeKind = action.shape || 'rectangle';
+            const labelLower = (action.label || '').trim().toLowerCase();
+            const hasPurposefulIntent =
+              Boolean(validPurpose) ||
+              Boolean(pairWithName || targetLayerId || targetTextId) ||
+              shapeKind === 'line' ||
+              /(border|bingkai|frame|panel|backdrop|scrim|timeline|divider|garis|sorot|highlight|callout|fokus)/i.test(
+                labelLower
+              );
+            if (!hasPurposefulIntent) {
+              // Abaikan shape acak tanpa tujuan jelas
+              break;
+            }
             updateActiveProject((proj) => {
               const scenes = [...proj.scenes];
               const sc = scenes[idx];
@@ -9525,7 +9723,6 @@ export default function App() {
                   ? action.visibleToSec
                   : cueTarget?.endSec ?? shotTarget?.endSec ?? null;
               const shapeId = `shape-ai-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-              const shapeKind = action.shape || 'rectangle';
               const geom = sanitizeShapeGeometry({
                 shape: shapeKind,
                 xPct: action.xPct,
@@ -9567,12 +9764,14 @@ export default function App() {
                       sceneDurationSec: sceneDur,
                       style: 'pop',
                     });
-              const targetLayerId = typeof action.targetLayerId === 'string' ? action.targetLayerId.trim() : '';
-              const targetTextId = typeof action.targetTextId === 'string' ? action.targetTextId.trim() : '';
-              const pairWithName = typeof action.pairWith === 'string' ? action.pairWith.trim() : '';
               const shape: SceneShapeOverlay = {
                 id: shapeId,
-                name: action.label || 'Bentuk AI',
+                name: action.label || 'Penanda Visual',
+                ...(validPurpose
+                  ? { purpose: validPurpose }
+                  : shapeKind === 'line'
+                    ? { purpose: 'timeline_divider' as SceneShapePurpose }
+                    : {}),
                 shape: shapeKind,
                 xPct: geom.xPct,
                 yPct: geom.yPct,
@@ -11484,6 +11683,26 @@ export default function App() {
           <div ref={topMenuRef} className="flex shrink-0 items-center gap-2">
             <button
               type="button"
+              onClick={() => {
+                const targetScene = activeScene ?? activeProject.scenes[0];
+                if (!targetScene) return;
+                setVisualSearchGenModal({
+                  open: true,
+                  sceneId: targetScene.id,
+                  defaultTab: 'news',
+                  initialQuery: targetScene.title,
+                  targetLabel: targetScene.title,
+                });
+              }}
+              title="Cari Berita Terkini & Foto (Indonesia & Dunia)"
+              className="hidden h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#181C27] px-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-200 sm:inline-flex whitespace-nowrap shrink-0"
+            >
+              <Newspaper className="h-3.5 w-3.5 text-indigo-300" />
+              <span className="hidden xl:inline">Berita &amp; Foto</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setChatOpen((v) => !v)}
               aria-pressed={chatOpen}
               title="Buka / tutup Asisten AI"
@@ -11649,6 +11868,26 @@ export default function App() {
 
                   <div className="my-1.5 border-t border-[#242938]" />
                   <p className="px-2.5 py-1 text-[10px] font-semibold text-slate-500">Alat & Ekspor</p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const targetScene = activeScene ?? activeProject.scenes[0];
+                      if (targetScene) {
+                        setVisualSearchGenModal({
+                          open: true,
+                          sceneId: targetScene.id,
+                          defaultTab: 'news',
+                          initialQuery: targetScene.title,
+                          targetLabel: targetScene.title,
+                        });
+                      }
+                      setOpenTopMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-[#1B2030]"
+                  >
+                    <Newspaper className="h-3.5 w-3.5 text-indigo-300" /> Berita &amp; Foto Terkini
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -12435,13 +12674,31 @@ export default function App() {
                 ...proj,
                 scenes: proj.scenes.map((sc) => {
                   if (sc.id !== targetSceneId) return sc;
-                  return applyVisualToScene(sc, {
+                  const nextSc = applyVisualToScene(sc, {
                     url: imageUrl,
                     mediaType: 'image',
                     labelName: meta?.title?.slice(0, 48) || targetLabel || sc.title,
                     targetLayerId,
                     shotId: targetShotId,
                   }).scene;
+                  return resolveSceneLayoutCollisions(nextSc, proj.aspectRatio);
+                }),
+              }));
+            }}
+            onApplyImageAsNewLayer={(imageUrl, meta) => {
+              const targetSceneId = visualSearchGenModal.sceneId;
+              const targetLabel = visualSearchGenModal.targetLabel;
+              updateActiveProject((proj) => ({
+                ...proj,
+                scenes: proj.scenes.map((sc) => {
+                  if (sc.id !== targetSceneId) return sc;
+                  const applied = applyVisualToScene(sc, {
+                    url: imageUrl,
+                    mediaType: 'image',
+                    labelName: meta?.title?.slice(0, 48) || targetLabel || sc.title,
+                    appendAsLayer: true,
+                  });
+                  return resolveSceneLayoutCollisions(applied.scene, proj.aspectRatio);
                 }),
               }));
             }}

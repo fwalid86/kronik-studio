@@ -440,6 +440,9 @@ export type AiImageProviderId =
 
 export type FreeImageProviderId =
   | 'auto'
+  | 'news-auto'
+  | 'news-id'
+  | 'news-global'
   | 'wikipedia-en'
   | 'wikipedia-id'
   | 'wikimedia-commons'
@@ -473,20 +476,42 @@ export type NewsCategory =
 export type NewsProviderId =
   | 'auto'
   | 'antara'
+  | 'detik'
   | 'cnn-id'
   | 'cnbc-id'
+  | 'liputan6'
+  | 'viva'
+  | 'sindonews'
+  | 'okezone'
   | 'republika'
   | 'tempo'
+  | 'kumparan'
+  | 'katadata'
+  | 'jawapos'
+  | 'conversation-id'
+  | 'mongabay-id'
+  | 'beritajatim'
+  | 'voi'
+  | 'alinea'
+  | 'mojok'
   | 'bbc-id'
+  | 'wiki-news-id'
+  | 'bing-news-id'
   | 'gnews-rss-id'
   | 'gdelt'
   | 'bbc-world'
+  | 'france24'
+  | 'euronews'
+  | 'nytimes'
+  | 'un-news'
+  | 'wiki-news-en'
   | 'aljazeera'
-  | 'guardian'
   | 'dw'
   | 'npr'
   | 'spaceflight'
+  | 'bing-news-global'
   | 'gnews-rss-global'
+  | 'guardian'
   | 'gnews-api'
   | 'newsdata'
   | 'thenewsapi'
@@ -505,6 +530,30 @@ export interface NewsArticleItem {
   language: 'id' | 'en' | string;
   publishedAt: string | null;
   category?: string;
+  author?: string | null;
+}
+
+export interface NewsFullArticle {
+  url: string;
+  title: string;
+  summary: string;
+  content: string;
+  paragraphs: string[];
+  author: string | null;
+  publishedAt: string | null;
+  category: string | null;
+  sourceLabel: string;
+  images: string[];
+}
+
+export interface NewsStoryboardSource {
+  title: string;
+  sourceLabel: string;
+  publishedAt?: string | null;
+  author?: string | null;
+  url: string;
+  content: string;
+  images?: string[];
 }
 
 export interface ComicProject {

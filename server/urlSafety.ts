@@ -87,3 +87,51 @@ export function sanitizePublicHttpUrl(rawUrl: string): string | null {
     return null;
   }
 }
+
+// Filter ketat untuk mencegah gambar vulgar, pornografi, ketelanjangan, atau anatomi kelamin/medis eksplisit muncul di studio
+const UNSAFE_NSFW_PATTERN =
+  /\b(penis|phallus|phallic|glans|foreskin|prepuce|scrotum|scrotal|testicle|testicles|testis|testes|erection|erectile|ejaculat\w*|semen|sperm|vagina|vaginal|vulva|clitoris|labia|cervix|perineum|anus|anal|rectum|genital|genitalia|pubic|pubis|nipple|nipples|areola|breasts?|boobs?|tits|naked|nudity|nude|topless|nsfw|porn\w*|erotic\w*|hentai|fetish|bdsm|masturbat\w*|intercourse|coitus|orgasm|dildo|condom|prostitut\w*|brothel|stripper|lingerie|boudoir|uncensored|xxx|circumcis\w*|micropenis|hypospadias|priapism|urolog\w*|urogenital|gynecolog\w*|androlog\w*|kelamin|kemaluan|kontol|memek|bugil|telanjang|porno\w*|mesum|zakar|pelir|payudara|puting|syur)\b/i;
+
+const UNSAFE_URL_SUBSTRINGS = [
+  'penis',
+  'phallus',
+  'vulva',
+  'vagina',
+  'scrotum',
+  'testicle',
+  'genital',
+  'nudity',
+  'nude_',
+  '_nude',
+  'naked',
+  'nsfw',
+  'erotica',
+  'porn',
+  'hentai',
+  'clitoris',
+  'nipple',
+  'circumcision',
+  'micropenis',
+  'foreskin',
+  'erection',
+  'kelamin',
+  'kemaluan',
+  'bugil',
+  'telanjang',
+];
+
+export function isUnsafeOrNsfwImage(url: string, title?: string, extra?: string): boolean {
+  const combined = `${url || ''} ${title || ''} ${extra || ''}`;
+  const normalizedUrl = String(url || '').toLowerCase().replace(/[-_/+%20.]+/g, ' ');
+  if (UNSAFE_NSFW_PATTERN.test(combined) || UNSAFE_NSFW_PATTERN.test(normalizedUrl)) {
+    return true;
+  }
+  const lowerUrl = String(url || '').toLowerCase();
+  const lowerTitle = String(title || '').toLowerCase();
+  for (const sub of UNSAFE_URL_SUBSTRINGS) {
+    if (lowerUrl.includes(sub) || lowerTitle.includes(sub)) {
+      return true;
+    }
+  }
+  return false;
+}
