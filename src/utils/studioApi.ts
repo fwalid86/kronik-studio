@@ -15,7 +15,9 @@ import type {
   NewsTrendRadar,
   ProviderStatus,
   TtsProviderId,
+  VisualSourceMode,
 } from '../shared/comicTypes';
+import type { SocialCaptionResult, SocialPlatform } from '../shared/socialCaption';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -379,6 +381,9 @@ export async function generateStoryboardOnServer(params: {
   style?: string;
   narrationStyle?: NarrationStyleId;
   aspectRatio?: AspectRatioMode;
+  visualMode?: VisualSourceMode;
+  ttsVoice?: string;
+  ttsProvider?: TtsProviderId;
   newsArticles?: NewsStoryboardSource[];
   newsAutoResearch?: boolean;
   newsDateFrom?: string;
@@ -391,6 +396,20 @@ export async function generateStoryboardOnServer(params: {
   comicStylePrompt?: string;
   sourceNewsArticles?: NewsStoryboardSource[];
   newsTrendRadar?: NewsTrendRadar;
+  projectDirectives?: {
+    aspectRatio?: AspectRatioMode;
+    sceneCount?: number;
+    visualMode?: VisualSourceMode;
+    includeNewsPhotos?: boolean;
+    ttsProvider?: TtsProviderId;
+    ttsVoice?: string;
+    voiceGender?: 'male' | 'female';
+    narrationStyle?: NarrationStyleId;
+    bgmEnabled?: boolean;
+    bgmVolume?: number;
+    subtitleEnabled?: boolean;
+    interpretationSummary?: string;
+  };
   subtitleStyle?: {
     bgStyle?: 'box' | 'line';
     bgColor?: string;
@@ -729,6 +748,18 @@ export async function sendStudioAssistantMessage(params: {
   context: unknown;
 }): Promise<{ reply: string; actions: AssistantAction[]; statusLog?: string[]; rawResponse?: string }> {
   return apiJson<{ reply: string; actions: AssistantAction[] }>('/api/ai/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function generateSocialCaptionOnServer(params: {
+  project: ComicProject;
+  platform: SocialPlatform;
+  variantSeed?: number;
+}): Promise<SocialCaptionResult> {
+  return apiJson<SocialCaptionResult>('/api/ai/social-caption', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

@@ -65,9 +65,15 @@ import type {
   SceneTextOverlay,
   SubtitleConfig,
   TitleConfig,
+  TtsProviderId,
+  VisualSourceMode,
 } from './shared/comicTypes';
 import { isVideoSrc } from './shared/layerMedia';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
+import {
+  interpretQuickPromptDirectives,
+  resolveEffectiveVoice,
+} from './shared/quickPromptDirectives';
 import {
   blueprintToProject,
   buildAnchoredEntranceKeyframes,
@@ -4801,15 +4807,17 @@ export default function App() {
       return { imageUrl: '', usedFallback: false };
     }
 
-    // Preferensi ilustrasi AI -> cadangan foto berita/nyata berbasis kata kunci narasi jika gagal/limit
+    // Preferensi ilustrasi AI -> hanya cadangan foto nyata bila strictMode bukan 'ai'
     try {
       const url = await tryAiGen();
       if (url) return { imageUrl: url, usedFallback: false };
     } catch {
-      // Lanjut ke pencarian foto nyata gratis berbasis kata kunci narasi
+      // Lanjut ke pencarian foto nyata gratis hanya bila tidak dilarang oleh strictMode: 'ai'
     }
-    const backupPhotoUrl = await tryNewsAndFreeSearch();
-    if (backupPhotoUrl) return { imageUrl: backupPhotoUrl, usedFallback: true };
+    if (opts.strictMode !== 'ai') {
+      const backupPhotoUrl = await tryNewsAndFreeSearch();
+      if (backupPhotoUrl) return { imageUrl: backupPhotoUrl, usedFallback: true };
+    }
     return { imageUrl: '', usedFallback: false };
   };
 
@@ -6590,11 +6598,38 @@ export default function App() {
     if (!draft || !Array.isArray(draft.scenes) || draft.scenes.length === 0) {
       throw new Error('Hasil naskah AI tidak lengkap atau belum berisi daftar adegan.');
     }
-    const safeRatio: '9:16' | '16:9' = ratio === '16:9' ? '16:9' : '9:16';
+    const dir = draft?.projectDirectives;
+    const safeRatio: '9:16' | '16:9' =
+      dir?.aspectRatio === '16:9' || dir?.aspectRatio === '9:16'
+        ? dir.aspectRatio
+        : ratio === '16:9'
+          ? '16:9'
+          : '9:16';
     const resolvedTitle =
       String(draft.projectTitle ?? draft.title ?? '').trim() || 'Proyek Kronik AI';
-    const proj = createBlankProject(resolvedTitle, ratio);
-    proj.globalSubtitleEnabled = true;
+    const proj = createBlankProject(resolvedTitle, safeRatio);
+    proj.globalSubtitleEnabled =
+      typeof dir?.subtitleEnabled === 'boolean' ? dir.subtitleEnabled : true;
+    if (dir?.visualMode === 'ai-only' || dir?.visualMode === 'real-photo-only' || dir?.visualMode === 'auto') {
+      proj.visualMode = dir.visualMode;
+    }
+    if (typeof dir?.narrationStyle === 'string' && dir.narrationStyle.trim()) {
+      proj.ttsStyle = dir.narrationStyle;
+    }
+    const configuredTtsMap: Partial<Record<TtsProviderId, boolean>> = { 'edge-tts': true };
+    (providers?.tts || []).forEach((t) => {
+      configuredTtsMap[t.id] = t.configured;
+    });
+    if (dir?.ttsProvider || dir?.ttsVoice || dir?.voiceGender) {
+      const resolvedVoice = resolveEffectiveVoice({
+        desiredProvider: dir?.ttsProvider,
+        desiredVoice: dir?.ttsVoice,
+        voiceGender: dir?.voiceGender,
+        configuredProviders: configuredTtsMap,
+      });
+      proj.ttsProvider = resolvedVoice.provider;
+      proj.ttsVoice = resolvedVoice.voice;
+    }
     if (typeof draft.comicStylePrompt === 'string' && draft.comicStylePrompt.trim()) {
       proj.comicStylePrompt = draft.comicStylePrompt.trim();
     }
@@ -6604,6 +6639,9 @@ export default function App() {
     const subStyle = draft.subtitleStyle;
     proj.scenes = draft.scenes.map((s: any, idx: number) => {
       const sc = createBlankScene(idx, String(s?.title ?? '').trim() || `Adegan ${idx + 1}`);
+      if (typeof dir?.subtitleEnabled === 'boolean') {
+        sc.subtitle.enabled = dir.subtitleEnabled;
+      }
       sc.yearLocation = s.yearLocation ?? '';
       sc.narrationText = s.narrationText ?? '';
       sc.subtitle.text = s.comicCaption ?? s.narrationText?.slice(0, 120) ?? '';
@@ -7300,16 +7338,31 @@ export default function App() {
     let narrationTicker: number | null = null;
 
     try {
+      const promptDirectives = interpretQuickPromptDirectives(config.topic);
+      const requestedRatio: AspectRatioMode =
+        promptDirectives.aspectRatio ?? config.aspectRatio;
+      const requestedSceneCount = promptDirectives.sceneCount ?? config.sceneCount;
+      const requestedVisualMode: VisualSourceMode =
+        config.visualMode && config.visualMode !== 'auto'
+          ? config.visualMode
+          : promptDirectives.visualMode ?? 'auto';
+      const requestedNarrationStyle =
+        config.narrationStyle ?? promptDirectives.narrationStyle;
+      const requestedStyle =
+        (config.style && config.style.trim()) || promptDirectives.style || undefined;
+      setQuickResultAspectRatio(requestedRatio);
+
       // Tahap 1: Narasi & Adegan
       currentStageId = 'narration';
       const hasNewsResearch =
-        Boolean(config.newsAutoResearch) || Boolean(config.newsArticles && config.newsArticles.length > 0);
+        requestedVisualMode !== 'ai-only' &&
+        (Boolean(config.newsAutoResearch) || Boolean(config.newsArticles && config.newsArticles.length > 0));
       const narrationSteps = [
         {
           percent: 18,
           activity: hasNewsResearch
             ? 'Membaca artikel berita penuh & mengekstrak fakta terverifikasi...'
-            : 'Menghubungi AI penulis naskah & menganalisis topik...',
+            : 'Menerjemahkan instruksi prompt & merancang naskah dengan AI...',
         },
         { percent: 34, activity: 'Menulis narasi & membagi alur menjadi adegan berurutan...' },
         { percent: 50, activity: 'Memecah subtitle pendek & merancang shot visual...' },
@@ -7319,7 +7372,7 @@ export default function App() {
       updateQuickStage('narration', {
         status: 'running',
         percent: narrationSteps[0].percent,
-        progressLabel: `${config.sceneCount} adegan`,
+        progressLabel: `${requestedSceneCount} adegan`,
         activity: narrationSteps[0].activity,
         detail: narrationSteps[0].activity,
       });
@@ -7338,12 +7391,15 @@ export default function App() {
       try {
         draft = await generateStoryboardOnServer({
           topic: config.topic,
-          sceneCount: config.sceneCount,
-          style: config.style || undefined,
-          aspectRatio: config.aspectRatio,
-          narrationStyle: config.narrationStyle,
-          newsArticles: config.newsArticles,
-          newsAutoResearch: config.newsAutoResearch,
+          sceneCount: requestedSceneCount,
+          style: requestedStyle,
+          aspectRatio: requestedRatio,
+          narrationStyle: requestedNarrationStyle,
+          visualMode: requestedVisualMode,
+          ttsVoice: config.ttsVoice ?? promptDirectives.ttsVoice,
+          ttsProvider: config.ttsProvider ?? promptDirectives.ttsProvider,
+          newsArticles: requestedVisualMode === 'ai-only' ? undefined : config.newsArticles,
+          newsAutoResearch: hasNewsResearch,
           newsDateFrom: config.newsDateFrom,
           newsDateTo: config.newsDateTo,
           newsMode: config.newsMode,
@@ -7362,6 +7418,13 @@ export default function App() {
         activity: 'Menyusun struktur adegan, overlay & menyimpan proyek ke server...',
         detail: 'Menyusun struktur adegan & proyek di server...',
       });
+      const aiDirectives = draft?.projectDirectives;
+      const resolvedRatio: AspectRatioMode =
+        aiDirectives?.aspectRatio === '16:9' || aiDirectives?.aspectRatio === '9:16'
+          ? aiDirectives.aspectRatio
+          : requestedRatio;
+      setQuickResultAspectRatio(resolvedRatio);
+
       const builtProj = buildProjectFromStoryboardDraft(
         {
           ...(draft && typeof draft === 'object' ? draft : {}),
@@ -7369,12 +7432,44 @@ export default function App() {
             String((draft as any)?.projectTitle ?? (draft as any)?.title ?? '').trim() ||
             config.topic.trim(),
         },
-        config.aspectRatio
+        resolvedRatio
       );
-      if (config.narrationStyle) builtProj.ttsStyle = config.narrationStyle;
-      if (config.aiImageProvider) builtProj.aiImageProvider = config.aiImageProvider;
-      if (config.freeImageProvider) builtProj.freeImageProvider = config.freeImageProvider;
-      const saved = await createProjectOnServer(builtProj.title, config.aspectRatio, builtProj);
+      const effectiveVisualMode: VisualSourceMode =
+        config.visualMode && config.visualMode !== 'auto'
+          ? config.visualMode
+          : promptDirectives.visualMode ?? aiDirectives?.visualMode ?? builtProj.visualMode ?? 'auto';
+      builtProj.visualMode = effectiveVisualMode;
+
+      const configuredTtsMap: Partial<Record<TtsProviderId, boolean>> = { 'edge-tts': true };
+      (providers?.tts || []).forEach((t) => {
+        configuredTtsMap[t.id] = t.configured;
+      });
+      const resolvedVoice = resolveEffectiveVoice({
+        desiredProvider:
+          config.ttsProvider ?? promptDirectives.ttsProvider ?? aiDirectives?.ttsProvider,
+        desiredVoice:
+          config.ttsVoice ?? promptDirectives.ttsVoice ?? aiDirectives?.ttsVoice,
+        voiceGender: promptDirectives.voiceGender ?? aiDirectives?.voiceGender,
+        language: promptDirectives.language,
+        configuredProviders: configuredTtsMap,
+      });
+      builtProj.ttsProvider = resolvedVoice.provider;
+      builtProj.ttsVoice = resolvedVoice.voice;
+
+      const resolvedNarStyle =
+        config.narrationStyle ?? promptDirectives.narrationStyle ?? aiDirectives?.narrationStyle;
+      if (resolvedNarStyle) builtProj.ttsStyle = resolvedNarStyle;
+      if (promptDirectives.aiImageProvider ?? config.aiImageProvider) {
+        builtProj.aiImageProvider = promptDirectives.aiImageProvider ?? config.aiImageProvider!;
+      }
+      if (effectiveVisualMode === 'ai-only') {
+        builtProj.freeImageProvider = 'auto';
+      } else if (promptDirectives.freeImageProvider ?? config.freeImageProvider) {
+        builtProj.freeImageProvider =
+          promptDirectives.freeImageProvider ?? config.freeImageProvider;
+      }
+
+      const saved = await createProjectOnServer(builtProj.title, resolvedRatio, builtProj);
       setProjects((prev) => [saved, ...prev]);
       setActiveProjectId(saved.id);
       setActiveSceneIndex(0);
@@ -7388,12 +7483,15 @@ export default function App() {
         (acc, sc) => acc + Math.max(1, sc.shots?.length || 0),
         0
       );
+      const directiveBadge = aiDirectives?.interpretationSummary || promptDirectives.interpretationSummary;
       updateQuickStage('narration', {
         status: 'done',
         percent: 100,
         progressLabel: `${working.scenes.length} adegan · ${totalShotsCount} shot`,
         activity: undefined,
-        detail: `${working.scenes.length} adegan & ${totalShotsCount} shot tersusun (${saved.title}).`,
+        detail: `${working.scenes.length} adegan & ${totalShotsCount} shot tersusun (${saved.title})${
+          directiveBadge ? ` · ${directiveBadge}` : ''
+        }.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
@@ -7407,8 +7505,8 @@ export default function App() {
         status: 'running',
         percent: 5,
         progressLabel: `0/${voiceTotal} adegan`,
-        activity: `Menyiapkan generator voiceover (${working.ttsProvider}) untuk ${voiceTotal} adegan...`,
-        detail: `Menyiapkan voiceover untuk ${voiceTotal} adegan...`,
+        activity: `Menyiapkan generator voiceover (${working.ttsProvider} · ${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
+        detail: `Menyiapkan voiceover (${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
       });
       for (let vi = 0; vi < working.scenes.length; vi++) {
         if (quickCancelRef.current) throw new Error('__CANCELLED__');
@@ -7476,7 +7574,9 @@ export default function App() {
         detail: 'Menyelaraskan timing kata, pecahan subtitle, dan shot ke durasi audio asli...',
       });
       let totalCues = 0;
-      working.globalSubtitleEnabled = true;
+      const subtitleEnabled =
+        (promptDirectives.subtitleEnabled ?? aiDirectives?.subtitleEnabled) !== false;
+      working.globalSubtitleEnabled = subtitleEnabled;
       for (let sIdx = 0; sIdx < working.scenes.length; sIdx++) {
         if (quickCancelRef.current) throw new Error('__CANCELLED__');
         const sc = working.scenes[sIdx];
@@ -7485,7 +7585,11 @@ export default function App() {
         });
         synced.subtitle = {
           ...synced.subtitle,
-          enabled: true,
+          enabled: subtitleEnabled,
+          ...(promptDirectives.subtitleBgStyle ? { bgStyle: promptDirectives.subtitleBgStyle } : {}),
+          ...(typeof promptDirectives.wordByWord === 'boolean'
+            ? { wordByWord: promptDirectives.wordByWord }
+            : {}),
           text:
             synced.subtitle?.text?.trim() ||
             synced.narrationText?.trim() ||
@@ -7610,34 +7714,46 @@ export default function App() {
       });
 
       const visualTotal = Math.max(1, visualTasks.length);
+      const isAiOnlyVisual = effectiveVisualMode === 'ai-only';
+      const isRealPhotoOnlyVisual = effectiveVisualMode === 'real-photo-only';
+      const effectiveIncludeNewsPhotos =
+        !isAiOnlyVisual &&
+        (aiDirectives?.includeNewsPhotos ?? config.includeNewsPhotos ?? true);
       const usingNewsMode =
-        Boolean(config.includeNewsPhotos) ||
-        Boolean(working.freeImageProvider?.startsWith('news-'));
+        !isAiOnlyVisual &&
+        (Boolean(effectiveIncludeNewsPhotos) ||
+          Boolean(working.freeImageProvider?.startsWith('news-')));
       updateQuickStage('animation', {
         status: 'running',
         percent: 5,
         progressLabel: `0/${visualTotal} visual`,
-        activity: `Menyiapkan ${visualTotal} slot visual sesuai kata kunci pecahan narasi...`,
-        detail: usingNewsMode
-          ? 'Mencari foto berita & arsip sesuai kata kunci pecahan narasi...'
-          : 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai kata kunci narasi...',
+        activity: isAiOnlyVisual
+          ? `Menyiapkan ${visualTotal} ilustrasi AI penuh (tanpa foto asli)...`
+          : `Menyiapkan ${visualTotal} slot visual sesuai kata kunci pecahan narasi...`,
+        detail: isAiOnlyVisual
+          ? 'Membuat ilustrasi komik/AI penuh tanpa foto asli...'
+          : usingNewsMode
+            ? 'Mencari foto berita & arsip sesuai kata kunci pecahan narasi...'
+            : 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai kata kunci narasi...',
       });
 
       let visualOk = 0;
       const excludeSourceUrls: string[] = [];
       const verifiedNewsPhotos: Array<{ url: string; title: string; sourceLabel: string }> = [];
       const seenVerifiedPhotoUrls = new Set<string>();
-      for (const art of [...(draft.sourceNewsArticles || []), ...(config.newsArticles || [])]) {
-        for (const pUrl of art.images || []) {
-          const clean = String(pUrl || '').trim();
-          const norm = clean.split('?')[0];
-          if (!/^https?:\/\//i.test(clean) || seenVerifiedPhotoUrls.has(norm)) continue;
-          seenVerifiedPhotoUrls.add(norm);
-          verifiedNewsPhotos.push({
-            url: clean,
-            title: art.title || config.topic,
-            sourceLabel: art.sourceLabel || 'Berita',
-          });
+      if (!isAiOnlyVisual) {
+        for (const art of [...(draft.sourceNewsArticles || []), ...(config.newsArticles || [])]) {
+          for (const pUrl of art.images || []) {
+            const clean = String(pUrl || '').trim();
+            const norm = clean.split('?')[0];
+            if (!/^https?:\/\//i.test(clean) || seenVerifiedPhotoUrls.has(norm)) continue;
+            seenVerifiedPhotoUrls.add(norm);
+            verifiedNewsPhotos.push({
+              url: clean,
+              title: art.title || config.topic,
+              sourceLabel: art.sourceLabel || 'Berita',
+            });
+          }
         }
       }
 
@@ -7681,10 +7797,14 @@ export default function App() {
         if (quickCancelRef.current) throw new Error('__CANCELLED__');
         const task = visualTasks[ti];
         const sc = working.scenes[task.sceneIdx];
-        const useRealPhoto = prefersRealPhotoForVisual({
-          visualType: task.visualType,
-          projectStyle: config.style || working.comicStylePrompt,
-        });
+        const useRealPhoto = isAiOnlyVisual
+          ? false
+          : isRealPhotoOnlyVisual
+            ? true
+            : prefersRealPhotoForVisual({
+                visualType: task.visualType,
+                projectStyle: requestedStyle || working.comicStylePrompt,
+              });
         updateQuickStage('animation', {
           percent: Math.max(6, Math.round(((ti + 0.25) / visualTotal) * 100)),
           progressLabel: `${ti + 1}/${visualTotal} visual`,
@@ -7714,8 +7834,9 @@ export default function App() {
             aspectRatio: working.aspectRatio,
             provider: working.aiImageProvider,
             freeImageProvider: working.freeImageProvider,
-            includeNewsPhotos: config.includeNewsPhotos,
+            includeNewsPhotos: effectiveIncludeNewsPhotos,
             preferRealPhoto: useRealPhoto,
+            strictMode: isAiOnlyVisual ? 'ai' : isRealPhotoOnlyVisual ? 'free-stock' : undefined,
             excludeSourceUrls,
             fallbackTitle: config.topic,
           });
@@ -7784,54 +7905,23 @@ export default function App() {
 
       // Tahap 5: Musik Latar & Mixing — berhenti di Preview Interaktif (tanpa auto-render)
       currentStageId = 'audio';
-      updateQuickStage('audio', {
-        status: 'running',
-        percent: 30,
-        progressLabel: '1/2 langkah',
-        activity: 'Memilih & membuat musik latar otomatis sesuai suasana adegan...',
-        detail: 'Membuat musik latar otomatis sesuai suasana & memasang ducking...',
-      });
-      try {
-        const bgm = await generateAutoBgmOnServer({
-          projectId: working.id,
-          style: config.style || working.comicStylePrompt,
-          atmosphere: working.scenes[0]?.atmosphere,
+      const bgmEnabled = (promptDirectives.bgmEnabled ?? aiDirectives?.bgmEnabled) !== false;
+      const targetBgmVol =
+        promptDirectives.bgmVolume ?? aiDirectives?.bgmVolume ?? 0.22;
+      if (!bgmEnabled) {
+        updateQuickStage('audio', {
+          status: 'running',
+          percent: 65,
+          progressLabel: 'Tanpa BGM',
+          activity: 'Menyimpan proyek tanpa musik latar sesuai instruksi prompt...',
+          detail: 'Menyimpan audio narasi saja (tanpa musik latar)...',
         });
         working.audioSettings = {
           ...working.audioSettings,
-          bgmSrc: bgm.audioUrl,
-          bgmName: bgm.filename,
-          bgmVolume: 0.22,
-          bgmLoop: true,
-          bgmDucking: true,
-          duckingRatio: 8,
-          bgmFadeInSec: 1.2,
-          bgmFadeOutSec: 2.0,
+          bgmSrc: '',
+          bgmName: null,
+          bgmVolume: 0,
         };
-        updateQuickStage('audio', {
-          percent: 80,
-          progressLabel: '2/2 langkah',
-          activity: `Memasang ducking narasi untuk ${bgm.filename} & menyimpan preview...`,
-        });
-        try {
-          const finalized = await saveProjectOnServer(working);
-          setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
-        } catch {
-          setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
-        }
-        updateQuickStage('audio', {
-          status: 'done',
-          percent: 100,
-          progressLabel: 'BGM + Ducking',
-          activity: undefined,
-          detail: `${bgm.filename} aktif dengan ducking narasi. Preview siap diputar.`,
-        });
-      } catch {
-        updateQuickStage('audio', {
-          percent: 80,
-          progressLabel: '2/2 langkah',
-          activity: 'Menyimpan audio narasi & proyek siap preview...',
-        });
         try {
           const finalized = await saveProjectOnServer(working);
           setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
@@ -7843,8 +7933,71 @@ export default function App() {
           percent: 100,
           progressLabel: 'Narasi Saja',
           activity: undefined,
-          detail: 'Audio narasi siap (tanpa musik latar tambahan). Preview siap diputar.',
+          detail: 'Audio narasi siap tanpa musik latar (sesuai prompt). Preview siap diputar.',
         });
+      } else {
+        updateQuickStage('audio', {
+          status: 'running',
+          percent: 30,
+          progressLabel: '1/2 langkah',
+          activity: 'Memilih & membuat musik latar otomatis sesuai suasana adegan...',
+          detail: 'Membuat musik latar otomatis sesuai suasana & memasang ducking...',
+        });
+        try {
+          const bgm = await generateAutoBgmOnServer({
+            projectId: working.id,
+            style: requestedStyle || working.comicStylePrompt,
+            atmosphere: working.scenes[0]?.atmosphere,
+          });
+          working.audioSettings = {
+            ...working.audioSettings,
+            bgmSrc: bgm.audioUrl,
+            bgmName: bgm.filename,
+            bgmVolume: targetBgmVol,
+            bgmLoop: true,
+            bgmDucking: true,
+            duckingRatio: 8,
+            bgmFadeInSec: 1.2,
+            bgmFadeOutSec: 2.0,
+          };
+          updateQuickStage('audio', {
+            percent: 80,
+            progressLabel: '2/2 langkah',
+            activity: `Memasang ducking narasi untuk ${bgm.filename} & menyimpan preview...`,
+          });
+          try {
+            const finalized = await saveProjectOnServer(working);
+            setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+          } catch {
+            setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+          }
+          updateQuickStage('audio', {
+            status: 'done',
+            percent: 100,
+            progressLabel: 'BGM + Ducking',
+            activity: undefined,
+            detail: `${bgm.filename} aktif dengan ducking narasi. Preview siap diputar.`,
+          });
+        } catch {
+          updateQuickStage('audio', {
+            percent: 80,
+            progressLabel: '2/2 langkah',
+            activity: 'Menyimpan audio narasi & proyek siap preview...',
+          });
+          try {
+            const finalized = await saveProjectOnServer(working);
+            setProjects((prev) => prev.map((p) => (p.id === finalized.id ? finalized : p)));
+          } catch {
+            setProjects((prev) => prev.map((p) => (p.id === working.id ? working : p)));
+          }
+          updateQuickStage('audio', {
+            status: 'done',
+            percent: 100,
+            progressLabel: 'Narasi Saja',
+            activity: undefined,
+            detail: 'Audio narasi siap (tanpa musik latar tambahan). Preview siap diputar.',
+          });
+        }
       }
       setActiveSceneIndex(0);
       setGlobalTimeSec(0);
@@ -7944,10 +8097,16 @@ export default function App() {
               sceneNarration: sc.narrationText,
               topic: working.title,
             });
-            const useRealPhoto = prefersRealPhotoForVisual({
-              visualType: ph.visualType || shot?.visualType,
-              projectStyle: working.comicStylePrompt,
-            });
+            const repairIsAiOnly = working.visualMode === 'ai-only';
+            const repairIsRealOnly = working.visualMode === 'real-photo-only';
+            const useRealPhoto = repairIsAiOnly
+              ? false
+              : repairIsRealOnly
+                ? true
+                : prefersRealPhotoForVisual({
+                    visualType: ph.visualType || shot?.visualType,
+                    projectStyle: working.comicStylePrompt,
+                  });
             const { imageUrl: imgUrl } = await resolveVisualWithCascade({
               projectId: working.id,
               sceneId: sc.id,
@@ -7958,8 +8117,9 @@ export default function App() {
               aspectRatio: working.aspectRatio,
               provider: working.aiImageProvider,
               freeImageProvider: working.freeImageProvider,
-              includeNewsPhotos: true,
+              includeNewsPhotos: !repairIsAiOnly,
               preferRealPhoto: useRealPhoto,
+              strictMode: repairIsAiOnly ? 'ai' : repairIsRealOnly ? 'free-stock' : undefined,
               excludeSourceUrls,
               fallbackTitle: working.title,
             });
@@ -7987,6 +8147,8 @@ export default function App() {
             sceneNarration: sc.narrationText,
             topic: working.title,
           });
+          const repairIsAiOnly = working.visualMode === 'ai-only';
+          const repairIsRealOnly = working.visualMode === 'real-photo-only';
           const { imageUrl: imgUrl } = await resolveVisualWithCascade({
             projectId: working.id,
             sceneId: sc.id,
@@ -7997,8 +8159,13 @@ export default function App() {
             aspectRatio: working.aspectRatio,
             provider: working.aiImageProvider,
             freeImageProvider: working.freeImageProvider,
-            includeNewsPhotos: true,
-            preferRealPhoto: prefersRealPhotoForVisual({ projectStyle: working.comicStylePrompt }),
+            includeNewsPhotos: !repairIsAiOnly,
+            preferRealPhoto: repairIsAiOnly
+              ? false
+              : repairIsRealOnly
+                ? true
+                : prefersRealPhotoForVisual({ projectStyle: working.comicStylePrompt }),
+            strictMode: repairIsAiOnly ? 'ai' : repairIsRealOnly ? 'free-stock' : undefined,
             excludeSourceUrls,
             fallbackTitle: working.title,
           });
@@ -8207,10 +8374,16 @@ export default function App() {
                 );
             const promptText =
               ph.visualDescription || shot?.visualDescription || draftScene.visualPrompt || sc.narrationText;
-            const useRealPhoto = prefersRealPhotoForVisual({
-              visualType: ph.visualType || shot?.visualType,
-              projectStyle: style || working.comicStylePrompt,
-            });
+            const aiIsAiOnly = working.visualMode === 'ai-only';
+            const aiIsRealOnly = working.visualMode === 'real-photo-only';
+            const useRealPhoto = aiIsAiOnly
+              ? false
+              : aiIsRealOnly
+                ? true
+                : prefersRealPhotoForVisual({
+                    visualType: ph.visualType || shot?.visualType,
+                    projectStyle: style || working.comicStylePrompt,
+                  });
             updateAiProgress(
               useRealPhoto
                 ? `Mencari foto nyata adegan ${i + 1} (${pi + 1}/${phLayers.length})...`
@@ -8226,7 +8399,9 @@ export default function App() {
               aspectRatio: working.aspectRatio,
               provider: working.aiImageProvider,
               freeImageProvider: working.freeImageProvider,
+              includeNewsPhotos: !aiIsAiOnly,
               preferRealPhoto: useRealPhoto,
+              strictMode: aiIsAiOnly ? 'ai' : aiIsRealOnly ? 'free-stock' : undefined,
               excludeSourceUrls,
               fallbackTitle: sc.title,
             });
@@ -8249,9 +8424,15 @@ export default function App() {
             completedSteps += 1;
           }
         } else {
-          const preferPhoto = prefersRealPhotoForVisual({
-            projectStyle: style || working.comicStylePrompt,
-          });
+          const aiIsAiOnly = working.visualMode === 'ai-only';
+          const aiIsRealOnly = working.visualMode === 'real-photo-only';
+          const preferPhoto = aiIsAiOnly
+            ? false
+            : aiIsRealOnly
+              ? true
+              : prefersRealPhotoForVisual({
+                  projectStyle: style || working.comicStylePrompt,
+                });
           updateAiProgress(
             preferPhoto
               ? `Mencari foto nyata adegan ${i + 1}/${working.scenes.length}...`
@@ -8266,7 +8447,9 @@ export default function App() {
             aspectRatio: working.aspectRatio,
             provider: working.aiImageProvider,
             freeImageProvider: working.freeImageProvider,
+            includeNewsPhotos: !aiIsAiOnly,
             preferRealPhoto: preferPhoto,
+            strictMode: aiIsAiOnly ? 'ai' : aiIsRealOnly ? 'free-stock' : undefined,
             excludeSourceUrls,
             fallbackTitle: sc.title,
           });

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Download, FileText, Film, FolderOpen, Image as ImageIcon, X } from 'lucide-react';
+import { Check, Copy, Download, FileText, Film, FolderOpen, Image as ImageIcon, X } from 'lucide-react';
 import type { ComicProject, ComicScene } from '../../shared/comicTypes';
+import { buildLocalSocialCaption } from '../../shared/socialCaption';
+import { copyTextToClipboard } from '../../utils/copyToClipboard';
 import {
   cancelRenderJob,
   pollRenderJob,
@@ -43,6 +45,7 @@ export function RenderModal({
   const [cancelBusy, setCancelBusy] = useState(false);
   const [previewAudio, setPreviewAudio] = useState(true);
   const [revealMsg, setRevealMsg] = useState<string | null>(null);
+  const [captionCopied, setCaptionCopied] = useState(false);
 
   useEffect(() => {
     if (isOpen) setOutputRatio(project.aspectRatio);
@@ -454,6 +457,30 @@ export function RenderModal({
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     Buka Folder Hasil
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const caption = buildLocalSocialCaption(project, 'all', 0).fullText;
+                      const ok = await copyTextToClipboard(caption);
+                      if (ok) {
+                        setCaptionCopied(true);
+                        window.setTimeout(() => setCaptionCopied(false), 2200);
+                      }
+                    }}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded border border-emerald-700/60 bg-emerald-950/30 px-3 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-900/40"
+                  >
+                    {captionCopied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        Caption Sosmed Tersalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Salin Caption Sosmed
+                      </>
+                    )}
                   </button>
                   {job.logUrl && (
                     <a

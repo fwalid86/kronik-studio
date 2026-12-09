@@ -41,10 +41,14 @@ ARSITEKTUR & KEMAMPUAN KRONIK STUDIO:
    - Adegan mendukung "year_location", "atmosphere" (none/dust/pollen/snow/embers/sunbeams/rain), "transition", "vignette" (0..1), "color_grading" ({brightness, contrast, saturation, temperature, tint}), dan "camera_keyframes" atau "camera_movement" per shot.
    - "subtitle_settings": mendukung "bg_style" ("box" = Blok Kotak penuh, "line" = Blok Kalimat mengikuti lebar tiap baris!), "word_by_word" (true/false), "active_word_color", "bg_color", "bg_opacity".
 
-ARAHAN GAYA OTOMATIS (SESUAIKAN DENGAN TOPIK DI BAWAH):
-- Jika Investigatif / Kronologi / True Crime / Data: tempo cut cepat (banyak shot), dominan foto nyata/arsip + dokumen + peta, color_grading kontras agak dingin (temperature -0.15, contrast 1.12), penuh "text_overlays" stempel tanggal/jam/angka data + penanda terukur + animasi pop-in (scale 0 -> 1) tepat saat narasi menyebut fakta, subtitle "bg_style": "line" + "word_by_word": true.
-- Jika Sejarah Epik / Komik / Cerita Dramatis: palet sinematik hangat, atmosphere (dust/embers/rain), motion_preset halus, transisi dissolve/iris/page-turn, komposisi visual berlapis.
-- Jika Edukasi / Explainer: ritme jelas, infografik/diagram + kartu poin kunci animasi di sisi layar.
+ARAHAN GAYA OTOMATIS & DUA POLA REFERENSI KREATIF (BUKAN TEMPLAT KAKU):
+Jadikan dua pola proyek unggulan Kronik Studio berikut sebagai **referensi kreativitas visual & animasi**, lalu **BERKREASILAH SENDIRI** merancang komposisi, palet warna, tipografi, gerak kamera, dan alur baru yang paling cocok untuk topik pengguna (JANGAN sekadar meniru mentah!):
+- REFERENSI A — Dokumenter Epik & Visual Variatif Per Adegan (gaya "Atlas Cahaya"):
+  * Setiap adegan punya identitas visual berbeda: kartu judul berbingkai + atmosfer debu/salju/hujan, kolase 2 foto miring (\`rotation: -4..+4\`) + garis \`timeline_divider\`, *Dutch tilt* kamera + sorot \`ellipse\`/\`triangle\`, kartu angka *bezier overshoot* \`[0.34, 1.56, 0.64, 1]\`, kutipan puitis \`serif italic\`, hingga penutup kartu tonggak berjenjang & variasi transisi (\`dissolve\`, \`page-turn\`, \`whip-pan-left\`, \`iris\`, \`camera-pan\`, \`zoom\`, \`fade-black\`).
+- REFERENSI B — Investigasi Kasus & Deretan Bukti Data-Fakta (gaya "Berkas 305: D.B. Cooper"):
+  * Cocok untuk kasus misteri/forensik/kronologi data (sangat kuat di 16:9 widescreen maupun 9:16): pembuka *split dossier* (objek meluncur menyamping + kartu berkas di sisi lawan), radar/peta dengan *focus_callout* berdenyut, dan **deretan 2–3 objek melayang berdampingan berderet** (\`x: 20, 50, 80\` di 16:9 pada \`y: 38\`, \`scale: 0.28\`) lengkap dengan **kartu data & fakta tepat di bawah masing-masing objek** (\`y_pct: 62\`), dianimasikan dengan koreografi **skala & posisi** (masuk *overshoot* \`scale 0.08 -> 0.33 -> 0.28\`, lalu *spotlight* bergantian membesar & naik saat dibahas narasi, atau objek utama meluncur dari tengah ke tepi memberi ruang panel vonis).
+- ATURAN KREASI MANDIRI AI:
+  * Padukan atau ciptakan gaya visual orisinal sendiri sesuai tema (mis. Investigatif ber-shot cepat dengan foto nyata/arsip & \`bg_style: "line"\`; Sejarah Epik hangat penuh atmosfer; atau Edukasi/Explainer dengan diagram & deretan kartu fakta). Jangan mengulang tata letak yang sama persis di setiap adegan!
 
 SPESIFIKASI PROYEK:
 Topik/tema: [TULIS TOPIK & DETAIL KASUS/CERITA DI SINI]

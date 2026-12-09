@@ -33,9 +33,11 @@ import {
 } from './server/ttsCache.ts';
 import {
   generateComicImage,
+  generateSocialCaptionForProject,
   generateStoryboardFromTopic,
   runStudioAssistant,
 } from './server/aiProviders.ts';
+import type { SocialPlatform } from './src/shared/socialCaption.ts';
 import {
   downloadImageToProjectMedia,
   searchFreeImages,
@@ -59,7 +61,10 @@ import type {
   NewsRegion,
   NewsStoryboardSource,
   NewsTrendRadar,
+  TtsProviderId,
+  VisualSourceMode,
 } from './src/shared/comicTypes.ts';
+import { interpretQuickPromptDirectives } from './src/shared/quickPromptDirectives.ts';
 import {
   cancelRenderJob,
   getRenderJob,
@@ -876,6 +881,9 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       style,
       narrationStyle,
       aspectRatio,
+      visualMode,
+      ttsVoice,
+      ttsProvider,
       newsArticles,
       newsAutoResearch,
       newsDateFrom,
@@ -888,6 +896,9 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       style?: string;
       narrationStyle?: NarrationStyleId;
       aspectRatio?: '9:16' | '16:9';
+      visualMode?: VisualSourceMode;
+      ttsVoice?: string;
+      ttsProvider?: TtsProviderId;
       newsArticles?: NewsStoryboardSource[];
       newsAutoResearch?: boolean;
       newsDateFrom?: string;
@@ -899,6 +910,19 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       res.status(400).json({ error: 'Topik cerita tidak boleh kosong.' });
       return;
     }
+
+    const promptDirectives = interpretQuickPromptDirectives(topic);
+    const effectiveRatio: '9:16' | '16:9' =
+      (promptDirectives.aspectRatio ?? aspectRatio) === '16:9' ? '16:9' : '9:16';
+    const effectiveSceneCount = promptDirectives.sceneCount ?? sceneCount ?? 4;
+    const effectiveStyle =
+      (typeof style === 'string' && style.trim() ? style.trim() : undefined) ??
+      promptDirectives.style;
+    const effectiveNarrationStyle = promptDirectives.narrationStyle ?? narrationStyle;
+    const effectiveVisualMode: VisualSourceMode | undefined =
+      visualMode && visualMode !== 'auto' ? visualMode : promptDirectives.visualMode;
+    const effectiveNewsAutoResearch =
+      effectiveVisualMode === 'ai-only' ? false : Boolean(newsAutoResearch);
 
     const normalizedNewsMode: NewsKronikMode =
       newsMode === 'chronology' ||
@@ -953,7 +977,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
         author: s.author || null,
       }));
       computedNewsRadar = buildNewsTrendRadar(syntheticItems).radar;
-    } else if (newsAutoResearch) {
+    } else if (effectiveNewsAutoResearch) {
       // Riset berita otomatis sesuai topik, rentang tanggal & mode kronik sebelum menulis naskah
       try {
         const found = await searchNewsArticles({
@@ -1043,11 +1067,14 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
 
     const result = await generateStoryboardFromTopic({
       topic: topic.trim(),
-      sceneCount: sceneCount ?? 4,
-      style: typeof style === 'string' && style.trim() ? style.trim() : undefined,
-      narrationStyle,
-      aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
-      newsSources: resolvedNewsSources,
+      sceneCount: effectiveSceneCount,
+      style: effectiveStyle,
+      narrationStyle: effectiveNarrationStyle,
+      aspectRatio: effectiveRatio,
+      visualMode: effectiveVisualMode,
+      ttsVoice: promptDirectives.ttsVoice ?? ttsVoice,
+      ttsProvider: promptDirectives.ttsProvider ?? ttsProvider,
+      newsSources: effectiveVisualMode === 'ai-only' ? [] : resolvedNewsSources,
       newsMode: normalizedNewsMode,
       newsTrendRadar: computedNewsRadar,
       newsIncludeTrendCard: newsIncludeTrendCard !== false,
@@ -1060,6 +1087,37 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
   } catch (err) {
     const formatted = formatGeminiRouteError(err, 'Gagal membuat naskah adegan AI.');
     res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
+  }
+});
+
+// Generate concise social media caption & hashtags for a project
+app.post('/api/ai/social-caption', async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      project?: ComicProject;
+      projectId?: string;
+      platform?: SocialPlatform;
+      variantSeed?: number;
+    };
+    const targetProject = body.project?.scenes
+      ? body.project
+      : body.projectId
+        ? getProjectById(body.projectId)
+        : null;
+    if (!targetProject) {
+      res.status(400).json({ error: 'Data proyek tidak ditemukan untuk membuat caption.' });
+      return;
+    }
+    const result = await generateSocialCaptionForProject({
+      project: targetProject,
+      platform: body.platform,
+      variantSeed: typeof body.variantSeed === 'number' ? body.variantSeed : 0,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal membuat caption media sosial.',
+    });
   }
 });
 

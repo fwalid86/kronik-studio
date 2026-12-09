@@ -1,22 +1,29 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   FileJson,
   FileText,
   Film,
+  Hash,
   Image as ImageIcon,
   Loader2,
   Maximize2,
   Play,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Volume2,
 } from 'lucide-react';
 import type { AspectRatioMode, ComicProject, ComicScene } from '../../shared/comicTypes';
+import { buildLocalSocialCaption, type SocialPlatform } from '../../shared/socialCaption';
 import { analyzeProjectReadiness, hasBlockingReadinessIssues, type ProjectReviewIssue } from '../../utils/projectReview';
 import { renderSceneFramePng } from '../../utils/clientSnapshot';
+import { copyTextToClipboard } from '../../utils/copyToClipboard';
+import { generateSocialCaptionOnServer } from '../../utils/studioApi';
 
 interface ReviewExportPaneProps {
   project: ComicProject;
@@ -61,6 +68,44 @@ export function ReviewExportPane({
   onReportError,
 }: ReviewExportPaneProps) {
   const [pngBusy, setPngBusy] = useState(false);
+  const [socialPlatform, setSocialPlatform] = useState<SocialPlatform>('all');
+  const [socialText, setSocialText] = useState<string>(() =>
+    buildLocalSocialCaption(project, 'all', 0).fullText
+  );
+  const [socialBusy, setSocialBusy] = useState(false);
+  const [socialSeed, setSocialSeed] = useState(0);
+  const [socialCopyState, setSocialCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+
+  useEffect(() => {
+    setSocialText(buildLocalSocialCaption(project, socialPlatform, socialSeed).fullText);
+  }, [project.id, project.title, project.scenes.length, socialPlatform, socialSeed]);
+
+  const handleGenerateAiCaption = async () => {
+    const nextSeed = socialSeed + 1;
+    setSocialSeed(nextSeed);
+    setSocialBusy(true);
+    try {
+      const res = await generateSocialCaptionOnServer({
+        project,
+        platform: socialPlatform,
+        variantSeed: nextSeed,
+      });
+      setSocialText(res.fullText);
+    } catch (err) {
+      setSocialText(buildLocalSocialCaption(project, socialPlatform, nextSeed).fullText);
+      onReportError?.(
+        err instanceof Error ? err.message : 'Gagal membuat caption otomatis.'
+      );
+    } finally {
+      setSocialBusy(false);
+    }
+  };
+
+  const handleCopySocialCaption = async () => {
+    const ok = await copyTextToClipboard(socialText.trim());
+    setSocialCopyState(ok ? 'copied' : 'error');
+    window.setTimeout(() => setSocialCopyState('idle'), 2200);
+  };
 
   const issues = analyzeProjectReadiness(project);
   const hasBlocking = hasBlockingReadinessIssues(issues);
@@ -316,6 +361,90 @@ export function ReviewExportPane({
               Frame PNG mengekspor adegan #{String(activeSceneIndex + 1).padStart(2, '0')} pada waktu playhead.
             </span>
           </p>
+        </section>
+
+        {/* Caption & Hashtag Sosmed */}
+        <section className="space-y-2.5 border-t border-[#242938] pt-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+              <Hash className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Caption & Hashtag Sosmed</span>
+            </h3>
+            <button
+              type="button"
+              disabled={socialBusy}
+              onClick={() => void handleGenerateAiCaption()}
+              title="Buat variasi baru otomatis dari isi narasi"
+              className="inline-flex h-6 items-center gap-1 rounded border border-[#6366F1]/50 bg-[#6366F1]/15 px-2 text-[10px] font-semibold text-indigo-300 transition-colors hover:bg-[#6366F1]/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {socialBusy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3 w-3" />
+              )}
+              <span>{socialBusy ? 'Menyusun…' : 'Buat Ulang'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1">
+            {(
+              [
+                { id: 'all', label: 'Umum' },
+                { id: 'tiktok', label: 'TikTok' },
+                { id: 'reels', label: 'Reels' },
+                { id: 'shorts', label: 'Shorts' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSocialPlatform(opt.id)}
+                className={`rounded border px-1.5 py-1 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                  socialPlatform === opt.id
+                    ? 'border-[#6366F1] bg-[#6366F1] text-white'
+                    : 'border-[#242938] bg-[#181C27] text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <textarea
+            value={socialText}
+            onChange={(e) => setSocialText(e.target.value)}
+            rows={5}
+            aria-label="Caption dan hashtag media sosial"
+            className="studio-scroll w-full resize-y rounded border border-[#242938] bg-[#0B0D12] p-2.5 text-[11px] leading-relaxed text-slate-200 focus:border-[#6366F1] focus:outline-none"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] text-slate-500">
+              {socialCopyState === 'copied'
+                ? 'Tersalin ke clipboard!'
+                : socialCopyState === 'error'
+                  ? 'Gagal salin, tekan Ctrl+C'
+                  : `${socialText.length} karakter`}
+            </span>
+            <button
+              type="button"
+              disabled={!socialText.trim()}
+              onClick={() => void handleCopySocialCaption()}
+              className="inline-flex h-8 items-center gap-1.5 rounded border border-emerald-600/60 bg-emerald-600/20 px-3 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-600/30 disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              {socialCopyState === 'copied' ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Salin Caption</span>
+                </>
+              )}
+            </button>
+          </div>
         </section>
       </div>
     </aside>

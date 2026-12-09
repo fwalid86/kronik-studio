@@ -645,6 +645,8 @@ export interface NewsStoryboardSource {
   images?: string[];
 }
 
+export type VisualSourceMode = 'auto' | 'ai-only' | 'real-photo-only';
+
 export interface ComicProject {
   id: string;
   title: string;
@@ -656,6 +658,7 @@ export interface ComicProject {
   ttsStyle?: NarrationStyleId;
   aiImageProvider: AiImageProviderId;
   freeImageProvider?: FreeImageProviderId;
+  visualMode?: VisualSourceMode;
   comicStylePrompt: string;
   audioSettings: ProjectAudioSettings;
   scenes: ComicScene[];

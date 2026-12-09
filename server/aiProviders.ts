@@ -4,12 +4,24 @@ import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentResponse } from '
 import type {
   AiImageProviderId,
   AspectRatioMode,
+  ComicProject,
   NarrationStyleId,
   NewsKronikMode,
   NewsStoryboardSource,
   NewsTrendRadar,
+  TtsProviderId,
+  VisualSourceMode,
 } from '../src/shared/comicTypes.ts';
-import { getNarrationStyle } from '../src/shared/narrationStyles.ts';
+import {
+  interpretQuickPromptDirectives,
+  type QuickPromptDirectives,
+} from '../src/shared/quickPromptDirectives.ts';
+import {
+  buildLocalSocialCaption,
+  type SocialCaptionResult,
+  type SocialPlatform,
+} from '../src/shared/socialCaption.ts';
+import { getNarrationStyle, NARRATION_STYLES } from '../src/shared/narrationStyles.ts';
 import { getProjectMediaDir } from './storage.ts';
 import {
   getApiKeys,
@@ -1324,6 +1336,10 @@ ATURAN KREATIVITAS, KOORDINAT LAYAR (ANTI-TUMPANG TINDIH) & SINKRONISASI BINGKAI
   * Prioritaskan **foto/arsip nyata** (visualType: "real_photo" | "archival_photography" | "documentary_photography" | "evidence_photo" | "news_photo") untuk topik nyata/sejarah/dokumenter/berita/tempat/tokoh, kecuali user meminta gaya komik/kartun/fantasi.
   * Wajib sertakan searchKeywords berisi **2–4 kata benda/tokoh/lokasi spesifik tanpa kata pengisi** (contoh BAIK: "Banda Neira fort", "Soekarno 1945 Jakarta"; contoh BURUK: "Close-up dramatic archival photograph of").
 - Saat user minta dibuatkan adegan/proyek kreatif, rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan foto nyata + ilustrasi, overlayObjects (foto melayang beranimasi di dalam shot!), grading warna, atmosfer, kamera, textOverlays beranimasi di zona aman, shapes (HANYA jika punya purpose jelas), dan gaya subtitle!
+- DUA REFERENSI KREATIF UNGGULAN (ACUAN INSPIRASI, WAJIB BERKREASI SENDIRI):
+  1) Pola "Atlas Cahaya" (9:16/16:9 Dokumenter Epik Multi-Gaya): tiap adegan tampil beda—pembuka berbingkai, kolase 2 foto miring + timeline_divider, Dutch tilt kamera + sorot ellipse/triangle, kartu KPI bezier overshoot, kutipan serif italic, penutup kartu berjenjang, serta ragam transisi & atmosfer.
+  2) Pola "Berkas 305" (16:9/9:16 Investigasi Kasus & Deretan Bukti Beranimasi): split dossier asimetris, radar + focus_callout, serta **deretan 2–3 objek melayang berdampingan berderet** (mis. di 16:9 x=20, 50, 80 pada y=38, scale=0.28) dengan **kartu data/fakta tepat di bawah tiap objek** (yPct=62, widthPct=26) disertai **animasi skala & posisi dinamis** (masuk overshoot, spotlight membesar & naik bergantian saat dibahas, lalu meluncur memberi ruang kesimpulan).
+  * PENTING: Jadikan keduanya acuan kualitas, BUKAN cetakan kaku—AI wajib berkreasi sendiri memadukan warna, tipografi, ritme kamera, dan tata letak baru yang paling sesuai dengan cerita user!
 
 DAFTAR AKSI:
 - create_project(title?, topic?, style?, aspectRatio?, sceneCount?) — isi topic (dan style mis. 'investigative_documentary'|'historical_epic'|'explainer_data'|'comic_drama') agar AI langsung membangun proyek lengkap dengan adegan, shot campuran foto/ilustrasi, foto melayang overlayObjects, overlay data/kronologi beranimasi, subtitle cues, TTS & visual otomatis!
@@ -1743,12 +1759,30 @@ export interface GeneratedSubtitleStyleDraft {
   fontFamily?: 'sans' | 'serif' | 'mono';
 }
 
+export interface GeneratedProjectDirectivesDraft {
+  aspectRatio?: AspectRatioMode;
+  sceneCount?: number;
+  visualMode?: VisualSourceMode;
+  includeNewsPhotos?: boolean;
+  ttsProvider?: TtsProviderId;
+  ttsVoice?: string;
+  voiceGender?: 'male' | 'female';
+  narrationStyle?: NarrationStyleId;
+  bgmEnabled?: boolean;
+  bgmVolume?: number;
+  subtitleEnabled?: boolean;
+  interpretationSummary?: string;
+}
+
 export async function generateStoryboardFromTopic(params: {
   topic: string;
   sceneCount: number;
   style?: string;
   narrationStyle?: NarrationStyleId;
   aspectRatio?: AspectRatioMode;
+  visualMode?: VisualSourceMode;
+  ttsVoice?: string;
+  ttsProvider?: TtsProviderId;
   newsSources?: NewsStoryboardSource[];
   newsMode?: NewsKronikMode;
   newsTrendRadar?: NewsTrendRadar;
@@ -1758,6 +1792,7 @@ export async function generateStoryboardFromTopic(params: {
   stylePreset?: string;
   comicStylePrompt?: string;
   subtitleStyle?: GeneratedSubtitleStyleDraft;
+  projectDirectives?: GeneratedProjectDirectivesDraft;
   scenes: GeneratedStorySceneDraft[];
 }> {
   if (getApiKeys('GEMINI_API_KEY').length === 0) {
@@ -1766,21 +1801,46 @@ export async function generateStoryboardFromTopic(params: {
     );
   }
 
-  const count = Math.max(1, Math.min(12, Math.round(params.sceneCount || 4)));
-  const ratio: AspectRatioMode = params.aspectRatio === '16:9' ? '16:9' : '9:16';
+  const ruleDirectives = interpretQuickPromptDirectives(params.topic);
+  const resolvedStyle =
+    (typeof params.style === 'string' && params.style.trim() ? params.style.trim() : undefined) ??
+    ruleDirectives.style;
+  const resolvedVisualMode: VisualSourceMode =
+    params.visualMode && params.visualMode !== 'auto'
+      ? params.visualMode
+      : ruleDirectives.visualMode ??
+        (resolvedStyle && /(komik|comic|kartun|cartoon|anime|manga)/i.test(resolvedStyle)
+          ? 'ai-only'
+          : 'auto');
+  const count = Math.max(
+    1,
+    Math.min(12, Math.round(ruleDirectives.sceneCount ?? params.sceneCount ?? 4))
+  );
+  const ratio: AspectRatioMode =
+    (ruleDirectives.aspectRatio ?? params.aspectRatio) === '16:9' ? '16:9' : '9:16';
   const ratioDesc =
     ratio === '16:9'
       ? '16:9 lanskap widescreen (1920x1080)'
       : '9:16 potret vertikal (1080x1920)';
-  const styleInstruction = params.style?.trim()
-    ? `Gaya video yang dipilih: "${params.style.trim()}".`
-    : 'Deteksi gaya video terbaik secara otomatis dari topik (prioritaskan gaya dokumenter/investigasi dengan foto nyata kecuali topik meminta gaya komik/kartun/fantasi).';
-  const narrationStyleDef = params.narrationStyle
-    ? getNarrationStyle(params.narrationStyle)
+  const styleInstruction = resolvedStyle
+    ? `Gaya video yang diminta: "${resolvedStyle}".`
+    : 'Deteksi gaya video terbaik secara otomatis dari prompt/topik pengguna (prioritaskan gaya dokumenter/investigasi dengan foto nyata KECUALI prompt meminta komik, kartun, anime, fantasi, atau melarang foto asli).';
+  const visualSourceInstruction =
+    resolvedVisualMode === 'ai-only'
+      ? 'ATURAN KERAS VISUAL (WAJIB DIPATUHI): Pengguna meminta ilustrasi/komik AI MURNI dan MELARANG foto asli! Seluruh shots[] dan overlayObjects[] WAJIB memakai visualType "comic_panel", "historical_illustration", atau "ai_illustration" (DILARANG KERAS memakai "real_photo", "archival_photography", "documentary_photography", "evidence_photo", atau "news_photo"). Tulis visualPrompt & comicStylePrompt dengan gaya komik/ilustrasi yang konsisten!'
+      : resolvedVisualMode === 'real-photo-only'
+        ? 'ATURAN KERAS VISUAL: Pengguna meminta FOTO NYATA / ARSIP / BERITA asli. Gunakan visualType "real_photo" | "archival_photography" | "documentary_photography" | "news_photo" pada semua shot utama.'
+        : 'Pemilihan visual cerdas: utamakan foto nyata untuk topik fakta/sejarah/kasus/berita, atau ilustrasi AI untuk komik/fantasi/rekonstruksi.';
+  const effectiveNarrationStyleId = ruleDirectives.narrationStyle ?? params.narrationStyle;
+  const narrationStyleDef = effectiveNarrationStyleId
+    ? getNarrationStyle(effectiveNarrationStyleId)
     : null;
   const narrationToneInstruction = narrationStyleDef
     ? `Gaya narasi / voiceover yang wajib digunakan di seluruh narrationText & shot.narration: "${narrationStyleDef.label}" — ${narrationStyleDef.writerInstruction}`
     : '';
+  const allNarrationStylesList = NARRATION_STYLES.map(
+    (st) => `${st.id} ("${st.label}": ${st.shortDesc})`
+  ).join(', ');
 
   const newsMode: NewsKronikMode =
     params.newsMode === 'chronology' ||
@@ -1910,23 +1970,59 @@ ${newsModeInstruction}
   const response = await generateContentWithModelFallback(async (ai, model) =>
     ai.models.generateContent({
       model,
-      contents: `Kamu adalah sutradara kreatif & motion designer Kronik Studio. Buatlah produksi video narasi dalam Bahasa Indonesia tentang topik: "${params.topic}".
-Rasio kanvas target: ${ratioDesc}.
-${styleInstruction}
-${narrationToneInstruction}${newsDossierBlock}
-Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur memikat sejak detik pertama.
+      contents: `Kamu adalah sutradara kreatif, motion designer, sekaligus AI Assistant ahli di Kronik Studio.
+Tugasmu menerjemahkan SEMUA maksud & instruksi teknis di dalam prompt pengguna berikut menjadi konfigurasi proyek + naskah produksi lengkap dalam Bahasa Indonesia:
+Prompt Pengguna: "${params.topic}"
+
+KONTEKS TERDETEKSI & TARGET:
+- Rasio kanvas target: ${ratioDesc}
+- ${styleInstruction}
+- ${visualSourceInstruction}
+- ${narrationToneInstruction || 'Sesuaikan gaya narasi dengan permintaan prompt pengguna.'}${newsDossierBlock}
+- Bagi menjadi tepat ${count} adegan yang saling bersambung dengan alur memikat sejak detik pertama.
+- PENTING: Pisahkan antara INSTRUKSI PRODUKSI (seperti "pakai suara pria", "buat gaya komik jangan pakai foto asli", "tanpa musik", "versi short") dengan ISI CERITA! JANGAN menulis kalimat perintah seperti "pakai suara pria" atau "jangan pakai foto asli" ke dalam teks narasi (narrationText/subtitle)! Terapkan instruksi itu ke dalam "projectDirectives", "visualType", "comicStylePrompt", dan "subtitleStyle".
+
+PENGETAHUAN LENGKAP FITUR & FUNGSI KRONIK STUDIO (GUNAKAN & PETAKAN KE "projectDirectives"):
+1. VOICEOVER / SUARA AI (ttsProvider & ttsVoice):
+   - edge-tts (Gratis):
+     * "id-ID-ArdiNeural" (Indonesia Pria Natural — pilih ini bila user minta suara pria / laki-laki / cowok / bapak!)
+     * "id-ID-GadisNeural" (Indonesia Wanita Natural — pilih ini bila user minta suara wanita / perempuan / cewek / ibu!)
+     * "en-US-GuyNeural" (English Pria), "en-US-AriaNeural" (English Wanita)
+     * "ms-MY-YasminNeural" (Melayu Wanita), "ja-JP-NanamiNeural" (Jepang Wanita)
+   - gemini-tts (Gemini Studio TTS): "Charon" (Pria Berat/Dramatis), "Fenrir" (Pria Mendalam/Dokumenter), "Puck" (Pria Hangat), "Kore" (Wanita Tegas), "Zephyr" (Wanita Puitis)
+   - openai-tts: "onyx" (Pria Dalam), "echo" (Pria Klasik), "nova" (Wanita Hangat), "alloy" (Netral), "shimmer" (Ekspresif)
+   - elevenlabs-tts: "pNInz6obpgDQGcFmaJgB" (Adam · Pria), "21m00Tcm4TlvDq8ikWAM" (Rachel · Wanita), "EXAVITQu4vr4xnSDxMaL" (Bella)
+2. 12 GAYA NARASI (narrationStyle): ${allNarrationStylesList}.
+3. MODE VISUAL (visualMode):
+   - "ai-only": Ilustrasi / Komik / Kartun / Anime AI penuh — TANPA foto asli/berita (isi includeNewsPhotos: false, semua shot & overlay pakai "comic_panel" / "ai_illustration" / "historical_illustration"). WAJIB dipilih bila user minta komik, kartun, anime, atau mengatakan "jangan pakai foto asli / tanpa foto nyata"!
+   - "real-photo-only": Foto nyata/arsip/berita saja ("real_photo", "archival_photography", "documentary_photography", "news_photo").
+   - "auto": Campuran cerdas (foto nyata untuk fakta/kasus/sejarah + ilustrasi/peta/infografik untuk rekonstruksi).
+4. RASIO, ADEGAN, SUBTITLE & MUSIK:
+   - aspectRatio: "9:16" (Short/Reels/TikTok/Vertikal) | "16:9" (YouTube/Lanskap/Widescreen).
+   - subtitleStyle: { bgStyle: "box"|"line", wordByWord: boolean, activeWordColor, fontFamily: "sans"|"serif"|"mono", bgColor, bgOpacity }; global subtitleEnabled (false hanya jika user minta tanpa subtitle).
+   - bgmEnabled (false jika user minta tanpa musik/backsound), bgmVolume (0.1..0.4, otomatis ducking saat narasi bicara).
+5. EFEK & KAMERA KRONIK STUDIO:
+   - atmosphere: "none"|"dust"|"pollen"|"snow"|"embers"|"sunbeams"|"rain"
+   - transition: "none"|"dissolve"|"fade-black"|"slide-left"|"slide-right"|"slide-up"|"zoom"|"whip-pan-left"|"whip-pan-right"|"push-left"|"push-right"|"iris"|"camera-pan"|"page-turn"
+   - colorGrading ({brightness, contrast, saturation, temperature, tint}), vignetteIntensity (0..1), cameraMotionPreset, keyframes skala/posisi (scale 0..10), overlayObjects, textOverlays, shapes (hanya 4 purpose valid: photo_frame|text_backdrop|timeline_divider|focus_callout).
 
 ARAHAN KREATIVITAS SESUAI GAYA & NARASI:
-1. GAYA INVESTIGATIF / KRONOLOGI / KASUS NYATA / SEJARAH NYATA / DATA / BERITA (PRIORITAS FOTO NYATA):
+1. GAYA INVESTIGATIF / KRONOLOGI / KASUS NYATA / SEJARAH NYATA / DATA / BERITA:
    - Gunakan BANYAK shot cepat per adegan (3 hingga 7 shot per adegan, tiap fakta/lokasi/kronologi ganti visual!).
-   - UTAMAKAN foto nyata/arsip nyata ("real_photo", "archival_photography", "documentary_photography", "evidence_photo", "news_photo") pada mayoritas shot (minimal 60–80% shot bila topik dunia nyata/sejarah/kasus/tempat/tokoh), dan padukan dengan rekonstruksi/peta/infografik ("historical_reconstruction", "animated_map", "data_infographic") untuk hal yang tak ada fotonya.
+   - Jika visualMode != "ai-only", UTAMAKAN foto nyata/arsip nyata ("real_photo", "archival_photography", "documentary_photography", "evidence_photo", "news_photo") pada mayoritas shot (minimal 60–80%), padukan dengan "historical_reconstruction" / "animated_map" / "data_infographic". Jika visualMode === "ai-only", tetap buat adegan cepat namun semua shot pakai "comic_panel" / "historical_illustration" / "ai_illustration"!
    - Sertakan "textOverlays" (stempel tanggal/jam kronologi, angka data/statistik, label bukti, lower-third dengan kicker, fontFamily:"mono"|"sans", bgColor, bgOpacity, borderColor, & animasi keyframes pop-in!).
    - Hanya tambahkan "shapes" jika memiliki fungsi jelas (purpose: "photo_frame" | "text_backdrop" | "timeline_divider" | "focus_callout") dengan pairWith bila berpasangan; jika tidak perlu, biarkan shapes: [].
    - Atur colorGrading agak tegas/kontras (mis. contrast 1.1, saturation 0.88, temperature -0.1) & subtitleStyle { bgStyle: "line", wordByWord: true, activeWordColor: "#FACC15" }.
-2. GAYA KOMIK / KARTUN / FANTASI / FIKSI (HANYA JIKA TOPIK/GAYA MEMINTA):
-   - 2–4 shot sinematik per adegan dengan "historical_illustration" / "ai_illustration" + atmosphere (dust/embers/rain/sunbeams), transisi dissolve/iris/page-turn, dan gerak kamera/layer halus.
+2. GAYA KOMIK / KARTUN / FANTASI / FIKSI (atau jika user meminta komik / tanpa foto asli):
+   - 2–5 shot sinematik bergaya komik/ilustrasi per adegan dengan visualType "comic_panel" / "ai_illustration" / "historical_illustration" (DILARANG memakai "real_photo"), panel dinamis, overlayObjects bergaya komik, atmosphere (dust/embers/rain/sunbeams), transisi page-turn/iris/whip-pan-left/dissolve, serta gerak kamera/skala ekspresif.
+   - Tulis comicStylePrompt dalam Bahasa Inggris secara kaya sesuai gaya komik yang diminta (mis. "Graphic novel comic panel art, crisp ink linework, cel-shaded dramatic lighting, vibrant comic colors, no text").
 3. GAYA EDUKASI / EXPLAINER:
-   - Pacing terstruktur (2–5 shot), campuran foto nyata objek/tempat + diagram/infografik + kartu poin kunci beranimasi (textOverlays, plus shape hanya jika berfungsi sebagai backdrop/divider/callout).
+   - Pacing terstruktur (2–5 shot), campuran objek/tempat + diagram/infografik + kartu poin kunci beranimasi (textOverlays, plus shape hanya jika berfungsi sebagai backdrop/divider/callout).
+
+DUA REFERENSI KREATIF UNGGULAN (ACUAN KUALITAS — WAJIB BERKREASI SENDIRI):
+1) Pola "Atlas Cahaya" (Dokumenter Epik Multi-Gaya): tiap adegan memiliki penyajian visual unik—pembuka berbingkai, kolase 2 foto miring + timeline_divider, sorotan focus_callout presisi, kartu KPI beranimasi overshoot, kutipan serif italic, dan penutup kartu berjenjang dengan variasi transition & atmosphere.
+2) Pola "Berkas 305" (Investigasi Kasus & Deretan Bukti Data-Fakta): tata letak asimetris split dossier, radar + focus_callout, serta teknik **deretan 2–3 objek melayang berdampingan berderet** (${ratio === '16:9' ? 'mis. xPct 20, 50, 80 pada yPct 38, scale 0.27..0.32' : 'mis. xPct 26, 74 atau 3 serangkai ringkas pada yPct 34, scale 0.26..0.30'}) dengan **kartu data/fakta tepat di bawah tiap objek** (yPct 60..64) dan **animasi skala + posisi dinamis** (keyframes: t=0 scale 0.08 masuk overshoot ke 0.32 -> menyorot membesar & naik saat dibahas -> menggeser ruang untuk kesimpulan!).
+- PENTING: Gunakan keduanya hanya sebagai inspirasi standar sinematik, BUKAN cetakan kaku. Rancang palet, komposisi, tipografi, variasi kamera, dan ide kreatif baru yang orisinal sesuai topik "${params.topic}"!
 
 ATURAN PRESISI KOORDINAT SCREEN, UKURAN OBJEK, OVERLAP & SHAPE (WAJIB DIPATUHI):
 - DIMENSI KANVAS & MATEMATIKA PIKSEL (${ratio}):
@@ -1951,19 +2047,20 @@ ATURAN PRESISI KOORDINAT SCREEN, UKURAN OBJEK, OVERLAP & SHAPE (WAJIB DIPATUHI):
     4) "focus_callout": penanda sorotan bukti/lokasi penting ("ellipse"/"rectangle", fillOpacity 0..0.12, stroke tegas, ukuran pas dengan rasio kanvas: ${ratio === '9:16' ? 'lingkaran heightPct ≈ widthPct * 9 / 16' : 'lingkaran heightPct ≈ widthPct * 16 / 9'}).
 - SHOT LAYER, OBJEK MELAYANG DI DALAM SHOT (overlayObjects) & MOTION:
   * Setiap shot utama full-screen WAJIB layerRole: "background", fitMode: "cover" agar latar belakang memenuhi layar tanpa celah hitam.
-  * Di setiap adegan, sertakan 1 hingga 3 "overlayObjects[]" (foto melayang / potret tokoh / bukti dokumen / artefak / peta) yang muncul tepat di atas background shot selaras dengan kata kunci narasi dan TIDAK bertumpuk dengan textOverlays/subtitle!
+  * Di setiap adegan, sertakan 1 hingga 3 "overlayObjects[]" (foto melayang / potret tokoh / bukti dokumen / artefak / peta; bisa tampil bergiliran ATAU berdampingan berderet menampilkan data & fakta bersama textOverlays di bawahnya) yang muncul tepat di atas background shot selaras dengan kata kunci narasi dan TIDAK bertumpuk dengan textOverlays/subtitle!
   * Aturan penempatan, ukuran & animasi overlayObjects[]:
     - Kaitkan via shotIndex (0-based) dan cueIndex (0-based frasa subtitle ke-berapa di adegan saat objek itu disebut narator) sehingga objek muncul tepat saat kata kuncinya diucapkan dan bertahan sampai akhir shot!
-    - Posisi aman: xPct 28..72 (variasikan kiri/tengah/kanan antar objek mis. 34, 66, atau 50), yPct 28..56 (jauhi badge header yPct < 22 dan jauhi subtitle yPct > 68). Jika ada textOverlay di sisi kiri/atas, taruh overlayObject di sisi berlawanan!
-    - Ukuran proporsional: scale 0.36..0.54 (jangan >= 0.78), rotationDeg halus -4..4 (mis. -2.5 atau 2.5 agar seperti kartu/foto dokumenter hidup).
-    - Transisi & gerak melayang WAJIB hidup: isi transitionIn (pilih bervariasi: "zoom-in" | "slide-up" | "slide-left" | "slide-right" | "wipe-left" | "fade", durationSec: 0.35), transitionOut ("fade" | "zoom-out" | "slide-down", durationSec: 0.26), motionPreset ("float" | "sway" | "ken-zoom-in"), DAN minimal 2 keyframes lokal (time mulai 0, mis. t=0 {y: y+3, scale: scale*0.86, opacity: 0.9} -> t=0.35 {y, scale, opacity: 1} -> t=2.2 {y: y-1.5, scale: scale*1.04, opacity: 1}).
+    - Posisi aman: xPct ${ratio === '16:9' ? '18..82' : '24..76'} (variasikan kiri/tengah/kanan antar objek atau susun berderet sejajar di 16:9 mis. 20, 50, 80), yPct 28..56 (jauhi badge header yPct < 22 dan jauhi subtitle yPct > 68). Jika ada textOverlay di sisi kiri/atas, taruh overlayObject di sisi berlawanan atau tepat di atas kartu datanya!
+    - Ukuran proporsional: scale 0.26..0.54 (pakai 0.26..0.33 saat 3 objek berdampingan berderet; jangan >= 0.78), rotationDeg halus -4..4 (mis. -2.5 atau 2.5 agar seperti kartu/foto dokumenter hidup).
+    - Transisi & animasi skala+posisi WAJIB hidup: isi transitionIn (pilih bervariasi: "zoom-in" | "slide-up" | "slide-left" | "slide-right" | "wipe-left" | "fade", durationSec: 0.35), transitionOut ("fade" | "zoom-out" | "slide-down", durationSec: 0.26), motionPreset ("float" | "sway" | "ken-zoom-in"), DAN minimal 2–4 keyframes lokal beranimasi skala+posisi (time mulai 0, mis. t=0 {x: x+8, y: y+8, scale: 0.08, opacity: 0} -> t=0.45 {x, y, scale: scale*1.1, opacity: 1, easing:"ease-out"} -> t=1.2 {x, y, scale, opacity: 1} -> t=2.6 {x, y: y-2, scale: scale*1.04, opacity: 1}).
     - searchKeywords pada overlayObjects[] WAJIB berbeda dan lebih spesifik daripada searchKeywords shot background-nya (mis. background adalah lokasi kejadian/suasana, overlayObjects adalah foto tokoh/dokumen/peta/benda yang dibahas narator).
   * Tiap background shot juga wajib mengisi motionPreset (ken-zoom-in | ken-zoom-out | pan-left | pan-right | pan-up | float) ATAU keyframes (x/y/scale/opacity) dengan >= 2 titik mulus. Untuk keyframes di dalam shot/overlayObject/textOverlay/shape, tulis waktu mulai dari 0 (detik awal kemunculan item itu) lalu 0.35 atau 2.2.
 - KATA KUNCI FOTO NYATA (searchKeywords):
   * WAJIB isi searchKeywords pada setiap shot dan setiap overlayObject dengan **2–4 kata benda/nama tokoh/nama lokasi/peristiwa konkret dalam Bahasa Inggris atau Indonesia** tanpa kata sifat/kamera seperti "close-up", "cinematic", "dramatic", "archival photograph of" (contoh BAIK: "Banda Neira fort", "Louvre Mona Lisa", "Jakarta proclamation 1945", "Puncak Jaya Papua").
 
 DETAIL FIELD YANG HARUS DIHASILKAN:
-- projectTitle, stylePreset, comicStylePrompt (prompt gaya visual global Bahasa Inggris, no text)
+- projectTitle (judul bersih tanpa mengulang perintah suara/rasio), stylePreset, comicStylePrompt (prompt gaya visual global Bahasa Inggris, no text)
+- projectDirectives: rangkuman penerjemahan instruksi dari prompt user { aspectRatio ('9:16'|'16:9'), sceneCount, visualMode ('auto'|'ai-only'|'real-photo-only'), includeNewsPhotos (boolean), ttsProvider ('edge-tts'|'gemini-tts'|'openai-tts'|'elevenlabs-tts'), ttsVoice, voiceGender ('male'|'female'), narrationStyle, bgmEnabled (boolean), bgmVolume, subtitleEnabled (boolean), interpretationSummary (kalimat ringkas apa saja yang diterapkan dari prompt) }
 - subtitleStyle: { bgStyle ('box'|'line'), bgColor, bgOpacity, wordByWord, activeWordColor, fontFamily }
 - scenes[]:
   * title, yearLocation, narrationText (2–4 kalimat mengalir), comicCaption (maks 22 kata), visualPrompt, atmosphere, transition, cameraMotionPreset, vignetteIntensity (0..1)
@@ -1995,6 +2092,23 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
             projectTitle: { type: Type.STRING },
             stylePreset: { type: Type.STRING },
             comicStylePrompt: { type: Type.STRING },
+            projectDirectives: {
+              type: Type.OBJECT,
+              properties: {
+                aspectRatio: { type: Type.STRING },
+                sceneCount: { type: Type.NUMBER },
+                visualMode: { type: Type.STRING },
+                includeNewsPhotos: { type: Type.BOOLEAN },
+                ttsProvider: { type: Type.STRING },
+                ttsVoice: { type: Type.STRING },
+                voiceGender: { type: Type.STRING },
+                narrationStyle: { type: Type.STRING },
+                bgmEnabled: { type: Type.BOOLEAN },
+                bgmVolume: { type: Type.NUMBER },
+                subtitleEnabled: { type: Type.BOOLEAN },
+                interpretationSummary: { type: Type.STRING },
+              },
+            },
             subtitleStyle: {
               type: Type.OBJECT,
               properties: {
@@ -2166,11 +2280,87 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
     stylePreset?: string;
     comicStylePrompt?: string;
     subtitleStyle?: GeneratedSubtitleStyleDraft;
+    projectDirectives?: GeneratedProjectDirectivesDraft;
     scenes?: GeneratedStorySceneDraft[];
   };
   if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
     throw new Error('Model AI tidak menghasilkan daftar adegan yang valid.');
   }
+
+  const aiDir = parsed.projectDirectives ?? {};
+  const finalVisualMode: VisualSourceMode =
+    params.visualMode && params.visualMode !== 'auto'
+      ? params.visualMode
+      : ruleDirectives.visualMode ??
+        (aiDir.visualMode === 'ai-only' || aiDir.visualMode === 'real-photo-only'
+          ? aiDir.visualMode
+          : resolvedVisualMode);
+
+  const mergedDirectives: GeneratedProjectDirectivesDraft = {
+    aspectRatio:
+      ruleDirectives.aspectRatio ??
+      (aiDir.aspectRatio === '16:9' || aiDir.aspectRatio === '9:16'
+        ? aiDir.aspectRatio
+        : ratio),
+    sceneCount: ruleDirectives.sceneCount ?? aiDir.sceneCount ?? count,
+    visualMode: finalVisualMode,
+    includeNewsPhotos:
+      finalVisualMode === 'ai-only'
+        ? false
+        : ruleDirectives.includeNewsPhotos ?? aiDir.includeNewsPhotos,
+    ttsProvider:
+      ruleDirectives.ttsProvider ??
+      params.ttsProvider ??
+      (aiDir.ttsProvider as TtsProviderId | undefined) ??
+      'edge-tts',
+    ttsVoice: ruleDirectives.ttsVoice ?? params.ttsVoice ?? aiDir.ttsVoice,
+    voiceGender:
+      ruleDirectives.voiceGender ??
+      (aiDir.voiceGender === 'male' || aiDir.voiceGender === 'female'
+        ? aiDir.voiceGender
+        : undefined),
+    narrationStyle:
+      ruleDirectives.narrationStyle ??
+      (aiDir.narrationStyle as NarrationStyleId | undefined) ??
+      params.narrationStyle,
+    bgmEnabled: ruleDirectives.bgmEnabled ?? aiDir.bgmEnabled,
+    bgmVolume: ruleDirectives.bgmVolume ?? aiDir.bgmVolume,
+    subtitleEnabled: ruleDirectives.subtitleEnabled ?? aiDir.subtitleEnabled,
+    interpretationSummary:
+      [ruleDirectives.interpretationSummary, aiDir.interpretationSummary]
+        .filter((s) => typeof s === 'string' && s.trim().length > 0)
+        .join(' · ') || undefined,
+  };
+
+  // Pastikan jika mode AI-only ("buat komik" / "jangan pakai foto asli"), tidak ada visualType real_photo yang lolos
+  const sanitizedScenes: GeneratedStorySceneDraft[] =
+    finalVisualMode === 'ai-only'
+      ? parsed.scenes.map((sc) => ({
+          ...sc,
+          shots: Array.isArray(sc.shots)
+            ? sc.shots.map((sh) => ({
+                ...sh,
+                visualType:
+                  /(real_photo|archival_photography|documentary_photography|evidence_photo|news_photo)/i.test(
+                    String(sh.visualType || '')
+                  )
+                    ? 'comic_panel'
+                    : sh.visualType || 'comic_panel',
+              }))
+            : sc.shots,
+          overlayObjects: Array.isArray(sc.overlayObjects)
+            ? sc.overlayObjects.map((ov) => ({
+                ...ov,
+                visualType:
+                  /(real_photo|archival_photography|documentary_photography|evidence_photo|news_photo)/i.test(
+                    String(ov.visualType || '')
+                  )
+                    ? 'comic_panel'
+                    : ov.visualType || 'comic_panel',
+              }))
+            : sc.overlayObjects,
+        }))
+      : parsed.scenes;
 
   const resolvedProjectTitle =
     String(
@@ -2185,6 +2375,101 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
     stylePreset: parsed.stylePreset,
     comicStylePrompt: parsed.comicStylePrompt,
     subtitleStyle: parsed.subtitleStyle,
-    scenes: parsed.scenes,
+    projectDirectives: mergedDirectives,
+    scenes: sanitizedScenes,
   };
+}
+
+export async function generateSocialCaptionForProject(params: {
+  project: ComicProject;
+  platform?: SocialPlatform;
+  variantSeed?: number;
+}): Promise<SocialCaptionResult> {
+  const platform: SocialPlatform =
+    params.platform === 'tiktok' ||
+    params.platform === 'reels' ||
+    params.platform === 'shorts'
+      ? params.platform
+      : 'all';
+  const fallback = buildLocalSocialCaption(params.project, platform, params.variantSeed ?? 0);
+
+  if (getApiKeys('GEMINI_API_KEY').length === 0) {
+    return fallback;
+  }
+
+  const sceneSummary = (params.project.scenes || [])
+    .slice(0, 10)
+    .map((s, idx) => {
+      const loc = s.yearLocation ? ` (${s.yearLocation})` : '';
+      const nar = (s.narrationText || '').trim();
+      return `${idx + 1}. ${s.title || `Adegan ${idx + 1}`}${loc}: ${nar}`;
+    })
+    .join('\n');
+
+  const platformNote =
+    platform === 'tiktok'
+      ? 'Target platform: TikTok (hook tajam di baris pertama, santai tapi informatif, CTA ajak komentar/simpan).'
+      : platform === 'reels'
+        ? 'Target platform: Instagram Reels (ringkas, elegan, CTA simpan/bagikan).'
+        : platform === 'shorts'
+          ? 'Target platform: YouTube Shorts (hook rasa ingin tahu kuat, ringkas, CTA like/subscribe).'
+          : 'Target platform: Lintas platform (TikTok, Instagram Reels, YouTube Shorts).';
+
+  const prompt = `Buatkan caption media sosial berbahasa Indonesia yang ringkas, menarik, dan siap salin untuk video dokumenter/komik pendek berikut.
+
+Judul: ${params.project.title || 'Proyek Kronik'}
+${platformNote}
+
+Ringkasan Adegan:
+${sceneSummary}
+
+Aturan ketat:
+- Caption maksimal 2-3 kalimat pendek (hook kuat + inti cerita + ajakan interaksi singkat), tidak bertele-tele, tanpa emoji berlebihan (maksimal 1-2 emoji atau tanpa emoji).
+- Sertakan 6 sampai 8 hashtag yang relevan, ringkas, tanpa spasi (diawali #), kombinasi spesifik topik dan umum.
+- Kembalikan JSON valid dengan field "caption" (string) dan "hashtags" (array of strings).`;
+
+  try {
+    const response = await generateContentWithModelFallback((ai, model) =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              caption: { type: Type.STRING },
+              hashtags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ['caption', 'hashtags'],
+          },
+        },
+      })
+    );
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      caption?: string;
+      hashtags?: string[];
+    };
+    const caption = String(parsed.caption || '').trim();
+    const hashtags = Array.isArray(parsed.hashtags)
+      ? parsed.hashtags
+          .map((h) => String(h || '').trim().replace(/\s+/g, ''))
+          .filter(Boolean)
+          .map((h) => (h.startsWith('#') ? h : `#${h}`))
+          .slice(0, 10)
+      : fallback.hashtags;
+    if (!caption) return fallback;
+    const cleanTags = hashtags.length > 0 ? hashtags : fallback.hashtags;
+    return {
+      caption,
+      hashtags: cleanTags,
+      fullText: `${caption}\n\n${cleanTags.join(' ')}`.trim(),
+      source: 'gemini',
+    };
+  } catch {
+    return fallback;
+  }
 }

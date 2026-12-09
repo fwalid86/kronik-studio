@@ -30,8 +30,11 @@ import type {
   NewsKronikMode,
   NewsStoryboardSource,
   ProviderStatus,
+  TtsProviderId,
+  VisualSourceMode,
 } from '../../shared/comicTypes';
 import { NARRATION_STYLES } from '../../shared/narrationStyles';
+import { interpretQuickPromptDirectives } from '../../shared/quickPromptDirectives';
 
 export type QuickPipelineStageId =
   | 'narration'
@@ -61,6 +64,9 @@ export interface QuickCreateConfig {
   aspectRatio: AspectRatioMode;
   sceneCount: number;
   narrationStyle?: NarrationStyleId;
+  ttsProvider?: TtsProviderId;
+  ttsVoice?: string;
+  visualMode?: VisualSourceMode;
   aiImageProvider?: AiImageProviderId;
   freeImageProvider?: FreeImageProviderId;
   includeNewsPhotos?: boolean;
@@ -250,7 +256,9 @@ export function QuickCreatePane({
   const [style, setStyle] = useState('');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('9:16');
   const [sceneCount, setSceneCount] = useState(4);
-  const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId>('serius');
+  const [narrationStyle, setNarrationStyle] = useState<NarrationStyleId | 'auto'>('auto');
+  const [voiceSelection, setVoiceSelection] = useState<string>('auto');
+  const [visualMode, setVisualMode] = useState<VisualSourceMode>('auto');
   const [aiImageProvider, setAiImageProvider] = useState<AiImageProviderId>('pollinations-flux');
   const [freeImageProvider, setFreeImageProvider] = useState<FreeImageProviderId>('auto');
   const [includeNewsPhotos, setIncludeNewsPhotos] = useState(true);
@@ -288,6 +296,8 @@ export function QuickCreatePane({
     !renderRunning &&
     !repairingMissing;
 
+  const detectedPromptDirectives = interpretQuickPromptDirectives(topic);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
@@ -298,22 +308,46 @@ export function QuickCreatePane({
         .map((s) => s.title)
         .slice(0, 2)
         .join(' — ');
-    const usingNewsResearch = newsAutoResearch || attachedNewsSources.length > 0;
+    const promptDir = interpretQuickPromptDirectives(resolvedTopic);
+    const resolvedVisualMode: VisualSourceMode =
+      visualMode !== 'auto' ? visualMode : promptDir.visualMode ?? 'auto';
+    const usingNewsResearch =
+      resolvedVisualMode === 'ai-only'
+        ? false
+        : newsAutoResearch || attachedNewsSources.length > 0;
+    const [pickedTtsProv, pickedTtsVoice] =
+      voiceSelection !== 'auto' && voiceSelection.includes('::')
+        ? (voiceSelection.split('::') as [TtsProviderId, string])
+        : [undefined, undefined];
+
     onStartPipeline({
       topic: resolvedTopic,
-      style,
-      aspectRatio,
-      sceneCount,
-      narrationStyle,
-      aiImageProvider,
-      freeImageProvider,
-      includeNewsPhotos,
+      style: style || promptDir.style || '',
+      aspectRatio: promptDir.aspectRatio ?? aspectRatio,
+      sceneCount: promptDir.sceneCount ?? sceneCount,
+      narrationStyle:
+        narrationStyle === 'auto' ? promptDir.narrationStyle : narrationStyle,
+      ttsProvider: pickedTtsProv ?? promptDir.ttsProvider,
+      ttsVoice: pickedTtsVoice ?? promptDir.ttsVoice,
+      visualMode: resolvedVisualMode,
+      aiImageProvider: promptDir.aiImageProvider ?? aiImageProvider,
+      freeImageProvider:
+        resolvedVisualMode === 'ai-only'
+          ? 'auto'
+          : promptDir.freeImageProvider ?? freeImageProvider,
+      includeNewsPhotos:
+        resolvedVisualMode === 'ai-only' ? false : includeNewsPhotos,
       newsAutoResearch: usingNewsResearch,
       newsDateFrom: newsDateFrom.trim() || undefined,
       newsDateTo: newsDateTo.trim() || undefined,
       newsMode: usingNewsResearch ? newsMode : undefined,
       newsIncludeTrendCard: usingNewsResearch ? newsIncludeTrendCard : undefined,
-      newsArticles: attachedNewsSources.length > 0 ? attachedNewsSources : undefined,
+      newsArticles:
+        resolvedVisualMode === 'ai-only'
+          ? undefined
+          : attachedNewsSources.length > 0
+            ? attachedNewsSources
+            : undefined,
     });
   };
 
@@ -380,9 +414,15 @@ export function QuickCreatePane({
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
                   disabled={running}
-                  placeholder="Contoh: Kronologi hilangnya kapal selam KRI Nanggala atau sejarah jalur rempah Nusantara..."
+                  placeholder="Contoh: Misteri D.B. Cooper, buat gaya komik jangan pakai foto asli, pakai suara pria, 5 adegan..."
                   className="w-full resize-none rounded-lg border border-[#242938] bg-[#090B10] px-3.5 py-3 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus-visible:border-[#6366F1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]/40 disabled:opacity-60"
                 />
+                {detectedPromptDirectives.summaryNotes.length > 0 && (
+                  <div className="mt-2 rounded-md border border-[#6366F1]/35 bg-[#131826] px-3 py-2 text-[11px] leading-relaxed text-indigo-200">
+                    <span className="font-semibold text-indigo-300">Instruksi terdeteksi: </span>
+                    <span>{detectedPromptDirectives.summaryNotes.join(' · ')}</span>
+                  </div>
+                )}
                 <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-400">
                   <span className="text-slate-500">Contoh cepat:</span>
                   {TOPIC_EXAMPLES.map((ex) => (
@@ -664,15 +704,18 @@ export function QuickCreatePane({
                         htmlFor="quick-narration-style"
                         className="mb-1.5 block text-xs font-medium text-slate-400"
                       >
-                        Gaya Narasi / Voiceover
+                        Gaya Narasi / Intonasi
                       </label>
                       <select
                         id="quick-narration-style"
                         value={narrationStyle}
-                        onChange={(e) => setNarrationStyle(e.target.value as NarrationStyleId)}
+                        onChange={(e) =>
+                          setNarrationStyle(e.target.value as NarrationStyleId | 'auto')
+                        }
                         disabled={running}
                         className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
                       >
+                        <option value="auto">Otomatis (Ikuti Prompt &amp; Topik)</option>
                         {NARRATION_STYLES.map((st) => (
                           <option key={st.id} value={st.id}>
                             {st.label} ({st.badge})
@@ -683,10 +726,68 @@ export function QuickCreatePane({
 
                     <div>
                       <label
+                        htmlFor="quick-tts-voice"
+                        className="mb-1.5 block text-xs font-medium text-slate-400"
+                      >
+                        Suara Narator AI (Voiceover)
+                      </label>
+                      <select
+                        id="quick-tts-voice"
+                        value={voiceSelection}
+                        onChange={(e) => setVoiceSelection(e.target.value)}
+                        disabled={running}
+                        className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                      >
+                        <option value="auto">Otomatis (Ikuti Prompt · Pria/Wanita)</option>
+                        {(providers?.tts ?? [
+                          {
+                            id: 'edge-tts' as const,
+                            label: 'Edge Neural TTS',
+                            free: true,
+                            configured: true,
+                            voices: [
+                              { id: 'id-ID-ArdiNeural', label: 'Indonesia · Ardi (Pria Natural)' },
+                              { id: 'id-ID-GadisNeural', label: 'Indonesia · Gadis (Wanita Natural)' },
+                            ],
+                          },
+                        ])
+                          .filter((prov) => prov.configured)
+                          .flatMap((prov) =>
+                            prov.voices.map((v) => (
+                              <option key={`${prov.id}::${v.id}`} value={`${prov.id}::${v.id}`}>
+                                {v.label} ({prov.id})
+                              </option>
+                            ))
+                          )}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="quick-visual-mode"
+                        className="mb-1.5 block text-xs font-medium text-slate-400"
+                      >
+                        Jenis Sumber Visual
+                      </label>
+                      <select
+                        id="quick-visual-mode"
+                        value={visualMode}
+                        onChange={(e) => setVisualMode(e.target.value as VisualSourceMode)}
+                        disabled={running}
+                        className="h-10 w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 text-xs text-slate-100 focus-visible:border-[#6366F1] focus-visible:outline-none disabled:opacity-60"
+                      >
+                        <option value="auto">Otomatis (Ikuti Prompt &amp; Topik)</option>
+                        <option value="ai-only">Ilustrasi AI / Komik Penuh (Tanpa Foto Asli)</option>
+                        <option value="real-photo-only">Foto Nyata / Arsip / Berita Saja</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
                         htmlFor="quick-ai-img-provider"
                         className="mb-1.5 block text-xs font-medium text-slate-400"
                       >
-                        Generator Gambar AI (Cadangan / Ilustrasi)
+                        Generator Gambar AI (Ilustrasi / Komik)
                       </label>
                       <select
                         id="quick-ai-img-provider"

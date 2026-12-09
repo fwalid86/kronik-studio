@@ -2,6 +2,1696 @@
   "version": 1,
   "entries": [
     {
+      "key": "be323828a1026f83f4999b7d3af900d1edcc3157",
+      "file": "be323828a1026f83f4999b7d3af900d1edcc3157.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Empat puluh lima tahun memeriksa seribu tersangka, FBI menangguhkan kasus tanpa pernah menemukan Dan Cooper.",
+      "stylePrompt": "investigatif",
+      "durationSec": 6.65,
+      "bytes": 39888,
+      "createdAt": "2026-12-09T10:38:03.080Z",
+      "lastUsedAt": "2026-12-09T10:38:03.080Z",
+      "projectId": "proj-1796812230824-y6lz",
+      "sceneId": "cooper-short-s5",
+      "wordTimings": [
+        {
+          "word": "Empat",
+          "start": 0.113791,
+          "end": 0.394374
+        },
+        {
+          "word": "puluh",
+          "start": 0.394375,
+          "end": 0.572958
+        },
+        {
+          "word": "lima",
+          "start": 0.572958,
+          "end": 0.738791
+        },
+        {
+          "word": "tahun",
+          "start": 0.738791,
+          "end": 1.044916
+        },
+        {
+          "word": "memeriksa",
+          "start": 1.044916,
+          "end": 1.453041
+        },
+        {
+          "word": "seribu",
+          "start": 1.453041,
+          "end": 1.720916
+        },
+        {
+          "word": "tersangka",
+          "start": 1.720916,
+          "end": 2.473457
+        },
+        {
+          "word": "FBI",
+          "start": 2.779583,
+          "end": 3.2387490000000003
+        },
+        {
+          "word": "menangguhkan",
+          "start": 3.238791,
+          "end": 3.748999
+        },
+        {
+          "word": "kasus",
+          "start": 3.749,
+          "end": 4.080625
+        },
+        {
+          "word": "tanpa",
+          "start": 4.080625,
+          "end": 4.348458000000001
+        },
+        {
+          "word": "pernah",
+          "start": 4.348458,
+          "end": 4.629083
+        },
+        {
+          "word": "menemukan",
+          "start": 4.629083,
+          "end": 5.113791
+        },
+        {
+          "word": "Dan",
+          "start": 5.113791,
+          "end": 5.305082
+        },
+        {
+          "word": "Cooper",
+          "start": 5.305083,
+          "end": 5.777041
+        }
+      ]
+    },
+    {
+      "key": "bc0db3a6487fd1227d68466949707c2b87814337",
+      "file": "bc0db3a6487fd1227d68466949707c2b87814337.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Hanya tiga jejak ditemukan: dasi bermolekul titanium, lima ribu delapan ratus dolar, dan plakat tangga pesawat.",
+      "stylePrompt": "investigatif",
+      "durationSec": 7.7,
+      "bytes": 46224,
+      "createdAt": "2026-12-09T10:37:57.397Z",
+      "lastUsedAt": "2026-12-09T10:37:57.397Z",
+      "projectId": "proj-1796812230824-y6lz",
+      "sceneId": "cooper-short-s4",
+      "wordTimings": [
+        {
+          "word": "Hanya",
+          "start": 0.113791,
+          "end": 0.38162399999999996
+        },
+        {
+          "word": "tiga",
+          "start": 0.381625,
+          "end": 0.5984579999999999
+        },
+        {
+          "word": "jejak",
+          "start": 0.598458,
+          "end": 0.930083
+        },
+        {
+          "word": "ditemukan",
+          "start": 0.930083,
+          "end": 1.618874
+        },
+        {
+          "word": "dasi",
+          "start": 1.8995,
+          "end": 2.243875
+        },
+        {
+          "word": "bermolekul",
+          "start": 2.243875,
+          "end": 2.7030410000000002
+        },
+        {
+          "word": "titanium",
+          "start": 2.703041,
+          "end": 3.353541
+        },
+        {
+          "word": "lima",
+          "start": 3.634166,
+          "end": 3.876499
+        },
+        {
+          "word": "ribu",
+          "start": 3.876541,
+          "end": 4.080624
+        },
+        {
+          "word": "delapan",
+          "start": 4.080625,
+          "end": 4.38675
+        },
+        {
+          "word": "ratus",
+          "start": 4.38675,
+          "end": 4.667333
+        },
+        {
+          "word": "dolar",
+          "start": 4.667333,
+          "end": 5.164791
+        },
+        {
+          "word": "dan",
+          "start": 5.407125,
+          "end": 5.636708
+        },
+        {
+          "word": "plakat",
+          "start": 5.63675,
+          "end": 5.9811250000000005
+        },
+        {
+          "word": "tangga",
+          "start": 5.981125,
+          "end": 6.249
+        },
+        {
+          "word": "pesawat",
+          "start": 6.249,
+          "end": 6.8229999999999995
+        }
+      ]
+    },
+    {
+      "key": "3634c6444d1ad68b9cbab1ba7ee586b9744eb6ca",
+      "file": "3634c6444d1ad68b9cbab1ba7ee586b9744eb6ca.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Pukul delapan lewat tiga belas malam di tengah badai sepuluh ribu kaki, Cooper melompat ke kegelapan.",
+      "stylePrompt": "investigatif",
+      "durationSec": 5.95,
+      "bytes": 35712,
+      "createdAt": "2026-12-09T10:37:52.375Z",
+      "lastUsedAt": "2026-12-09T10:37:52.375Z",
+      "projectId": "proj-1796812230824-y6lz",
+      "sceneId": "cooper-short-s3",
+      "wordTimings": [
+        {
+          "word": "Pukul",
+          "start": 0.113791,
+          "end": 0.356124
+        },
+        {
+          "word": "delapan",
+          "start": 0.356125,
+          "end": 0.71325
+        },
+        {
+          "word": "lewat",
+          "start": 0.71325,
+          "end": 0.942833
+        },
+        {
+          "word": "tiga",
+          "start": 0.942875,
+          "end": 1.146958
+        },
+        {
+          "word": "belas",
+          "start": 1.146958,
+          "end": 1.363791
+        },
+        {
+          "word": "malam",
+          "start": 1.363791,
+          "end": 1.695416
+        },
+        {
+          "word": "di",
+          "start": 1.695416,
+          "end": 1.771957
+        },
+        {
+          "word": "tengah",
+          "start": 1.771958,
+          "end": 2.001541
+        },
+        {
+          "word": "badai",
+          "start": 2.001541,
+          "end": 2.294916
+        },
+        {
+          "word": "sepuluh",
+          "start": 2.294916,
+          "end": 2.613791
+        },
+        {
+          "word": "ribu",
+          "start": 2.613791,
+          "end": 2.805082
+        },
+        {
+          "word": "kaki",
+          "start": 2.805083,
+          "end": 3.3280410000000002
+        },
+        {
+          "word": "Cooper",
+          "start": 3.634166,
+          "end": 3.876499
+        },
+        {
+          "word": "melompat",
+          "start": 3.876541,
+          "end": 4.284707
+        },
+        {
+          "word": "ke",
+          "start": 4.284708,
+          "end": 4.373999
+        },
+        {
+          "word": "kegelapan",
+          "start": 4.374,
+          "end": 5.075540999999999
+        }
+      ]
+    },
+    {
+      "key": "48a1d8b05d128b5ebe5a3591b003d25326354eed",
+      "file": "48a1d8b05d128b5ebe5a3591b003d25326354eed.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Ia mengancam bom koper, menuntut dua ratus ribu dolar tunai dan empat parasut dari kru pesawat.",
+      "stylePrompt": "investigatif",
+      "durationSec": 5.93,
+      "bytes": 35568,
+      "createdAt": "2026-12-09T10:37:48.244Z",
+      "lastUsedAt": "2026-12-09T10:37:48.244Z",
+      "projectId": "proj-1796812230824-y6lz",
+      "sceneId": "cooper-short-s2",
+      "wordTimings": [
+        {
+          "word": "Ia",
+          "start": 0.113791,
+          "end": 0.30508199999999996
+        },
+        {
+          "word": "mengancam",
+          "start": 0.305083,
+          "end": 0.7259990000000001
+        },
+        {
+          "word": "bom",
+          "start": 0.726,
+          "end": 0.9045829999999999
+        },
+        {
+          "word": "koper",
+          "start": 0.904583,
+          "end": 1.376541
+        },
+        {
+          "word": "menuntut",
+          "start": 1.669916,
+          "end": 2.103582
+        },
+        {
+          "word": "dua",
+          "start": 2.103583,
+          "end": 2.231124
+        },
+        {
+          "word": "ratus",
+          "start": 2.231125,
+          "end": 2.486208
+        },
+        {
+          "word": "ribu",
+          "start": 2.486208,
+          "end": 2.664791
+        },
+        {
+          "word": "dolar",
+          "start": 2.664791,
+          "end": 2.881624
+        },
+        {
+          "word": "tunai",
+          "start": 2.881625,
+          "end": 3.277041
+        },
+        {
+          "word": "dan",
+          "start": 3.277041,
+          "end": 3.4683740000000003
+        },
+        {
+          "word": "empat",
+          "start": 3.468375,
+          "end": 3.723458
+        },
+        {
+          "word": "parasut",
+          "start": 3.723458,
+          "end": 4.1316239999999995
+        },
+        {
+          "word": "dari",
+          "start": 4.131625,
+          "end": 4.322958
+        },
+        {
+          "word": "kru",
+          "start": 4.322958,
+          "end": 4.475999
+        },
+        {
+          "word": "pesawat",
+          "start": 4.476,
+          "end": 5.06275
+        }
+      ]
+    },
+    {
+      "key": "999cab51ee740035d8f8f008055583a3c81ea044",
+      "file": "999cab51ee740035d8f8f008055583a3c81ea044.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Dua puluh empat November tujuh satu, pria misterius membeli tiket tunai di Portland dengan nama Dan Cooper.",
+      "stylePrompt": "investigatif",
+      "durationSec": 6.31,
+      "bytes": 37872,
+      "createdAt": "2026-12-09T10:37:00.330Z",
+      "lastUsedAt": "2026-12-09T10:37:39.292Z",
+      "projectId": "proj-1796812230824-y6lz",
+      "sceneId": "cooper-short-s1",
+      "wordTimings": [
+        {
+          "word": "Dua",
+          "start": 0.113791,
+          "end": 0.30508199999999996
+        },
+        {
+          "word": "puluh",
+          "start": 0.305083,
+          "end": 0.483666
+        },
+        {
+          "word": "empat",
+          "start": 0.483666,
+          "end": 0.713249
+        },
+        {
+          "word": "November",
+          "start": 0.71325,
+          "end": 1.057625
+        },
+        {
+          "word": "tujuh",
+          "start": 1.057666,
+          "end": 1.338249
+        },
+        {
+          "word": "satu",
+          "start": 1.33825,
+          "end": 1.873958
+        },
+        {
+          "word": "pria",
+          "start": 2.218375,
+          "end": 2.422458
+        },
+        {
+          "word": "misterius",
+          "start": 2.422458,
+          "end": 2.881624
+        },
+        {
+          "word": "membeli",
+          "start": 2.881625,
+          "end": 3.111208
+        },
+        {
+          "word": "tiket",
+          "start": 3.111208,
+          "end": 3.353541
+        },
+        {
+          "word": "tunai",
+          "start": 3.353583,
+          "end": 3.672458
+        },
+        {
+          "word": "di",
+          "start": 3.672458,
+          "end": 3.7744989999999996
+        },
+        {
+          "word": "Portland",
+          "start": 3.7745,
+          "end": 4.246416
+        },
+        {
+          "word": "dengan",
+          "start": 4.246416,
+          "end": 4.488749
+        },
+        {
+          "word": "nama",
+          "start": 4.488791,
+          "end": 4.769374
+        },
+        {
+          "word": "Dan",
+          "start": 4.769375,
+          "end": 4.973458
+        },
+        {
+          "word": "Cooper",
+          "start": 4.973458,
+          "end": 5.445416
+        }
+      ]
+    },
+    {
+      "key": "e57044dd4a675e04b0e6a2e54f1d7cedcdf83043",
+      "file": "e57044dd4a675e04b0e6a2e54f1d7cedcdf83043.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Setelah memeriksa lebih dari seribu tersangka selama empat puluh lima tahun, kasus ini tetap menjadi misteri abadi.",
+      "stylePrompt": "investigatif",
+      "durationSec": 6.67,
+      "bytes": 40032,
+      "createdAt": "2026-12-09T10:30:18.038Z",
+      "lastUsedAt": "2026-12-09T10:30:30.811Z",
+      "projectId": "kronik-berkas-305-short",
+      "sceneId": "cooper-short-s5",
+      "wordTimings": [
+        {
+          "word": "Setelah",
+          "start": 0.113791,
+          "end": 0.44541600000000003
+        },
+        {
+          "word": "memeriksa",
+          "start": 0.445416,
+          "end": 0.828041
+        },
+        {
+          "word": "lebih",
+          "start": 0.828041,
+          "end": 1.0576240000000001
+        },
+        {
+          "word": "dari",
+          "start": 1.057666,
+          "end": 1.223457
+        },
+        {
+          "word": "seribu",
+          "start": 1.223458,
+          "end": 1.491333
+        },
+        {
+          "word": "tersangka",
+          "start": 1.491333,
+          "end": 2.001541
+        },
+        {
+          "word": "selama",
+          "start": 2.001541,
+          "end": 2.320416
+        },
+        {
+          "word": "empat",
+          "start": 2.320416,
+          "end": 2.5499989999999997
+        },
+        {
+          "word": "puluh",
+          "start": 2.55,
+          "end": 2.703041
+        },
+        {
+          "word": "lima",
+          "start": 2.703041,
+          "end": 2.881624
+        },
+        {
+          "word": "tahun",
+          "start": 2.881625,
+          "end": 3.404583
+        },
+        {
+          "word": "kasus",
+          "start": 3.723458,
+          "end": 4.042333
+        },
+        {
+          "word": "ini",
+          "start": 4.042333,
+          "end": 4.297416
+        },
+        {
+          "word": "tetap",
+          "start": 4.297458,
+          "end": 4.552541
+        },
+        {
+          "word": "menjadi",
+          "start": 4.552541,
+          "end": 4.896916
+        },
+        {
+          "word": "misteri",
+          "start": 4.896958,
+          "end": 5.2285829999999995
+        },
+        {
+          "word": "abadi",
+          "start": 5.228583,
+          "end": 5.815333000000001
+        }
+      ]
+    },
+    {
+      "key": "e5b026928d9a2e537776070acf49f9c3ddd11e22",
+      "file": "e5b026928d9a2e537776070acf49f9c3ddd11e22.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Hanya tiga jejak ditemukan: dasi bermikropartikel titanium, lima ribu delapan ratus dolar di Tena Bar, dan plakat tangga pesawat.",
+      "stylePrompt": "investigatif",
+      "durationSec": 8.57,
+      "bytes": 51408,
+      "createdAt": "2026-12-09T10:30:13.407Z",
+      "lastUsedAt": "2026-12-09T10:30:30.801Z",
+      "projectId": "kronik-berkas-305-short",
+      "sceneId": "cooper-short-s4",
+      "wordTimings": [
+        {
+          "word": "Hanya",
+          "start": 0.113791,
+          "end": 0.38162399999999996
+        },
+        {
+          "word": "tiga",
+          "start": 0.381625,
+          "end": 0.5984579999999999
+        },
+        {
+          "word": "jejak",
+          "start": 0.598458,
+          "end": 0.930083
+        },
+        {
+          "word": "ditemukan",
+          "start": 0.930083,
+          "end": 1.618874
+        },
+        {
+          "word": "dasi",
+          "start": 1.8995,
+          "end": 2.243875
+        },
+        {
+          "word": "bermikropartikel",
+          "start": 2.243875,
+          "end": 3.0474580000000002
+        },
+        {
+          "word": "titanium",
+          "start": 3.047458,
+          "end": 3.697958
+        },
+        {
+          "word": "lima",
+          "start": 3.978583,
+          "end": 4.220916
+        },
+        {
+          "word": "ribu",
+          "start": 4.220916,
+          "end": 4.424999
+        },
+        {
+          "word": "delapan",
+          "start": 4.425,
+          "end": 4.731125
+        },
+        {
+          "word": "ratus",
+          "start": 4.731125,
+          "end": 4.999
+        },
+        {
+          "word": "dolar",
+          "start": 4.999,
+          "end": 5.305083
+        },
+        {
+          "word": "di",
+          "start": 5.305083,
+          "end": 5.407124
+        },
+        {
+          "word": "Tena",
+          "start": 5.407125,
+          "end": 5.623958
+        },
+        {
+          "word": "Bar",
+          "start": 5.624,
+          "end": 5.993916
+        },
+        {
+          "word": "dan",
+          "start": 6.26175,
+          "end": 6.491333
+        },
+        {
+          "word": "plakat",
+          "start": 6.491333,
+          "end": 6.835708
+        },
+        {
+          "word": "tangga",
+          "start": 6.835708,
+          "end": 7.103583
+        },
+        {
+          "word": "pesawat",
+          "start": 7.103583,
+          "end": 7.690333000000001
+        }
+      ]
+    },
+    {
+      "key": "5289da4e8f2039b82b1525aa786f9a5e73aa182e",
+      "file": "5289da4e8f2039b82b1525aa786f9a5e73aa182e.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Malam itu di tengah badai sepuluh ribu kaki, tangga belakang terbuka dan Cooper lenyap ke kegelapan.",
+      "stylePrompt": "investigatif",
+      "durationSec": 5.9,
+      "bytes": 35424,
+      "createdAt": "2026-12-09T10:30:03.165Z",
+      "lastUsedAt": "2026-12-09T10:30:30.781Z",
+      "projectId": "kronik-berkas-305-short",
+      "sceneId": "cooper-short-s3",
+      "wordTimings": [
+        {
+          "word": "Malam",
+          "start": 0.113791,
+          "end": 0.33062400000000003
+        },
+        {
+          "word": "itu",
+          "start": 0.330625,
+          "end": 0.572958
+        },
+        {
+          "word": "di",
+          "start": 0.572958,
+          "end": 0.662249
+        },
+        {
+          "word": "tengah",
+          "start": 0.66225,
+          "end": 0.866333
+        },
+        {
+          "word": "badai",
+          "start": 0.866333,
+          "end": 1.172458
+        },
+        {
+          "word": "sepuluh",
+          "start": 1.172458,
+          "end": 1.491333
+        },
+        {
+          "word": "ribu",
+          "start": 1.491333,
+          "end": 1.682666
+        },
+        {
+          "word": "kaki",
+          "start": 1.682666,
+          "end": 2.1928739999999998
+        },
+        {
+          "word": "tangga",
+          "start": 2.499,
+          "end": 2.766833
+        },
+        {
+          "word": "belakang",
+          "start": 2.766833,
+          "end": 3.0857080000000003
+        },
+        {
+          "word": "terbuka",
+          "start": 3.085708,
+          "end": 3.519374
+        },
+        {
+          "word": "dan",
+          "start": 3.519375,
+          "end": 3.6979580000000003
+        },
+        {
+          "word": "Cooper",
+          "start": 3.697958,
+          "end": 3.9147909999999997
+        },
+        {
+          "word": "lenyap",
+          "start": 3.914791,
+          "end": 4.246416
+        },
+        {
+          "word": "ke",
+          "start": 4.246416,
+          "end": 4.335707
+        },
+        {
+          "word": "kegelapan",
+          "start": 4.335708,
+          "end": 5.037249
+        }
+      ]
+    },
+    {
+      "key": "01a78e9fcfbc9bcb5c569693435acec1fa8a0c7b",
+      "file": "01a78e9fcfbc9bcb5c569693435acec1fa8a0c7b.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Di udara ia menunjukkan nota bom, menuntut dua ratus ribu dolar tunai, dan meminta empat parasut.",
+      "stylePrompt": "investigatif",
+      "durationSec": 6.5,
+      "bytes": 39024,
+      "createdAt": "2026-12-09T10:29:56.446Z",
+      "lastUsedAt": "2026-12-09T10:30:30.770Z",
+      "projectId": "kronik-berkas-305-short",
+      "sceneId": "cooper-short-s2",
+      "wordTimings": [
+        {
+          "word": "Di",
+          "start": 0.113791,
+          "end": 0.228582
+        },
+        {
+          "word": "udara",
+          "start": 0.228583,
+          "end": 0.572958
+        },
+        {
+          "word": "ia",
+          "start": 0.572958,
+          "end": 0.751541
+        },
+        {
+          "word": "menunjukkan",
+          "start": 0.751541,
+          "end": 1.223457
+        },
+        {
+          "word": "nota",
+          "start": 1.223458,
+          "end": 1.440291
+        },
+        {
+          "word": "bom",
+          "start": 1.440291,
+          "end": 1.822957
+        },
+        {
+          "word": "menuntut",
+          "start": 2.116333,
+          "end": 2.549999
+        },
+        {
+          "word": "dua",
+          "start": 2.55,
+          "end": 2.6902909999999998
+        },
+        {
+          "word": "ratus",
+          "start": 2.690291,
+          "end": 2.945374
+        },
+        {
+          "word": "ribu",
+          "start": 2.945416,
+          "end": 3.136749
+        },
+        {
+          "word": "dolar",
+          "start": 3.13675,
+          "end": 3.353583
+        },
+        {
+          "word": "tunai",
+          "start": 3.353583,
+          "end": 3.876541
+        },
+        {
+          "word": "dan",
+          "start": 4.157125,
+          "end": 4.399458
+        },
+        {
+          "word": "meminta",
+          "start": 4.3995,
+          "end": 4.782125
+        },
+        {
+          "word": "empat",
+          "start": 4.782125,
+          "end": 5.062749999999999
+        },
+        {
+          "word": "parasut",
+          "start": 5.06275,
+          "end": 5.63675
+        }
+      ]
+    },
+    {
+      "key": "c3aa8b09176cbc7f62d5fc7e227082579d56c69c",
+      "file": "c3aa8b09176cbc7f62d5fc7e227082579d56c69c.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Dua puluh empat November tujuh puluh satu, seorang pria misterius membeli tiket tunai di Portland dengan nama Dan Cooper.",
+      "stylePrompt": "investigatif",
+      "durationSec": 6.79,
+      "bytes": 40752,
+      "createdAt": "2026-12-09T10:29:49.937Z",
+      "lastUsedAt": "2026-12-09T10:30:30.748Z",
+      "projectId": "kronik-berkas-305-short",
+      "sceneId": "cooper-short-s1",
+      "wordTimings": [
+        {
+          "word": "Dua",
+          "start": 0.113791,
+          "end": 0.30508199999999996
+        },
+        {
+          "word": "puluh",
+          "start": 0.305083,
+          "end": 0.470916
+        },
+        {
+          "word": "empat",
+          "start": 0.470916,
+          "end": 0.700499
+        },
+        {
+          "word": "November",
+          "start": 0.7005,
+          "end": 1.070416
+        },
+        {
+          "word": "tujuh",
+          "start": 1.070416,
+          "end": 1.338249
+        },
+        {
+          "word": "puluh",
+          "start": 1.33825,
+          "end": 1.504083
+        },
+        {
+          "word": "satu",
+          "start": 1.504083,
+          "end": 2.027041
+        },
+        {
+          "word": "seorang",
+          "start": 2.358666,
+          "end": 2.715791
+        },
+        {
+          "word": "pria",
+          "start": 2.715833,
+          "end": 2.894374
+        },
+        {
+          "word": "misterius",
+          "start": 2.894375,
+          "end": 3.3535410000000003
+        },
+        {
+          "word": "membeli",
+          "start": 3.353583,
+          "end": 3.583166
+        },
+        {
+          "word": "tiket",
+          "start": 3.583166,
+          "end": 3.8254989999999998
+        },
+        {
+          "word": "tunai",
+          "start": 3.8255,
+          "end": 4.144375
+        },
+        {
+          "word": "di",
+          "start": 4.144375,
+          "end": 4.246416
+        },
+        {
+          "word": "Portland",
+          "start": 4.246416,
+          "end": 4.718374
+        },
+        {
+          "word": "dengan",
+          "start": 4.718375,
+          "end": 4.973458
+        },
+        {
+          "word": "nama",
+          "start": 4.973458,
+          "end": 5.254083
+        },
+        {
+          "word": "Dan",
+          "start": 5.254083,
+          "end": 5.458165999999999
+        },
+        {
+          "word": "Cooper",
+          "start": 5.458166,
+          "end": 5.930124
+        }
+      ]
+    },
+    {
+      "key": "b4cf994c14f34262ad6376ec9c583df2c703c62d",
+      "file": "b4cf994c14f34262ad6376ec9c583df2c703c62d.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Setelah empat puluh lima tahun memeriksa lebih dari seribu tersangka tanpa kepastian identitas, FBI resmi menangguhkan kasus ini sebagai misteri penerbangan terbesar.",
+      "stylePrompt": "misteri",
+      "durationSec": 9.96,
+      "bytes": 59760,
+      "createdAt": "2026-12-09T10:18:55.662Z",
+      "lastUsedAt": "2026-12-09T10:18:55.662Z",
+      "projectId": "kronik-berkas-305-investigasi",
+      "sceneId": "cooper-s5-coldcase",
+      "wordTimings": [
+        {
+          "word": "Setelah",
+          "start": 0.118666,
+          "end": 0.489541
+        },
+        {
+          "word": "empat",
+          "start": 0.489541,
+          "end": 0.709332
+        },
+        {
+          "word": "puluh",
+          "start": 0.709333,
+          "end": 0.874166
+        },
+        {
+          "word": "lima",
+          "start": 0.874166,
+          "end": 1.038999
+        },
+        {
+          "word": "tahun",
+          "start": 1.039,
+          "end": 1.368666
+        },
+        {
+          "word": "memeriksa",
+          "start": 1.368666,
+          "end": 1.739541
+        },
+        {
+          "word": "lebih",
+          "start": 1.739541,
+          "end": 2.041749
+        },
+        {
+          "word": "dari",
+          "start": 2.04175,
+          "end": 2.234041
+        },
+        {
+          "word": "seribu",
+          "start": 2.234083,
+          "end": 2.522541
+        },
+        {
+          "word": "tersangka",
+          "start": 2.522541,
+          "end": 3.044499
+        },
+        {
+          "word": "tanpa",
+          "start": 3.0445,
+          "end": 3.401625
+        },
+        {
+          "word": "kepastian",
+          "start": 3.401666,
+          "end": 3.9236240000000002
+        },
+        {
+          "word": "identitas",
+          "start": 3.923625,
+          "end": 4.734083
+        },
+        {
+          "word": "FBI",
+          "start": 5.104958,
+          "end": 5.613166
+        },
+        {
+          "word": "resmi",
+          "start": 5.613166,
+          "end": 5.929081999999999
+        },
+        {
+          "word": "menangguhkan",
+          "start": 5.929125,
+          "end": 6.478583
+        },
+        {
+          "word": "kasus",
+          "start": 6.478583,
+          "end": 6.794499
+        },
+        {
+          "word": "ini",
+          "start": 6.7945,
+          "end": 7.0967080000000005
+        },
+        {
+          "word": "sebagai",
+          "start": 7.096708,
+          "end": 7.481332999999999
+        },
+        {
+          "word": "misteri",
+          "start": 7.481333,
+          "end": 7.865916
+        },
+        {
+          "word": "penerbangan",
+          "start": 7.865916,
+          "end": 8.360416
+        },
+        {
+          "word": "terbesar",
+          "start": 8.360458,
+          "end": 9.033541
+        }
+      ]
+    },
+    {
+      "key": "10f83fa8ba5b6b3031d3c8a24874ec4d38f0f69d",
+      "file": "10f83fa8ba5b6b3031d3c8a24874ec4d38f0f69d.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Selama bertahun-tahun penyelidikan, hanya tiga jejak fisik ditemukan: dasi clip-on dengan partikel titanium, uang lima ribu delapan ratus dolar di Tena Bar, dan plakat tangga pesawat.",
+      "stylePrompt": "dokumenter",
+      "durationSec": 14.23,
+      "bytes": 85392,
+      "createdAt": "2026-12-09T10:18:12.954Z",
+      "lastUsedAt": "2026-12-09T10:18:43.769Z",
+      "projectId": "kronik-berkas-305-investigasi",
+      "sceneId": "cooper-s4-field-findings",
+      "wordTimings": [
+        {
+          "word": "Selama",
+          "start": 0.1,
+          "end": 0.665791
+        },
+        {
+          "word": "bertahun-tahun",
+          "start": 0.665791,
+          "end": 1.4026239999999999
+        },
+        {
+          "word": "penyelidikan",
+          "start": 1.402625,
+          "end": 2.336833
+        },
+        {
+          "word": "hanya",
+          "start": 2.665791,
+          "end": 3.034207
+        },
+        {
+          "word": "tiga",
+          "start": 3.034208,
+          "end": 3.415791
+        },
+        {
+          "word": "jejak",
+          "start": 3.415791,
+          "end": 3.797374
+        },
+        {
+          "word": "fisik",
+          "start": 3.797375,
+          "end": 4.257875
+        },
+        {
+          "word": "ditemukan",
+          "start": 4.257875,
+          "end": 5.113125
+        },
+        {
+          "word": "dasi",
+          "start": 5.468416,
+          "end": 5.810541000000001
+        },
+        {
+          "word": "clip-on",
+          "start": 5.810541,
+          "end": 6.442124
+        },
+        {
+          "word": "dengan",
+          "start": 6.442125,
+          "end": 6.731583
+        },
+        {
+          "word": "partikel",
+          "start": 6.731583,
+          "end": 7.310541
+        },
+        {
+          "word": "titanium",
+          "start": 7.310541,
+          "end": 8.152666
+        },
+        {
+          "word": "uang",
+          "start": 8.507875,
+          "end": 8.784208
+        },
+        {
+          "word": "lima",
+          "start": 8.784208,
+          "end": 9.113166
+        },
+        {
+          "word": "ribu",
+          "start": 9.113166,
+          "end": 9.376332
+        },
+        {
+          "word": "delapan",
+          "start": 9.376333,
+          "end": 9.718416000000001
+        },
+        {
+          "word": "ratus",
+          "start": 9.718416,
+          "end": 10.086832
+        },
+        {
+          "word": "dolar",
+          "start": 10.086833,
+          "end": 10.468416000000001
+        },
+        {
+          "word": "di",
+          "start": 10.468416,
+          "end": 10.613166
+        },
+        {
+          "word": "Tena",
+          "start": 10.613166,
+          "end": 10.915791
+        },
+        {
+          "word": "Bar",
+          "start": 10.915791,
+          "end": 11.336832000000001
+        },
+        {
+          "word": "dan",
+          "start": 11.613166,
+          "end": 11.849999
+        },
+        {
+          "word": "plakat",
+          "start": 11.85,
+          "end": 12.310540999999999
+        },
+        {
+          "word": "tangga",
+          "start": 12.310541,
+          "end": 12.731582000000001
+        },
+        {
+          "word": "pesawat",
+          "start": 12.731583,
+          "end": 13.336833
+        }
+      ]
+    },
+    {
+      "key": "4c56e2b22fbdcce8893960e275333472c10aca0c",
+      "file": "4c56e2b22fbdcce8893960e275333472c10aca0c.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Pukul delapan lewat tiga belas malam di tengah badai dingin sepuluh ribu kaki, tangga belakang Boeing tujuh dua tujuh terbuka dan Cooper lenyap ke kegelapan.",
+      "stylePrompt": "dramatis",
+      "durationSec": 8.69,
+      "bytes": 52128,
+      "createdAt": "2026-12-09T10:18:06.340Z",
+      "lastUsedAt": "2026-12-09T10:18:43.755Z",
+      "projectId": "kronik-berkas-305-investigasi",
+      "sceneId": "cooper-s3-night-jump",
+      "wordTimings": [
+        {
+          "word": "Pukul",
+          "start": 0.1165,
+          "end": 0.355833
+        },
+        {
+          "word": "delapan",
+          "start": 0.355833,
+          "end": 0.7281660000000001
+        },
+        {
+          "word": "lewat",
+          "start": 0.728208,
+          "end": 0.967541
+        },
+        {
+          "word": "tiga",
+          "start": 0.967541,
+          "end": 1.180291
+        },
+        {
+          "word": "belas",
+          "start": 1.180333,
+          "end": 1.393083
+        },
+        {
+          "word": "malam",
+          "start": 1.393083,
+          "end": 1.7122490000000001
+        },
+        {
+          "word": "di",
+          "start": 1.71225,
+          "end": 1.792041
+        },
+        {
+          "word": "tengah",
+          "start": 1.792041,
+          "end": 2.018082
+        },
+        {
+          "word": "badai",
+          "start": 2.018083,
+          "end": 2.3505409999999998
+        },
+        {
+          "word": "dingin",
+          "start": 2.350541,
+          "end": 2.616499
+        },
+        {
+          "word": "sepuluh",
+          "start": 2.6165,
+          "end": 2.935625
+        },
+        {
+          "word": "ribu",
+          "start": 2.935625,
+          "end": 3.121791
+        },
+        {
+          "word": "kaki",
+          "start": 3.121791,
+          "end": 3.653707
+        },
+        {
+          "word": "tangga",
+          "start": 3.986166,
+          "end": 4.252124
+        },
+        {
+          "word": "belakang",
+          "start": 4.252125,
+          "end": 4.624458000000001
+        },
+        {
+          "word": "Boeing",
+          "start": 4.624458,
+          "end": 4.943624
+        },
+        {
+          "word": "tujuh",
+          "start": 4.943625,
+          "end": 5.249458
+        },
+        {
+          "word": "dua",
+          "start": 5.249458,
+          "end": 5.409040999999999
+        },
+        {
+          "word": "tujuh",
+          "start": 5.409041,
+          "end": 5.674999000000001
+        },
+        {
+          "word": "terbuka",
+          "start": 5.675,
+          "end": 6.180333
+        },
+        {
+          "word": "dan",
+          "start": 6.180333,
+          "end": 6.393083
+        },
+        {
+          "word": "Cooper",
+          "start": 6.393083,
+          "end": 6.632458
+        },
+        {
+          "word": "lenyap",
+          "start": 6.632458,
+          "end": 6.9782079999999995
+        },
+        {
+          "word": "ke",
+          "start": 6.978208,
+          "end": 7.071291
+        },
+        {
+          "word": "kegelapan",
+          "start": 7.071291,
+          "end": 7.7893740000000005
+        }
+      ]
+    },
+    {
+      "key": "96e4be509670be10e329434116c6debce681cdbc",
+      "file": "96e4be509670be10e329434116c6debce681cdbc.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Tiga bukti utama mencatat tuntutan pembajakan: secarik nota ancaman bom di koper, uang tebusan dua ratus ribu dolar dalam sepuluh ribu lembar, serta empat parasut darurat.",
+      "stylePrompt": "investigatif",
+      "durationSec": 12.89,
+      "bytes": 77328,
+      "createdAt": "2026-12-09T10:17:49.951Z",
+      "lastUsedAt": "2026-12-09T10:18:43.744Z",
+      "projectId": "kronik-berkas-305-investigasi",
+      "sceneId": "cooper-s2-evidence-row",
+      "wordTimings": [
+        {
+          "word": "Tiga",
+          "start": 0.1,
+          "end": 0.469916
+        },
+        {
+          "word": "bukti",
+          "start": 0.469916,
+          "end": 0.775999
+        },
+        {
+          "word": "utama",
+          "start": 0.776,
+          "end": 1.2479580000000001
+        },
+        {
+          "word": "mencatat",
+          "start": 1.247958,
+          "end": 1.7071239999999999
+        },
+        {
+          "word": "tuntutan",
+          "start": 1.707125,
+          "end": 2.242833
+        },
+        {
+          "word": "pembajakan",
+          "start": 2.242875,
+          "end": 3.059208
+        },
+        {
+          "word": "secarik",
+          "start": 3.390833,
+          "end": 3.9775410000000004
+        },
+        {
+          "word": "nota",
+          "start": 3.977541,
+          "end": 4.347457
+        },
+        {
+          "word": "ancaman",
+          "start": 4.347458,
+          "end": 4.857666
+        },
+        {
+          "word": "bom",
+          "start": 4.857666,
+          "end": 5.150999
+        },
+        {
+          "word": "di",
+          "start": 5.151,
+          "end": 5.265791
+        },
+        {
+          "word": "koper",
+          "start": 5.265833,
+          "end": 5.814291
+        },
+        {
+          "word": "uang",
+          "start": 6.145916,
+          "end": 6.426540999999999
+        },
+        {
+          "word": "tebusan",
+          "start": 6.426541,
+          "end": 6.911207
+        },
+        {
+          "word": "dua",
+          "start": 6.911208,
+          "end": 7.153541000000001
+        },
+        {
+          "word": "ratus",
+          "start": 7.153583,
+          "end": 7.485208
+        },
+        {
+          "word": "ribu",
+          "start": 7.485208,
+          "end": 7.753041
+        },
+        {
+          "word": "dolar",
+          "start": 7.753041,
+          "end": 8.161207
+        },
+        {
+          "word": "dalam",
+          "start": 8.161208,
+          "end": 8.480083
+        },
+        {
+          "word": "sepuluh",
+          "start": 8.480083,
+          "end": 8.926499
+        },
+        {
+          "word": "ribu",
+          "start": 8.926541,
+          "end": 9.156124
+        },
+        {
+          "word": "lembar",
+          "start": 9.156125,
+          "end": 9.679082999999999
+        },
+        {
+          "word": "serta",
+          "start": 9.985208,
+          "end": 10.482666
+        },
+        {
+          "word": "empat",
+          "start": 10.482666,
+          "end": 10.916332
+        },
+        {
+          "word": "parasut",
+          "start": 10.916333,
+          "end": 11.464791
+        },
+        {
+          "word": "darurat",
+          "start": 11.464791,
+          "end": 12.000499
+        }
+      ]
+    },
+    {
+      "key": "979f0164a3129b0daa323eee9b058215fb8c206c",
+      "file": "979f0164a3129b0daa323eee9b058215fb8c206c.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Dua puluh empat November seribu sembilan ratus tujuh puluh satu, seorang pria berjas gelap membeli tiket tunai di Portland dengan nama samaran Dan Cooper.",
+      "stylePrompt": "investigatif",
+      "durationSec": 8.16,
+      "bytes": 48960,
+      "createdAt": "2026-12-09T10:17:43.835Z",
+      "lastUsedAt": "2026-12-09T10:18:43.724Z",
+      "projectId": "kronik-berkas-305-investigasi",
+      "sceneId": "cooper-s1-boarding",
+      "wordTimings": [
+        {
+          "word": "Dua",
+          "start": 0.113791,
+          "end": 0.30508199999999996
+        },
+        {
+          "word": "puluh",
+          "start": 0.305083,
+          "end": 0.483666
+        },
+        {
+          "word": "empat",
+          "start": 0.483666,
+          "end": 0.713249
+        },
+        {
+          "word": "November",
+          "start": 0.71325,
+          "end": 1.121416
+        },
+        {
+          "word": "seribu",
+          "start": 1.121416,
+          "end": 1.427541
+        },
+        {
+          "word": "sembilan",
+          "start": 1.427541,
+          "end": 1.7081659999999999
+        },
+        {
+          "word": "ratus",
+          "start": 1.708166,
+          "end": 1.950499
+        },
+        {
+          "word": "tujuh",
+          "start": 1.9505,
+          "end": 2.218375
+        },
+        {
+          "word": "puluh",
+          "start": 2.218375,
+          "end": 2.384166
+        },
+        {
+          "word": "satu",
+          "start": 2.384166,
+          "end": 2.907124
+        },
+        {
+          "word": "seorang",
+          "start": 3.238791,
+          "end": 3.595916
+        },
+        {
+          "word": "pria",
+          "start": 3.595916,
+          "end": 3.7999989999999997
+        },
+        {
+          "word": "berjas",
+          "start": 3.8,
+          "end": 4.169916
+        },
+        {
+          "word": "gelap",
+          "start": 4.169916,
+          "end": 4.424999
+        },
+        {
+          "word": "membeli",
+          "start": 4.425,
+          "end": 4.667333
+        },
+        {
+          "word": "tiket",
+          "start": 4.667333,
+          "end": 4.9096660000000005
+        },
+        {
+          "word": "tunai",
+          "start": 4.909708,
+          "end": 5.203041
+        },
+        {
+          "word": "di",
+          "start": 5.203041,
+          "end": 5.292332
+        },
+        {
+          "word": "Portland",
+          "start": 5.292333,
+          "end": 5.764291
+        },
+        {
+          "word": "dengan",
+          "start": 5.764291,
+          "end": 5.993874
+        },
+        {
+          "word": "nama",
+          "start": 5.993875,
+          "end": 6.172458
+        },
+        {
+          "word": "samaran",
+          "start": 6.172458,
+          "end": 6.618874
+        },
+        {
+          "word": "Dan",
+          "start": 6.618875,
+          "end": 6.810208
+        },
+        {
+          "word": "Cooper",
+          "start": 6.810208,
+          "end": 7.282166
+        }
+      ]
+    },
+    {
       "key": "b7a4f20c68424e44c82118f51c33914fa2fb5b03",
       "file": "b7a4f20c68424e44c82118f51c33914fa2fb5b03.mp3",
       "provider": "edge-tts",
