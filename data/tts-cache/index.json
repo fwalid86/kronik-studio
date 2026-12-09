@@ -2,6 +2,869 @@
   "version": 1,
   "entries": [
     {
+      "key": "b7a4f20c68424e44c82118f51c33914fa2fb5b03",
+      "file": "b7a4f20c68424e44c82118f51c33914fa2fb5b03.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Dari astrolabe hingga sinyal antariksa, setiap kilau cahaya adalah bukti rasa ingin tahu manusia yang tak pernah padam.",
+      "stylePrompt": "enerjik",
+      "durationSec": 8.18,
+      "bytes": 49104,
+      "createdAt": "2026-12-09T05:20:41.120Z",
+      "lastUsedAt": "2026-12-09T05:20:41.120Z",
+      "projectId": "kronik-atlas-cahaya-showcase",
+      "sceneId": "scene-7-warisan",
+      "wordTimings": [
+        {
+          "word": "Dari",
+          "start": 0.1,
+          "end": 0.390166
+        },
+        {
+          "word": "astrolabe",
+          "start": 0.390166,
+          "end": 1.0821239999999999
+        },
+        {
+          "word": "hingga",
+          "start": 1.082125,
+          "end": 1.372291
+        },
+        {
+          "word": "sinyal",
+          "start": 1.372333,
+          "end": 1.762958
+        },
+        {
+          "word": "antariksa",
+          "start": 1.762958,
+          "end": 2.588833
+        },
+        {
+          "word": "setiap",
+          "start": 2.9125,
+          "end": 3.303125
+        },
+        {
+          "word": "kilau",
+          "start": 3.303125,
+          "end": 3.582125
+        },
+        {
+          "word": "cahaya",
+          "start": 3.582125,
+          "end": 4.062041
+        },
+        {
+          "word": "adalah",
+          "start": 4.062041,
+          "end": 4.452666
+        },
+        {
+          "word": "bukti",
+          "start": 4.452666,
+          "end": 4.765166
+        },
+        {
+          "word": "rasa",
+          "start": 4.765166,
+          "end": 5.044166
+        },
+        {
+          "word": "ingin",
+          "start": 5.044208,
+          "end": 5.378999
+        },
+        {
+          "word": "tahu",
+          "start": 5.379,
+          "end": 5.646875
+        },
+        {
+          "word": "manusia",
+          "start": 5.646875,
+          "end": 6.16025
+        },
+        {
+          "word": "yang",
+          "start": 6.16025,
+          "end": 6.372291
+        },
+        {
+          "word": "tak",
+          "start": 6.372333,
+          "end": 6.562041000000001
+        },
+        {
+          "word": "pernah",
+          "start": 6.562041,
+          "end": 6.8968739999999995
+        },
+        {
+          "word": "padam",
+          "start": 6.896875,
+          "end": 7.432582999999999
+        }
+      ]
+    },
+    {
+      "key": "aae1a18442da3002bced58b26b0a05cefc16df63",
+      "file": "aae1a18442da3002bced58b26b0a05cefc16df63.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Kini wahana Voyager melesat jauh di ruang antar-bintang, membawa piringan emas berisi salam dan musik peradaban Bumi.",
+      "stylePrompt": "misteri",
+      "durationSec": 7.73,
+      "bytes": 46368,
+      "createdAt": "2026-12-09T05:20:38.547Z",
+      "lastUsedAt": "2026-12-09T05:20:38.547Z",
+      "projectId": "kronik-atlas-cahaya-showcase",
+      "sceneId": "scene-6-voyager",
+      "wordTimings": [
+        {
+          "word": "Kini",
+          "start": 0.118666,
+          "end": 0.338457
+        },
+        {
+          "word": "wahana",
+          "start": 0.338458,
+          "end": 0.654374
+        },
+        {
+          "word": "Voyager",
+          "start": 0.654375,
+          "end": 1.176333
+        },
+        {
+          "word": "melesat",
+          "start": 1.176375,
+          "end": 1.574708
+        },
+        {
+          "word": "jauh",
+          "start": 1.574708,
+          "end": 1.959333
+        },
+        {
+          "word": "di",
+          "start": 1.959333,
+          "end": 2.082958
+        },
+        {
+          "word": "ruang",
+          "start": 2.082958,
+          "end": 2.302749
+        },
+        {
+          "word": "antar-bintang",
+          "start": 2.30275,
+          "end": 3.223083
+        },
+        {
+          "word": "membawa",
+          "start": 3.539,
+          "end": 3.937333
+        },
+        {
+          "word": "piringan",
+          "start": 3.937375,
+          "end": 4.2945
+        },
+        {
+          "word": "emas",
+          "start": 4.2945,
+          "end": 4.5967080000000005
+        },
+        {
+          "word": "berisi",
+          "start": 4.596708,
+          "end": 4.871416
+        },
+        {
+          "word": "salam",
+          "start": 4.871416,
+          "end": 5.297249
+        },
+        {
+          "word": "dan",
+          "start": 5.29725,
+          "end": 5.475833
+        },
+        {
+          "word": "musik",
+          "start": 5.475833,
+          "end": 5.819249
+        },
+        {
+          "word": "peradaban",
+          "start": 5.81925,
+          "end": 6.313750000000001
+        },
+        {
+          "word": "Bumi",
+          "start": 6.31375,
+          "end": 6.794499999999999
+        }
+      ]
+    },
+    {
+      "key": "1cc81ae946c276de046d69fe53a273e92e7df9fe",
+      "file": "1cc81ae946c276de046d69fe53a273e92e7df9fe.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Di puncak sunyi berselimut salju, cermin raksasa menangkap cahaya bintang yang berangkat jutaan tahun silam, menulis ulang sejarah alam semesta.",
+      "stylePrompt": "puitis",
+      "durationSec": 11.35,
+      "bytes": 68112,
+      "createdAt": "2026-12-09T05:20:31.711Z",
+      "lastUsedAt": "2026-12-09T05:20:31.711Z",
+      "projectId": "kronik-atlas-cahaya-showcase",
+      "sceneId": "scene-5-observatory",
+      "wordTimings": [
+        {
+          "word": "Di",
+          "start": 0.1,
+          "end": 0.30379100000000003
+        },
+        {
+          "word": "puncak",
+          "start": 0.303791,
+          "end": 0.738582
+        },
+        {
+          "word": "sunyi",
+          "start": 0.738583,
+          "end": 1.118999
+        },
+        {
+          "word": "berselimut",
+          "start": 1.119041,
+          "end": 1.703249
+        },
+        {
+          "word": "salju",
+          "start": 1.70325,
+          "end": 2.3689999999999998
+        },
+        {
+          "word": "cermin",
+          "start": 2.763041,
+          "end": 3.211416
+        },
+        {
+          "word": "raksasa",
+          "start": 3.211416,
+          "end": 3.809249
+        },
+        {
+          "word": "menangkap",
+          "start": 3.80925,
+          "end": 4.298375
+        },
+        {
+          "word": "cahaya",
+          "start": 4.298375,
+          "end": 4.692375
+        },
+        {
+          "word": "bintang",
+          "start": 4.692375,
+          "end": 5.263041
+        },
+        {
+          "word": "yang",
+          "start": 5.263041,
+          "end": 5.398916000000001
+        },
+        {
+          "word": "berangkat",
+          "start": 5.398916,
+          "end": 5.860874
+        },
+        {
+          "word": "jutaan",
+          "start": 5.860875,
+          "end": 6.39075
+        },
+        {
+          "word": "tahun",
+          "start": 6.39075,
+          "end": 6.771166
+        },
+        {
+          "word": "silam",
+          "start": 6.771208,
+          "end": 7.341874
+        },
+        {
+          "word": "menulis",
+          "start": 7.722291,
+          "end": 8.197832
+        },
+        {
+          "word": "ulang",
+          "start": 8.197833,
+          "end": 8.659790999999998
+        },
+        {
+          "word": "sejarah",
+          "start": 8.659791,
+          "end": 9.216832
+        },
+        {
+          "word": "alam",
+          "start": 9.216833,
+          "end": 9.665208
+        },
+        {
+          "word": "semesta",
+          "start": 9.665208,
+          "end": 10.426083
+        }
+      ]
+    },
+    {
+      "key": "4dd9b158d5547579721ca1b631c56e7a519835fe",
+      "file": "4dd9b158d5547579721ca1b631c56e7a519835fe.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Tahun seribu delapan ratus lima puluh delapan, kabel tembaga di dasar Atlantik memangkas perjalanan pesan dari berminggu-minggu menjadi hitungan detik.",
+      "stylePrompt": "investigatif",
+      "durationSec": 10.25,
+      "bytes": 61488,
+      "createdAt": "2026-12-09T05:20:25.317Z",
+      "lastUsedAt": "2026-12-09T05:20:25.317Z",
+      "projectId": "kronik-atlas-cahaya-showcase",
+      "sceneId": "scene-4-morse",
+      "wordTimings": [
+        {
+          "word": "Tahun",
+          "start": 0.1,
+          "end": 0.546416
+        },
+        {
+          "word": "seribu",
+          "start": 0.546416,
+          "end": 0.929082
+        },
+        {
+          "word": "delapan",
+          "start": 0.929083,
+          "end": 1.298999
+        },
+        {
+          "word": "ratus",
+          "start": 1.299,
+          "end": 1.719916
+        },
+        {
+          "word": "lima",
+          "start": 1.719916,
+          "end": 2.013249
+        },
+        {
+          "word": "puluh",
+          "start": 2.01325,
+          "end": 2.242833
+        },
+        {
+          "word": "delapan",
+          "start": 2.242875,
+          "end": 2.880625
+        },
+        {
+          "word": "kabel",
+          "start": 3.2505,
+          "end": 3.620416
+        },
+        {
+          "word": "tembaga",
+          "start": 3.620416,
+          "end": 4.156124
+        },
+        {
+          "word": "di",
+          "start": 4.156125,
+          "end": 4.270916000000001
+        },
+        {
+          "word": "dasar",
+          "start": 4.270916,
+          "end": 4.628041
+        },
+        {
+          "word": "Atlantik",
+          "start": 4.628041,
+          "end": 5.253041
+        },
+        {
+          "word": "memangkas",
+          "start": 5.253041,
+          "end": 5.763249
+        },
+        {
+          "word": "perjalanan",
+          "start": 5.76325,
+          "end": 6.298958
+        },
+        {
+          "word": "pesan",
+          "start": 6.299,
+          "end": 6.732666
+        },
+        {
+          "word": "dari",
+          "start": 6.732666,
+          "end": 7.013249
+        },
+        {
+          "word": "berminggu-minggu",
+          "start": 7.01325,
+          "end": 7.9826250000000005
+        },
+        {
+          "word": "menjadi",
+          "start": 7.982666,
+          "end": 8.480082
+        },
+        {
+          "word": "hitungan",
+          "start": 8.480083,
+          "end": 9.003041
+        },
+        {
+          "word": "detik",
+          "start": 9.003041,
+          "end": 9.385707
+        }
+      ]
+    },
+    {
+      "key": "0886aef549bad4df0d4a8f27470a794a31edc28c",
+      "file": "0886aef549bad4df0d4a8f27470a794a31edc28c.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Ketika badai menelan cakrawala, prisma kaca Fresnel memusatkan nyala kecil menjadi sorot cahaya tajam yang menembus kabut hingga tiga puluh mil laut.",
+      "stylePrompt": "dramatis",
+      "durationSec": 8.74,
+      "bytes": 52416,
+      "createdAt": "2026-12-09T05:20:22.380Z",
+      "lastUsedAt": "2026-12-09T05:20:22.380Z",
+      "projectId": "kronik-atlas-cahaya-showcase",
+      "sceneId": "scene-3-fresnel",
+      "wordTimings": [
+        {
+          "word": "Ketika",
+          "start": 0.1165,
+          "end": 0.409041
+        },
+        {
+          "word": "badai",
+          "start": 0.409041,
+          "end": 0.728207
+        },
+        {
+          "word": "menelan",
+          "start": 0.728208,
+          "end": 1.060624
+        },
+        {
+          "word": "cakrawala",
+          "start": 1.060625,
+          "end": 1.911708
+        },
+        {
+          "word": "prisma",
+          "start": 2.230833,
+          "end": 2.563291
+        },
+        {
+          "word": "kaca",
+          "start": 2.563291,
+          "end": 2.789374
+        },
+        {
+          "word": "Fresnel",
+          "start": 2.789375,
+          "end": 3.188291
+        },
+        {
+          "word": "memusatkan",
+          "start": 3.188291,
+          "end": 3.7202070000000003
+        },
+        {
+          "word": "nyala",
+          "start": 3.720208,
+          "end": 3.893083
+        },
+        {
+          "word": "kecil",
+          "start": 3.893083,
+          "end": 4.225541
+        },
+        {
+          "word": "menjadi",
+          "start": 4.225541,
+          "end": 4.544665999999999
+        },
+        {
+          "word": "sorot",
+          "start": 4.544666,
+          "end": 4.810624000000001
+        },
+        {
+          "word": "cahaya",
+          "start": 4.810625,
+          "end": 5.129791
+        },
+        {
+          "word": "tajam",
+          "start": 5.129791,
+          "end": 5.542041
+        },
+        {
+          "word": "yang",
+          "start": 5.542041,
+          "end": 5.674999000000001
+        },
+        {
+          "word": "menembus",
+          "start": 5.675,
+          "end": 6.007458
+        },
+        {
+          "word": "kabut",
+          "start": 6.007458,
+          "end": 6.406374
+        },
+        {
+          "word": "hingga",
+          "start": 6.406375,
+          "end": 6.725541
+        },
+        {
+          "word": "tiga",
+          "start": 6.725541,
+          "end": 7.004791
+        },
+        {
+          "word": "puluh",
+          "start": 7.004791,
+          "end": 7.204249
+        },
+        {
+          "word": "mil",
+          "start": 7.20425,
+          "end": 7.337208
+        },
+        {
+          "word": "laut",
+          "start": 7.33725,
+          "end": 7.842583
+        }
+      ]
+    },
+    {
+      "key": "71585979c676b07104454c71fc77fbe6541f889e",
+      "file": "71585979c676b07104454c71fc77fbe6541f889e.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Di perairan Nusantara abad keenam belas, angin muson menjadi jalan raya samudra. Catatan portolan dan jarum kompas menuntun layar melintasi pulau rempah.",
+      "stylePrompt": "bercerita",
+      "durationSec": 9.67,
+      "bytes": 58032,
+      "createdAt": "2026-12-09T05:20:14.378Z",
+      "lastUsedAt": "2026-12-09T05:20:14.378Z",
+      "projectId": "kronik-atlas-cahaya-showcase",
+      "sceneId": "scene-2-nusantara",
+      "wordTimings": [
+        {
+          "word": "Di",
+          "start": 0.1125,
+          "end": 0.2625
+        },
+        {
+          "word": "perairan",
+          "start": 0.2625,
+          "end": 0.6125
+        },
+        {
+          "word": "Nusantara",
+          "start": 0.6125,
+          "end": 1.0375
+        },
+        {
+          "word": "abad",
+          "start": 1.0375,
+          "end": 1.2750000000000001
+        },
+        {
+          "word": "keenam",
+          "start": 1.275,
+          "end": 1.5374999999999999
+        },
+        {
+          "word": "belas",
+          "start": 1.5375,
+          "end": 1.975
+        },
+        {
+          "word": "angin",
+          "start": 2.25,
+          "end": 2.4875
+        },
+        {
+          "word": "muson",
+          "start": 2.4875,
+          "end": 2.8
+        },
+        {
+          "word": "menjadi",
+          "start": 2.8,
+          "end": 3.15
+        },
+        {
+          "word": "jalan",
+          "start": 3.15,
+          "end": 3.4625
+        },
+        {
+          "word": "raya",
+          "start": 3.4625,
+          "end": 3.7125
+        },
+        {
+          "word": "samudra",
+          "start": 3.7125,
+          "end": 4.3625
+        },
+        {
+          "word": "Catatan",
+          "start": 5.2,
+          "end": 5.6000000000000005
+        },
+        {
+          "word": "portolan",
+          "start": 5.6,
+          "end": 6.05
+        },
+        {
+          "word": "dan",
+          "start": 6.05,
+          "end": 6.1875
+        },
+        {
+          "word": "jarum",
+          "start": 6.1875,
+          "end": 6.425
+        },
+        {
+          "word": "kompas",
+          "start": 6.425,
+          "end": 6.8625
+        },
+        {
+          "word": "menuntun",
+          "start": 6.8625,
+          "end": 7.175
+        },
+        {
+          "word": "layar",
+          "start": 7.175,
+          "end": 7.4875
+        },
+        {
+          "word": "melintasi",
+          "start": 7.4875,
+          "end": 7.975
+        },
+        {
+          "word": "pulau",
+          "start": 7.975,
+          "end": 8.275
+        },
+        {
+          "word": "rempah",
+          "start": 8.275,
+          "end": 8.8125
+        }
+      ]
+    },
+    {
+      "key": "684e38048c80004fa4ef6fd509c46e9b22c9f105",
+      "file": "684e38048c80004fa4ef6fd509c46e9b22c9f105.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Sebelum peta dunia tergambar di atas kertas, manusia membaca arah dari langit malam. Dengan astrolabe kuningan di Alexandria, sudut bintang diubah menjadi kompas waktu.",
+      "stylePrompt": "dokumenter",
+      "durationSec": 14.4,
+      "bytes": 86400,
+      "createdAt": "2026-12-09T05:20:09.739Z",
+      "lastUsedAt": "2026-12-09T05:20:09.739Z",
+      "projectId": "kronik-atlas-cahaya-showcase",
+      "sceneId": "scene-1-alexandria",
+      "wordTimings": [
+        {
+          "word": "Sebelum",
+          "start": 0.1,
+          "end": 0.652625
+        },
+        {
+          "word": "peta",
+          "start": 0.652625,
+          "end": 0.928958
+        },
+        {
+          "word": "dunia",
+          "start": 0.928958,
+          "end": 1.310541
+        },
+        {
+          "word": "tergambar",
+          "start": 1.310541,
+          "end": 1.915791
+        },
+        {
+          "word": "di",
+          "start": 1.915791,
+          "end": 2.060541
+        },
+        {
+          "word": "atas",
+          "start": 2.060541,
+          "end": 2.415791
+        },
+        {
+          "word": "kertas",
+          "start": 2.415791,
+          "end": 3.0736660000000002
+        },
+        {
+          "word": "manusia",
+          "start": 3.415791,
+          "end": 3.968416
+        },
+        {
+          "word": "membaca",
+          "start": 3.968416,
+          "end": 4.415791
+        },
+        {
+          "word": "arah",
+          "start": 4.415791,
+          "end": 4.928957
+        },
+        {
+          "word": "dari",
+          "start": 4.928958,
+          "end": 5.205248999999999
+        },
+        {
+          "word": "langit",
+          "start": 5.20525,
+          "end": 5.6657910000000005
+        },
+        {
+          "word": "malam",
+          "start": 5.665791,
+          "end": 6.297374
+        },
+        {
+          "word": "Dengan",
+          "start": 7.181583,
+          "end": 7.642124
+        },
+        {
+          "word": "astrolabe",
+          "start": 7.642125,
+          "end": 8.352625
+        },
+        {
+          "word": "kuningan",
+          "start": 8.352625,
+          "end": 8.918416
+        },
+        {
+          "word": "di",
+          "start": 8.918416,
+          "end": 9.036832
+        },
+        {
+          "word": "Alexandria",
+          "start": 9.036833,
+          "end": 10.049999
+        },
+        {
+          "word": "sudut",
+          "start": 10.418416,
+          "end": 10.799999
+        },
+        {
+          "word": "bintang",
+          "start": 10.8,
+          "end": 11.234208
+        },
+        {
+          "word": "diubah",
+          "start": 11.234208,
+          "end": 11.839458
+        },
+        {
+          "word": "menjadi",
+          "start": 11.839458,
+          "end": 12.273666
+        },
+        {
+          "word": "kompas",
+          "start": 12.273666,
+          "end": 12.905249000000001
+        },
+        {
+          "word": "waktu",
+          "start": 12.90525,
+          "end": 13.5105
+        }
+      ]
+    },
+    {
+      "key": "10cfd10a02db5c28ccf48c8fc36de9cd17d90ffd",
+      "file": "10cfd10a02db5c28ccf48c8fc36de9cd17d90ffd.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-GadisNeural",
+      "text": "Uji suara Kronik Studio.",
+      "stylePrompt": "dokumenter",
+      "durationSec": 3.31,
+      "bytes": 19872,
+      "createdAt": "2026-12-09T05:14:58.867Z",
+      "lastUsedAt": "2026-12-09T05:14:58.867Z",
+      "projectId": "http-check",
+      "sceneId": "test-tts",
+      "wordTimings": [
+        {
+          "word": "Uji",
+          "start": 0.1,
+          "end": 0.613166
+        },
+        {
+          "word": "suara",
+          "start": 0.613166,
+          "end": 1.0342069999999999
+        },
+        {
+          "word": "Kronik",
+          "start": 1.034208,
+          "end": 1.534208
+        },
+        {
+          "word": "Studio",
+          "start": 1.534208,
+          "end": 2.415791
+        }
+      ]
+    },
+    {
       "key": "39815a12b4524656892527c066655f108f0d116a",
       "file": "39815a12b4524656892527c066655f108f0d116a.mp3",
       "provider": "edge-tts",

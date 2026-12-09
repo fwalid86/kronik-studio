@@ -1,5 +1,3432 @@
 [
   {
+    "id": "kronik-atlas-cahaya-showcase",
+    "title": "Atlas Cahaya: Dari Kompas Bintang ke Voyager",
+    "description": "Proyek referensi lengkap Kronik Studio yang memadukan seluruh fitur: 7 adegan unik, 7 atmosfer, ragam transisi, camera keyframes & Dutch tilt, video layer blend screen, linked shapes, kolase grup, bezier KPI cards, subtitle manual/auto, dan multi-layer audio.",
+    "aspectRatio": "9:16",
+    "globalSubtitleEnabled": true,
+    "ttsProvider": "edge-tts",
+    "ttsVoice": "id-ID-GadisNeural",
+    "ttsStyle": "dokumenter",
+    "aiImageProvider": "gemini-imagen",
+    "freeImageProvider": "wikimedia",
+    "audioSettings": {
+      "narrationMode": "per-scene-gapless",
+      "autoFitSceneDuration": true,
+      "bgmSrc": "/api/media/kronik-atlas-cahaya-showcase/bgm-atlas-cahaya.mp3",
+      "bgmName": "Atlas Cahaya Ambient Pad",
+      "bgmVolume": 0.24,
+      "bgmLoop": true,
+      "bgmFadeInSec": 1.5,
+      "bgmFadeOutSec": 2.5,
+      "bgmDucking": true,
+      "duckingRatio": 5
+    },
+    "createdAt": "2026-12-09T05:20:41.139Z",
+    "updatedAt": "2026-12-09T05:22:21.624Z",
+    "scenes": [
+      {
+        "id": "scene-1-alexandria",
+        "title": "Peta dari Debu Bintang",
+        "yearLocation": "± 150 SM · Alexandria",
+        "narrationText": "Sebelum peta dunia tergambar di atas kertas, manusia membaca arah dari langit malam. Dengan astrolabe kuningan di Alexandria, sudut bintang diubah menjadi kompas waktu.",
+        "durationSec": 15.05,
+        "atmosphere": "dust",
+        "transition": {
+          "mode": "dissolve",
+          "durationSec": 0.7
+        },
+        "vignetteIntensity": 0.48,
+        "colorGrading": {
+          "brightness": 1.02,
+          "contrast": 1.1,
+          "saturation": 1.12,
+          "temperature": 0.28,
+          "tint": 0.02
+        },
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1,
+          "tilt": 0
+        },
+        "cameraMotionPreset": "ken-zoom-in",
+        "cameraMotionIntensity": 1.05,
+        "sfxSrc": "/api/media/kronik-atlas-cahaya-showcase/sfx-astro-chime.mp3",
+        "sfxName": "Lonceng Astrolabe",
+        "sfxVolume": 0.42,
+        "audio": {
+          "src": "/api/media/kronik-atlas-cahaya-showcase/tts-scene-1-alexandria-1796793605237.mp3",
+          "durationSec": 14.4,
+          "volume": 1,
+          "voice": "id-ID-GadisNeural",
+          "style": "dokumenter",
+          "wordTimings": [
+            {
+              "word": "Sebelum",
+              "start": 0.1,
+              "end": 0.652625
+            },
+            {
+              "word": "peta",
+              "start": 0.652625,
+              "end": 0.928958
+            },
+            {
+              "word": "dunia",
+              "start": 0.928958,
+              "end": 1.310541
+            },
+            {
+              "word": "tergambar",
+              "start": 1.310541,
+              "end": 1.915791
+            },
+            {
+              "word": "di",
+              "start": 1.915791,
+              "end": 2.060541
+            },
+            {
+              "word": "atas",
+              "start": 2.060541,
+              "end": 2.415791
+            },
+            {
+              "word": "kertas",
+              "start": 2.415791,
+              "end": 3.0736660000000002
+            },
+            {
+              "word": "manusia",
+              "start": 3.415791,
+              "end": 3.968416
+            },
+            {
+              "word": "membaca",
+              "start": 3.968416,
+              "end": 4.415791
+            },
+            {
+              "word": "arah",
+              "start": 4.415791,
+              "end": 4.928957
+            },
+            {
+              "word": "dari",
+              "start": 4.928958,
+              "end": 5.205248999999999
+            },
+            {
+              "word": "langit",
+              "start": 5.20525,
+              "end": 5.6657910000000005
+            },
+            {
+              "word": "malam",
+              "start": 5.665791,
+              "end": 6.297374
+            },
+            {
+              "word": "Dengan",
+              "start": 7.181583,
+              "end": 7.642124
+            },
+            {
+              "word": "astrolabe",
+              "start": 7.642125,
+              "end": 8.352625
+            },
+            {
+              "word": "kuningan",
+              "start": 8.352625,
+              "end": 8.918416
+            },
+            {
+              "word": "di",
+              "start": 8.918416,
+              "end": 9.036832
+            },
+            {
+              "word": "Alexandria",
+              "start": 9.036833,
+              "end": 10.049999
+            },
+            {
+              "word": "sudut",
+              "start": 10.418416,
+              "end": 10.799999
+            },
+            {
+              "word": "bintang",
+              "start": 10.8,
+              "end": 11.234208
+            },
+            {
+              "word": "diubah",
+              "start": 11.234208,
+              "end": 11.839458
+            },
+            {
+              "word": "menjadi",
+              "start": 11.839458,
+              "end": 12.273666
+            },
+            {
+              "word": "kompas",
+              "start": 12.273666,
+              "end": 12.905249000000001
+            },
+            {
+              "word": "waktu",
+              "start": 12.90525,
+              "end": 13.5105
+            }
+          ]
+        },
+        "audioObjects": [],
+        "markers": [
+          {
+            "id": "mk-s1-1",
+            "timeSec": 0.3,
+            "label": "Judul Pembuka",
+            "color": "#F59E0B",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s1-2",
+            "timeSec": 7.22,
+            "label": "Fokus Astrolabe",
+            "color": "#38BDF8",
+            "kind": "subtitle"
+          }
+        ],
+        "shots": [
+          {
+            "id": "shot-s1-1",
+            "label": "01",
+            "startSec": 0,
+            "endSec": 15.05,
+            "narration": "Sebelum peta dunia tergambar di atas kertas, manusia membaca arah dari langit malam. Dengan astrolabe kuningan di Alexandria, sudut bintang diubah menjadi kompas waktu.",
+            "visualDescription": "Observatorium kuno Alexandria dan astrolabe kuningan",
+            "visualType": "historical_illustration",
+            "cameraMovement": "ken_burns_zoom_in",
+            "transitionOut": "dissolve",
+            "placeholderLayerId": "bg-s1-observatory"
+          }
+        ],
+        "layers": [
+          {
+            "id": "bg-s1-observatory",
+            "name": "Latar Observatorium Alexandria",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/bg-01-observatory.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-bg-s1-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "obj-s1-astrolabe",
+            "name": "Astrolabe Kuningan",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/obj-01-astrolabe.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "normal",
+            "motionPreset": "float",
+            "motionIntensity": 0.9,
+            "visibleFromSec": 0.35,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "zoom-in",
+              "durationSec": 0.45
+            },
+            "transitionOut": {
+              "mode": "fade",
+              "durationSec": 0.3
+            },
+            "sfxSrc": "/api/media/kronik-atlas-cahaya-showcase/sfx-astro-chime.mp3",
+            "keyframes": [
+              {
+                "id": "kf-obj-s1-0",
+                "time": 0.35,
+                "x": 50,
+                "y": 48,
+                "scale": 0.54,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeOut"
+              },
+              {
+                "id": "kf-obj-s1-1",
+                "time": 14.55,
+                "x": 50,
+                "y": 46.5,
+                "scale": 0.56,
+                "rotation": 1.5,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          }
+        ],
+        "shapes": [
+          {
+            "id": "shp-s1-frame",
+            "name": "Bingkai Emas Astrolabe",
+            "shape": "rectangle",
+            "purpose": "photo_frame",
+            "linkedLayerId": "obj-s1-astrolabe",
+            "xPct": 50,
+            "yPct": 48,
+            "widthPct": 42,
+            "heightPct": 24,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#0F172A",
+            "fillOpacity": 0.06,
+            "strokeColor": "#F59E0B",
+            "strokeWidth": 4,
+            "strokeOpacity": 0.92,
+            "borderRadius": 18,
+            "visibleFromSec": 0.35,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "zoom-in",
+              "durationSec": 0.45
+            }
+          },
+          {
+            "id": "shp-s1-badge-bg",
+            "name": "Latar Badge Era",
+            "shape": "rectangle",
+            "purpose": "text_backdrop",
+            "linkedTextId": "txt-s1-era",
+            "xPct": 50,
+            "yPct": 71,
+            "widthPct": 68,
+            "heightPct": 6.5,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#1E1B18",
+            "fillOpacity": 0.85,
+            "strokeColor": "#F59E0B",
+            "strokeWidth": 2,
+            "strokeOpacity": 0.8,
+            "borderRadius": 12,
+            "visibleFromSec": 0.6,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "fade",
+              "durationSec": 0.35
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": true,
+            "text": "ATLAS CAHAYA",
+            "kicker": "KRONIK NAVIGASI MANUSIA · ± 150 SM",
+            "kickerFontFamily": "mono",
+            "kickerFontSize": 10,
+            "accentColor": "#F59E0B",
+            "xPct": 50,
+            "yPct": 16,
+            "widthPct": 86,
+            "fontSize": 28,
+            "fontFamily": "serif",
+            "bold": true,
+            "italic": false,
+            "textColor": "#FEF3C7",
+            "bgColor": "#0B1120",
+            "bgOpacity": 0.74,
+            "borderEnabled": true,
+            "borderColor": "#F59E0B",
+            "borderWidth": 2,
+            "borderOpacity": 0.88,
+            "borderRadius": 14,
+            "textAlign": "center",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-up",
+              "durationSec": 0.5
+            }
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "Peta dari Debu Bintang",
+            "xPct": 50,
+            "yPct": 73,
+            "widthPct": 40,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "keyframes": [
+              {
+                "id": "tt-kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 73,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s1-era",
+            "enabled": true,
+            "kicker": "",
+            "text": "ASTROLABE KUNINGAN · ALEXANDRIA",
+            "xPct": 50,
+            "yPct": 71,
+            "widthPct": 72,
+            "fontSize": 14,
+            "fontFamily": "mono",
+            "bold": true,
+            "textColor": "#FDE68A",
+            "accentColor": "#F59E0B",
+            "bgColor": "#000000",
+            "bgOpacity": 0,
+            "borderWidth": 0,
+            "textAlign": "center",
+            "visibleFromSec": 0.6,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "fade",
+              "durationSec": 0.35
+            }
+          }
+        ],
+        "subtitle": {
+          "enabled": true,
+          "text": "Sebelum peta dunia tergambar di atas kertas, manusia membaca arah dari langit malam. Dengan astrolabe kuningan di Alexandria, sudut bintang diubah menjadi kompas waktu.",
+          "timelineMode": "manual",
+          "cues": [
+            {
+              "id": "cue-1",
+              "start": 0.1,
+              "end": 2.06,
+              "text": "Sebelum peta dunia tergambar di"
+            },
+            {
+              "id": "cue-2",
+              "start": 2.06,
+              "end": 4.93,
+              "text": "atas kertas manusia membaca arah"
+            },
+            {
+              "id": "cue-3",
+              "start": 4.93,
+              "end": 8.35,
+              "text": "dari langit malam Dengan astrolabe"
+            },
+            {
+              "id": "cue-4",
+              "start": 8.35,
+              "end": 11.23,
+              "text": "kuningan di Alexandria sudut bintang"
+            },
+            {
+              "id": "cue-5",
+              "start": 11.23,
+              "end": 13.51,
+              "text": "diubah menjadi kompas waktu"
+            }
+          ],
+          "wordByWord": true,
+          "activeWordColor": "#FDE047",
+          "maxWordsPerLine": 5,
+          "fontSize": 20,
+          "fontFamily": "serif",
+          "textAlign": "center",
+          "textColor": "#FFFBEB",
+          "bgStyle": "box",
+          "bgColor": "#0F172A",
+          "bgOpacity": 0.8,
+          "borderEnabled": false,
+          "xPct": 50,
+          "yPct": 84,
+          "widthPct": 88
+        }
+      },
+      {
+        "id": "scene-2-nusantara",
+        "title": "Ekspedisi Jalur Angin",
+        "yearLocation": "Abad XVI · Laut Nusantara",
+        "narrationText": "Di perairan Nusantara abad keenam belas, angin muson menjadi jalan raya samudra. Catatan portolan dan jarum kompas menuntun layar melintasi pulau rempah.",
+        "durationSec": 10.32,
+        "atmosphere": "sunbeams",
+        "transition": {
+          "mode": "page-turn",
+          "durationSec": 0.7
+        },
+        "vignetteIntensity": 0.3,
+        "colorGrading": {
+          "brightness": 1.04,
+          "contrast": 1.08,
+          "saturation": 1.18,
+          "temperature": 0.16,
+          "tint": -0.05
+        },
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1,
+          "tilt": 0
+        },
+        "cameraMotionPreset": "pan-right",
+        "cameraMotionIntensity": 1.15,
+        "audio": {
+          "src": "/api/media/kronik-atlas-cahaya-showcase/tts-scene-2-nusantara-1796793609765.mp3",
+          "durationSec": 9.67,
+          "volume": 1,
+          "voice": "id-ID-ArdiNeural",
+          "style": "bercerita",
+          "wordTimings": [
+            {
+              "word": "Di",
+              "start": 0.1125,
+              "end": 0.2625
+            },
+            {
+              "word": "perairan",
+              "start": 0.2625,
+              "end": 0.6125
+            },
+            {
+              "word": "Nusantara",
+              "start": 0.6125,
+              "end": 1.0375
+            },
+            {
+              "word": "abad",
+              "start": 1.0375,
+              "end": 1.2750000000000001
+            },
+            {
+              "word": "keenam",
+              "start": 1.275,
+              "end": 1.5374999999999999
+            },
+            {
+              "word": "belas",
+              "start": 1.5375,
+              "end": 1.975
+            },
+            {
+              "word": "angin",
+              "start": 2.25,
+              "end": 2.4875
+            },
+            {
+              "word": "muson",
+              "start": 2.4875,
+              "end": 2.8
+            },
+            {
+              "word": "menjadi",
+              "start": 2.8,
+              "end": 3.15
+            },
+            {
+              "word": "jalan",
+              "start": 3.15,
+              "end": 3.4625
+            },
+            {
+              "word": "raya",
+              "start": 3.4625,
+              "end": 3.7125
+            },
+            {
+              "word": "samudra",
+              "start": 3.7125,
+              "end": 4.3625
+            },
+            {
+              "word": "Catatan",
+              "start": 5.2,
+              "end": 5.6000000000000005
+            },
+            {
+              "word": "portolan",
+              "start": 5.6,
+              "end": 6.05
+            },
+            {
+              "word": "dan",
+              "start": 6.05,
+              "end": 6.1875
+            },
+            {
+              "word": "jarum",
+              "start": 6.1875,
+              "end": 6.425
+            },
+            {
+              "word": "kompas",
+              "start": 6.425,
+              "end": 6.8625
+            },
+            {
+              "word": "menuntun",
+              "start": 6.8625,
+              "end": 7.175
+            },
+            {
+              "word": "layar",
+              "start": 7.175,
+              "end": 7.4875
+            },
+            {
+              "word": "melintasi",
+              "start": 7.4875,
+              "end": 7.975
+            },
+            {
+              "word": "pulau",
+              "start": 7.975,
+              "end": 8.275
+            },
+            {
+              "word": "rempah",
+              "start": 8.275,
+              "end": 8.8125
+            }
+          ]
+        },
+        "audioObjects": [
+          {
+            "id": "aud-s2-ocean",
+            "name": "Ombak Laut Nusantara",
+            "src": "/api/media/kronik-atlas-cahaya-showcase/sfx-ocean-waves.mp3",
+            "kind": "ambience",
+            "volume": 0.28,
+            "startSec": 0,
+            "durationSec": 10.32,
+            "fadeInSec": 0.7,
+            "fadeOutSec": 0.8,
+            "loop": true,
+            "muted": false
+          }
+        ],
+        "groups": [
+          {
+            "id": "grp-s2-collage",
+            "name": "Kolase Navigasi Rempah",
+            "color": "#F59E0B"
+          }
+        ],
+        "markers": [
+          {
+            "id": "mk-s2-1",
+            "timeSec": 0.2,
+            "label": "Peta Portolan Masuk",
+            "color": "#F59E0B",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s2-2",
+            "timeSec": 1.8,
+            "label": "Kompas Rempah Masuk",
+            "color": "#38BDF8",
+            "kind": "shot"
+          }
+        ],
+        "shots": [
+          {
+            "id": "shot-s2-1",
+            "label": "01",
+            "startSec": 0,
+            "endSec": 10.32,
+            "narration": "Di perairan Nusantara abad keenam belas, angin muson menjadi jalan raya samudra. Catatan portolan dan jarum kompas menuntun layar melintasi pulau rempah.",
+            "visualDescription": "Kolase peta portolan dan kompas jalur rempah Nusantara",
+            "visualType": "historical_illustration_and_map",
+            "cameraMovement": "pan_right",
+            "transitionOut": "page-turn",
+            "placeholderLayerId": "bg-s2-maritime"
+          }
+        ],
+        "layers": [
+          {
+            "id": "bg-s2-maritime",
+            "name": "Latar Jalur Rempah",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/bg-02-maritime.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-bg-s2-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "obj-s2-portolan",
+            "name": "Peta Portolan Nusantara",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/obj-02-portolan.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "normal",
+            "groupId": "grp-s2-collage",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0.2,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-left",
+              "durationSec": 0.45
+            },
+            "transitionOut": {
+              "mode": "fade",
+              "durationSec": 0.3
+            },
+            "keyframes": [
+              {
+                "id": "kf-obj-s2a-0",
+                "time": 0.2,
+                "x": 31,
+                "y": 39,
+                "scale": 0.41,
+                "rotation": -4,
+                "opacity": 1,
+                "easing": "easeOut"
+              },
+              {
+                "id": "kf-obj-s2a-1",
+                "time": 9.82,
+                "x": 32,
+                "y": 38,
+                "scale": 0.42,
+                "rotation": -3,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "obj-s2-compass",
+            "name": "Kompas Rempah",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/obj-02-compass.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "normal",
+            "groupId": "grp-s2-collage",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 1.8,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-right",
+              "durationSec": 0.45
+            },
+            "transitionOut": {
+              "mode": "fade",
+              "durationSec": 0.3
+            },
+            "keyframes": [
+              {
+                "id": "kf-obj-s2b-0",
+                "time": 1.8,
+                "x": 69,
+                "y": 58,
+                "scale": 0.41,
+                "rotation": 4,
+                "opacity": 1,
+                "easing": "easeOut"
+              },
+              {
+                "id": "kf-obj-s2b-1",
+                "time": 9.82,
+                "x": 68,
+                "y": 57,
+                "scale": 0.42,
+                "rotation": 3,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          }
+        ],
+        "shapes": [
+          {
+            "id": "shp-s2-frame-a",
+            "name": "Bingkai Peta",
+            "shape": "rectangle",
+            "purpose": "photo_frame",
+            "linkedLayerId": "obj-s2-portolan",
+            "groupId": "grp-s2-collage",
+            "xPct": 31,
+            "yPct": 39,
+            "widthPct": 32,
+            "heightPct": 20,
+            "scale": 1,
+            "rotationDeg": -4,
+            "fillColor": "#000000",
+            "fillOpacity": 0,
+            "strokeColor": "#FDE68A",
+            "strokeWidth": 4,
+            "strokeOpacity": 0.95,
+            "borderRadius": 12,
+            "visibleFromSec": 0.2,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-left",
+              "durationSec": 0.45
+            }
+          },
+          {
+            "id": "shp-s2-frame-b",
+            "name": "Bingkai Kompas",
+            "shape": "rectangle",
+            "purpose": "photo_frame",
+            "linkedLayerId": "obj-s2-compass",
+            "groupId": "grp-s2-collage",
+            "xPct": 69,
+            "yPct": 58,
+            "widthPct": 32,
+            "heightPct": 20,
+            "scale": 1,
+            "rotationDeg": 4,
+            "fillColor": "#000000",
+            "fillOpacity": 0,
+            "strokeColor": "#38BDF8",
+            "strokeWidth": 4,
+            "strokeOpacity": 0.95,
+            "borderRadius": 12,
+            "visibleFromSec": 1.8,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-right",
+              "durationSec": 0.45
+            }
+          },
+          {
+            "id": "shp-s2-divider",
+            "name": "Garis Horison Koordinat",
+            "shape": "line",
+            "purpose": "timeline_divider",
+            "xPct": 50,
+            "yPct": 21,
+            "widthPct": 74,
+            "heightPct": 2,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#FBBF24",
+            "fillOpacity": 0,
+            "strokeColor": "#FBBF24",
+            "strokeWidth": 3,
+            "strokeOpacity": 0.88,
+            "borderRadius": 0,
+            "visibleFromSec": 0.15,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "wipe-left",
+              "durationSec": 0.5
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 02",
+            "text": "Ekspedisi Jalur Angin",
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 30,
+            "fontFamily": "serif",
+            "textAlign": "center",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "tc-kf-1",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "Ekspedisi Jalur Angin",
+            "xPct": 50,
+            "yPct": 73,
+            "widthPct": 40,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "keyframes": [
+              {
+                "id": "tt-kf-1",
+                "time": 0,
+                "x": 50,
+                "y": 73,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s2-coord",
+            "enabled": true,
+            "text": "05°30' LS · 129°54' BT",
+            "kicker": "JALUR ANGIN MUSON · ABAD XVI",
+            "kickerFontFamily": "sans",
+            "kickerFontSize": 10,
+            "accentColor": "#38BDF8",
+            "xPct": 50,
+            "yPct": 12,
+            "widthPct": 84,
+            "fontSize": 20,
+            "fontFamily": "mono",
+            "bold": true,
+            "textColor": "#FFFFFF",
+            "bgColor": "#0C4A6E",
+            "bgOpacity": 0.74,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderRadius": 10,
+            "textAlign": "center",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-down",
+              "durationSec": 0.4
+            }
+          }
+        ],
+        "subtitle": {
+          "enabled": true,
+          "text": "Di perairan Nusantara abad keenam belas, angin muson menjadi jalan raya samudra. Catatan portolan dan jarum kompas menuntun layar melintasi pulau rempah.",
+          "timelineMode": "manual",
+          "cues": [
+            {
+              "id": "cue-1",
+              "start": 0.11,
+              "end": 1.54,
+              "text": "Di perairan Nusantara abad keenam"
+            },
+            {
+              "id": "cue-2",
+              "start": 1.54,
+              "end": 3.46,
+              "text": "belas angin muson menjadi jalan"
+            },
+            {
+              "id": "cue-3",
+              "start": 3.46,
+              "end": 6.19,
+              "text": "raya samudra Catatan portolan dan"
+            },
+            {
+              "id": "cue-4",
+              "start": 6.19,
+              "end": 7.98,
+              "text": "jarum kompas menuntun layar melintasi"
+            },
+            {
+              "id": "cue-5",
+              "start": 7.98,
+              "end": 8.81,
+              "text": "pulau rempah"
+            }
+          ],
+          "wordByWord": true,
+          "activeWordColor": "#FBBF24",
+          "maxWordsPerLine": 5,
+          "fontSize": 20,
+          "fontFamily": "sans",
+          "textAlign": "center",
+          "textColor": "#F8FAFC",
+          "bgStyle": "line",
+          "bgColor": "#020617",
+          "bgOpacity": 0.78,
+          "xPct": 50,
+          "yPct": 84,
+          "widthPct": 90
+        }
+      },
+      {
+        "id": "scene-3-fresnel",
+        "title": "Menara di Tengah Badai",
+        "yearLocation": "1823 · Samudra Atlantik",
+        "narrationText": "Ketika badai menelan cakrawala, prisma kaca Fresnel memusatkan nyala kecil menjadi sorot cahaya tajam yang menembus kabut hingga tiga puluh mil laut.",
+        "durationSec": 9.39,
+        "atmosphere": "rain",
+        "transition": {
+          "mode": "whip-pan-left",
+          "durationSec": 0.55
+        },
+        "vignetteIntensity": 0.68,
+        "colorGrading": {
+          "brightness": 0.95,
+          "contrast": 1.24,
+          "saturation": 0.92,
+          "temperature": -0.28,
+          "tint": 0.08
+        },
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1.04,
+          "tilt": -3.5
+        },
+        "cameraMotionPreset": "none",
+        "cameraMotionIntensity": 1,
+        "cameraKeyframes": [
+          {
+            "id": "ckf-s3-0",
+            "time": 0,
+            "panX": -10,
+            "panY": 3,
+            "zoom": 1.04,
+            "tilt": -3.5,
+            "easing": "easeOut"
+          },
+          {
+            "id": "ckf-s3-1",
+            "time": 4.23,
+            "panX": 0,
+            "panY": 0,
+            "zoom": 1.15,
+            "tilt": 0,
+            "easing": "easeInOut"
+          },
+          {
+            "id": "ckf-s3-2",
+            "time": 9.39,
+            "panX": 10,
+            "panY": -3,
+            "zoom": 1.22,
+            "tilt": 2.2,
+            "easing": "easeInOut"
+          }
+        ],
+        "sfxSrc": "/api/media/kronik-atlas-cahaya-showcase/sfx-thunder-crack.mp3",
+        "sfxName": "Guntur Badai",
+        "sfxVolume": 0.55,
+        "audio": {
+          "src": "/api/media/kronik-atlas-cahaya-showcase/tts-scene-3-fresnel-1796793614390.mp3",
+          "durationSec": 8.74,
+          "volume": 1,
+          "voice": "id-ID-ArdiNeural",
+          "style": "dramatis",
+          "wordTimings": [
+            {
+              "word": "Ketika",
+              "start": 0.1165,
+              "end": 0.409041
+            },
+            {
+              "word": "badai",
+              "start": 0.409041,
+              "end": 0.728207
+            },
+            {
+              "word": "menelan",
+              "start": 0.728208,
+              "end": 1.060624
+            },
+            {
+              "word": "cakrawala",
+              "start": 1.060625,
+              "end": 1.911708
+            },
+            {
+              "word": "prisma",
+              "start": 2.230833,
+              "end": 2.563291
+            },
+            {
+              "word": "kaca",
+              "start": 2.563291,
+              "end": 2.789374
+            },
+            {
+              "word": "Fresnel",
+              "start": 2.789375,
+              "end": 3.188291
+            },
+            {
+              "word": "memusatkan",
+              "start": 3.188291,
+              "end": 3.7202070000000003
+            },
+            {
+              "word": "nyala",
+              "start": 3.720208,
+              "end": 3.893083
+            },
+            {
+              "word": "kecil",
+              "start": 3.893083,
+              "end": 4.225541
+            },
+            {
+              "word": "menjadi",
+              "start": 4.225541,
+              "end": 4.544665999999999
+            },
+            {
+              "word": "sorot",
+              "start": 4.544666,
+              "end": 4.810624000000001
+            },
+            {
+              "word": "cahaya",
+              "start": 4.810625,
+              "end": 5.129791
+            },
+            {
+              "word": "tajam",
+              "start": 5.129791,
+              "end": 5.542041
+            },
+            {
+              "word": "yang",
+              "start": 5.542041,
+              "end": 5.674999000000001
+            },
+            {
+              "word": "menembus",
+              "start": 5.675,
+              "end": 6.007458
+            },
+            {
+              "word": "kabut",
+              "start": 6.007458,
+              "end": 6.406374
+            },
+            {
+              "word": "hingga",
+              "start": 6.406375,
+              "end": 6.725541
+            },
+            {
+              "word": "tiga",
+              "start": 6.725541,
+              "end": 7.004791
+            },
+            {
+              "word": "puluh",
+              "start": 7.004791,
+              "end": 7.204249
+            },
+            {
+              "word": "mil",
+              "start": 7.20425,
+              "end": 7.337208
+            },
+            {
+              "word": "laut",
+              "start": 7.33725,
+              "end": 7.842583
+            }
+          ]
+        },
+        "audioObjects": [
+          {
+            "id": "aud-s3-foghorn",
+            "name": "Sinyal Tanduk Kabut",
+            "src": "/api/media/kronik-atlas-cahaya-showcase/sfx-foghorn-pulse.mp3",
+            "kind": "sfx",
+            "volume": 0.42,
+            "startSec": 2.2,
+            "durationSec": 2.4,
+            "fadeInSec": 0.25,
+            "fadeOutSec": 0.6,
+            "loop": false,
+            "muted": false
+          }
+        ],
+        "markers": [
+          {
+            "id": "mk-s3-1",
+            "timeSec": 0,
+            "label": "Dutch Tilt Badai",
+            "color": "#F59E0B",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s3-2",
+            "timeSec": 2.2,
+            "label": "Pulsa Lensa Fresnel",
+            "color": "#38BDF8",
+            "kind": "shot"
+          }
+        ],
+        "shots": [
+          {
+            "id": "shot-s3-1",
+            "label": "01",
+            "startSec": 0,
+            "endSec": 9.39,
+            "narration": "Ketika badai menelan cakrawala, prisma kaca Fresnel memusatkan nyala kecil menjadi sorot cahaya tajam yang menembus kabut hingga tiga puluh mil laut.",
+            "visualDescription": "Mercusuar badai dan sorotan lensa Fresnel",
+            "visualType": "cinematic_documentary",
+            "cameraMovement": "dutch_tilt_push",
+            "transitionOut": "whip-pan-left",
+            "placeholderLayerId": "bg-s3-lighthouse"
+          }
+        ],
+        "layers": [
+          {
+            "id": "bg-s3-lighthouse",
+            "name": "Latar Mercusuar Badai",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/bg-03-lighthouse.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-bg-s3-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "obj-s3-fresnel",
+            "name": "Lensa Fresnel 1823",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/obj-03-fresnel.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0.5,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "zoom-in",
+              "durationSec": 0.4
+            },
+            "keyframes": [
+              {
+                "id": "kf-obj-s3-0",
+                "time": 0.5,
+                "x": 50,
+                "y": 47,
+                "scale": 0.44,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeOut",
+                "animation": "bounce"
+              },
+              {
+                "id": "kf-obj-s3-1",
+                "time": 1.5,
+                "x": 50,
+                "y": 47,
+                "scale": 0.52,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              },
+              {
+                "id": "kf-obj-s3-2",
+                "time": 9.09,
+                "x": 50,
+                "y": 47,
+                "scale": 0.54,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          }
+        ],
+        "shapes": [
+          {
+            "id": "shp-s3-radar",
+            "name": "Cincin Sorot Fresnel",
+            "shape": "ellipse",
+            "purpose": "focus_callout",
+            "xPct": 50,
+            "yPct": 47,
+            "widthPct": 58,
+            "heightPct": 33,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#38BDF8",
+            "fillOpacity": 0.1,
+            "strokeColor": "#38BDF8",
+            "strokeWidth": 3,
+            "strokeOpacity": 0.85,
+            "borderRadius": 0,
+            "visibleFromSec": 0.6,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-shp-s3-0",
+                "time": 0.6,
+                "x": 50,
+                "y": 47,
+                "scale": 0.9,
+                "rotation": 0,
+                "opacity": 0.5,
+                "easing": "easeInOut"
+              },
+              {
+                "id": "kf-shp-s3-1",
+                "time": 4.7,
+                "x": 50,
+                "y": 47,
+                "scale": 1.12,
+                "rotation": 0,
+                "opacity": 0.95,
+                "easing": "easeInOut"
+              },
+              {
+                "id": "kf-shp-s3-2",
+                "time": 9.39,
+                "x": 50,
+                "y": 47,
+                "scale": 0.95,
+                "rotation": 0,
+                "opacity": 0.65,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "shp-s3-frame",
+            "name": "Bingkai Sinar Lensa",
+            "shape": "rectangle",
+            "purpose": "photo_frame",
+            "linkedLayerId": "obj-s3-fresnel",
+            "xPct": 50,
+            "yPct": 47,
+            "widthPct": 42,
+            "heightPct": 24,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#000000",
+            "fillOpacity": 0,
+            "strokeColor": "#38BDF8",
+            "strokeWidth": 4,
+            "strokeOpacity": 0.92,
+            "borderRadius": 20,
+            "visibleFromSec": 0.5,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "zoom-in",
+              "durationSec": 0.4
+            }
+          },
+          {
+            "id": "shp-s3-pointer",
+            "name": "Penunjuk Prisma",
+            "shape": "triangle",
+            "purpose": "focus_callout",
+            "xPct": 50,
+            "yPct": 25,
+            "widthPct": 7,
+            "heightPct": 4,
+            "scale": 1,
+            "rotationDeg": 180,
+            "fillColor": "#FDE047",
+            "fillOpacity": 0.95,
+            "strokeColor": "#0F172A",
+            "strokeWidth": 2,
+            "strokeOpacity": 0.8,
+            "borderRadius": 0,
+            "visibleFromSec": 0.85,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-down",
+              "durationSec": 0.35
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 03",
+            "text": "Menara di Tengah Badai",
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 30,
+            "fontFamily": "serif",
+            "textAlign": "center",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "tc-kf-2",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "Menara di Tengah Badai",
+            "xPct": 50,
+            "yPct": 73,
+            "widthPct": 40,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "keyframes": [
+              {
+                "id": "tt-kf-2",
+                "time": 0,
+                "x": 50,
+                "y": 73,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s3-fresnel",
+            "enabled": true,
+            "text": "LENSA FRESNEL · 1823",
+            "kicker": "JANGKAUAN SINAR 32 MIL LAUT",
+            "kickerFontFamily": "mono",
+            "kickerFontSize": 10,
+            "accentColor": "#38BDF8",
+            "xPct": 50,
+            "yPct": 14,
+            "widthPct": 82,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "bold": true,
+            "textColor": "#E0F2FE",
+            "bgColor": "#082F49",
+            "bgOpacity": 0.8,
+            "borderEnabled": true,
+            "borderColor": "#38BDF8",
+            "borderWidth": 2,
+            "borderOpacity": 0.9,
+            "borderRadius": 12,
+            "textAlign": "center",
+            "visibleFromSec": 0.15,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-down",
+              "durationSec": 0.4
+            }
+          }
+        ],
+        "subtitle": {
+          "enabled": true,
+          "text": "Ketika badai menelan cakrawala, prisma kaca Fresnel memusatkan nyala kecil menjadi sorot cahaya tajam yang menembus kabut hingga tiga puluh mil laut.",
+          "timelineMode": "manual",
+          "cues": [
+            {
+              "id": "cue-1",
+              "start": 0.12,
+              "end": 2.56,
+              "text": "Ketika badai menelan cakrawala prisma"
+            },
+            {
+              "id": "cue-2",
+              "start": 2.56,
+              "end": 4.23,
+              "text": "kaca Fresnel memusatkan nyala kecil"
+            },
+            {
+              "id": "cue-3",
+              "start": 4.23,
+              "end": 5.67,
+              "text": "menjadi sorot cahaya tajam yang"
+            },
+            {
+              "id": "cue-4",
+              "start": 5.68,
+              "end": 7.2,
+              "text": "menembus kabut hingga tiga puluh"
+            },
+            {
+              "id": "cue-5",
+              "start": 7.2,
+              "end": 7.84,
+              "text": "mil laut"
+            }
+          ],
+          "wordByWord": true,
+          "activeWordColor": "#38BDF8",
+          "maxWordsPerLine": 5,
+          "fontSize": 20,
+          "fontFamily": "sans",
+          "textAlign": "center",
+          "textColor": "#F8FAFC",
+          "bgStyle": "box",
+          "bgColor": "#020617",
+          "bgOpacity": 0.82,
+          "borderEnabled": true,
+          "borderColor": "#38BDF8",
+          "borderWidth": 2,
+          "borderOpacity": 0.88,
+          "borderRadius": 16,
+          "xPct": 50,
+          "yPct": 84,
+          "widthPct": 88
+        }
+      },
+      {
+        "id": "scene-4-morse",
+        "title": "Detak Morse di Kabel Bawah Laut",
+        "yearLocation": "1858 · Dasar Atlantik",
+        "narrationText": "Tahun seribu delapan ratus lima puluh delapan, kabel tembaga di dasar Atlantik memangkas perjalanan pesan dari berminggu-minggu menjadi hitungan detik.",
+        "durationSec": 10.9,
+        "atmosphere": "embers",
+        "transition": {
+          "mode": "iris",
+          "durationSec": 0.7
+        },
+        "vignetteIntensity": 0.56,
+        "colorGrading": {
+          "brightness": 0.99,
+          "contrast": 1.18,
+          "saturation": 0.86,
+          "temperature": 0.34,
+          "tint": 0.06
+        },
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1,
+          "tilt": 0
+        },
+        "cameraMotionPreset": "ken-zoom-out",
+        "cameraMotionIntensity": 0.95,
+        "audio": {
+          "src": "/api/media/kronik-atlas-cahaya-showcase/tts-scene-4-morse-1796793622391.mp3",
+          "durationSec": 10.25,
+          "volume": 1,
+          "voice": "id-ID-GadisNeural",
+          "style": "investigatif",
+          "wordTimings": [
+            {
+              "word": "Tahun",
+              "start": 0.1,
+              "end": 0.546416
+            },
+            {
+              "word": "seribu",
+              "start": 0.546416,
+              "end": 0.929082
+            },
+            {
+              "word": "delapan",
+              "start": 0.929083,
+              "end": 1.298999
+            },
+            {
+              "word": "ratus",
+              "start": 1.299,
+              "end": 1.719916
+            },
+            {
+              "word": "lima",
+              "start": 1.719916,
+              "end": 2.013249
+            },
+            {
+              "word": "puluh",
+              "start": 2.01325,
+              "end": 2.242833
+            },
+            {
+              "word": "delapan",
+              "start": 2.242875,
+              "end": 2.880625
+            },
+            {
+              "word": "kabel",
+              "start": 3.2505,
+              "end": 3.620416
+            },
+            {
+              "word": "tembaga",
+              "start": 3.620416,
+              "end": 4.156124
+            },
+            {
+              "word": "di",
+              "start": 4.156125,
+              "end": 4.270916000000001
+            },
+            {
+              "word": "dasar",
+              "start": 4.270916,
+              "end": 4.628041
+            },
+            {
+              "word": "Atlantik",
+              "start": 4.628041,
+              "end": 5.253041
+            },
+            {
+              "word": "memangkas",
+              "start": 5.253041,
+              "end": 5.763249
+            },
+            {
+              "word": "perjalanan",
+              "start": 5.76325,
+              "end": 6.298958
+            },
+            {
+              "word": "pesan",
+              "start": 6.299,
+              "end": 6.732666
+            },
+            {
+              "word": "dari",
+              "start": 6.732666,
+              "end": 7.013249
+            },
+            {
+              "word": "berminggu-minggu",
+              "start": 7.01325,
+              "end": 7.9826250000000005
+            },
+            {
+              "word": "menjadi",
+              "start": 7.982666,
+              "end": 8.480082
+            },
+            {
+              "word": "hitungan",
+              "start": 8.480083,
+              "end": 9.003041
+            },
+            {
+              "word": "detik",
+              "start": 9.003041,
+              "end": 9.385707
+            }
+          ]
+        },
+        "audioObjects": [
+          {
+            "id": "aud-s4-morse",
+            "name": "Detak Telegraf Morse",
+            "src": "/api/media/kronik-atlas-cahaya-showcase/sfx-morse-telegraph.mp3",
+            "kind": "sfx",
+            "volume": 0.36,
+            "startSec": 0.4,
+            "durationSec": 4.4,
+            "fadeInSec": 0.1,
+            "fadeOutSec": 0.5,
+            "loop": false,
+            "muted": false
+          }
+        ],
+        "markers": [
+          {
+            "id": "mk-s4-1",
+            "timeSec": 0,
+            "label": "Shot 1: Stasiun Morse",
+            "color": "#F59E0B",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s4-2",
+            "timeSec": 4.8,
+            "label": "Shot 2: Penampang Kabel",
+            "color": "#10B981",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s4-3",
+            "timeSec": 7.09,
+            "label": "Puncak Narasi",
+            "color": "#38BDF8",
+            "kind": "subtitle"
+          }
+        ],
+        "shots": [
+          {
+            "id": "shot-s4-1",
+            "label": "01",
+            "startSec": 0,
+            "endSec": 4.8,
+            "narration": "Tahun seribu delapan ratus lima puluh delapan, kabel tembaga di dasar Atlantik",
+            "visualDescription": "Stasiun telegraf Morse tahun 1858 dengan kartu angka tahun dan kecepatan",
+            "visualType": "data_infographic",
+            "cameraMovement": "zoom_out",
+            "transitionOut": "wipe-right",
+            "placeholderLayerId": "bg-s4-telegraph"
+          },
+          {
+            "id": "shot-s4-2",
+            "label": "02",
+            "startSec": 4.8,
+            "endSec": 10.9,
+            "narration": "memangkas perjalanan pesan dari berminggu-minggu menjadi hitungan detik.",
+            "visualDescription": "Penampang kabel tembaga transatlantik abad ke-19",
+            "visualType": "document_scan",
+            "cameraMovement": "static",
+            "transitionOut": "iris",
+            "placeholderLayerId": "obj-s4-cable"
+          }
+        ],
+        "layers": [
+          {
+            "id": "bg-s4-telegraph",
+            "name": "Latar Stasiun Telegraf 1858",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/bg-04-telegraph.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-bg-s4-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "obj-s4-cable",
+            "name": "Penampang Kabel Atlantik",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/obj-04-cable.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 4.58,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "wipe-right",
+              "durationSec": 0.45
+            },
+            "keyframes": [
+              {
+                "id": "kf-obj-s4-0",
+                "time": 4.58,
+                "x": 50,
+                "y": 50,
+                "scale": 0.5,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeOut"
+              }
+            ]
+          }
+        ],
+        "shapes": [
+          {
+            "id": "shp-s4-frame",
+            "name": "Bingkai Penampang Kabel",
+            "shape": "rectangle",
+            "purpose": "photo_frame",
+            "linkedLayerId": "obj-s4-cable",
+            "xPct": 50,
+            "yPct": 50,
+            "widthPct": 40,
+            "heightPct": 24,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#000000",
+            "fillOpacity": 0,
+            "strokeColor": "#D97706",
+            "strokeWidth": 4,
+            "strokeOpacity": 0.92,
+            "borderRadius": 14,
+            "visibleFromSec": 4.58,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "wipe-right",
+              "durationSec": 0.45
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 04",
+            "text": "Detak Morse di Kabel Bawah Laut",
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 30,
+            "fontFamily": "serif",
+            "textAlign": "center",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "tc-kf-3",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "Detak Morse di Kabel Bawah Laut",
+            "xPct": 50,
+            "yPct": 73,
+            "widthPct": 40,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "keyframes": [
+              {
+                "id": "tt-kf-3",
+                "time": 0,
+                "x": 50,
+                "y": 73,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s4-kpi1",
+            "enabled": true,
+            "text": "1858",
+            "kicker": "KABEL PERTAMA",
+            "kickerFontFamily": "sans",
+            "kickerFontSize": 9,
+            "accentColor": "#F59E0B",
+            "xPct": 27,
+            "yPct": 17,
+            "widthPct": 38,
+            "fontSize": 25,
+            "fontFamily": "mono",
+            "bold": true,
+            "textColor": "#FEF3C7",
+            "bgColor": "#1C1917",
+            "bgOpacity": 0.85,
+            "borderEnabled": true,
+            "borderColor": "#D97706",
+            "borderWidth": 2,
+            "borderOpacity": 0.9,
+            "borderRadius": 12,
+            "textAlign": "center",
+            "visibleFromSec": 0.25,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-t4a-0",
+                "time": 0.25,
+                "x": 27,
+                "y": 17,
+                "scale": 0.1,
+                "rotation": 0,
+                "opacity": 0,
+                "easing": "bezier",
+                "bezierCp": [
+                  0.34,
+                  1.56,
+                  0.64,
+                  1
+                ]
+              },
+              {
+                "id": "kf-t4a-1",
+                "time": 0.85,
+                "x": 27,
+                "y": 17,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s4-kpi2",
+            "enabled": true,
+            "text": "HITUNGAN DETIK",
+            "kicker": "KECEPATAN PESAN",
+            "kickerFontFamily": "sans",
+            "kickerFontSize": 9,
+            "accentColor": "#10B981",
+            "xPct": 73,
+            "yPct": 17,
+            "widthPct": 40,
+            "fontSize": 16,
+            "fontFamily": "mono",
+            "bold": true,
+            "textColor": "#D1FAE5",
+            "bgColor": "#064E3B",
+            "bgOpacity": 0.85,
+            "borderEnabled": true,
+            "borderColor": "#10B981",
+            "borderWidth": 2,
+            "borderOpacity": 0.9,
+            "borderRadius": 12,
+            "textAlign": "center",
+            "visibleFromSec": 1.15,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-t4b-0",
+                "time": 1.15,
+                "x": 73,
+                "y": 17,
+                "scale": 0.1,
+                "rotation": 0,
+                "opacity": 0,
+                "easing": "bezier",
+                "bezierCp": [
+                  0.34,
+                  1.56,
+                  0.64,
+                  1
+                ]
+              },
+              {
+                "id": "kf-t4b-1",
+                "time": 1.75,
+                "x": 73,
+                "y": 17,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          }
+        ],
+        "subtitle": {
+          "enabled": true,
+          "text": "Tahun seribu delapan ratus lima puluh delapan, kabel tembaga di dasar Atlantik memangkas perjalanan pesan dari berminggu-minggu menjadi hitungan detik.",
+          "timelineMode": "manual",
+          "cues": [
+            {
+              "id": "cue-1",
+              "start": 0.1,
+              "end": 2.01,
+              "text": "Tahun seribu delapan ratus lima"
+            },
+            {
+              "id": "cue-2",
+              "start": 2.01,
+              "end": 4.27,
+              "text": "puluh delapan kabel tembaga di"
+            },
+            {
+              "id": "cue-3",
+              "start": 4.27,
+              "end": 6.73,
+              "text": "dasar Atlantik memangkas perjalanan pesan"
+            },
+            {
+              "id": "cue-4",
+              "start": 6.73,
+              "end": 9.39,
+              "text": "dari berminggu-minggu menjadi hitungan detik"
+            }
+          ],
+          "wordByWord": true,
+          "activeWordColor": "#FBBF24",
+          "maxWordsPerLine": 5,
+          "fontSize": 19,
+          "fontFamily": "mono",
+          "textAlign": "center",
+          "textColor": "#FEF3C7",
+          "bgStyle": "line",
+          "bgColor": "#1C1917",
+          "bgOpacity": 0.82,
+          "xPct": 50,
+          "yPct": 84,
+          "widthPct": 90
+        }
+      },
+      {
+        "id": "scene-5-observatory",
+        "title": "Kubah Sunyi di Puncak Salju",
+        "yearLocation": "1929 · Observatorium Puncak",
+        "narrationText": "Di puncak sunyi berselimut salju, cermin raksasa menangkap cahaya bintang yang berangkat jutaan tahun silam, menulis ulang sejarah alam semesta.",
+        "durationSec": 12,
+        "atmosphere": "snow",
+        "transition": {
+          "mode": "camera-pan",
+          "durationSec": 0.7
+        },
+        "vignetteIntensity": 0.42,
+        "colorGrading": {
+          "brightness": 0.99,
+          "contrast": 1.08,
+          "saturation": 0.95,
+          "temperature": -0.22,
+          "tint": -0.06
+        },
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1,
+          "tilt": 0
+        },
+        "cameraMotionPreset": "float",
+        "cameraMotionIntensity": 1,
+        "cameraKeyframes": [
+          {
+            "id": "ckf-s5-0",
+            "time": 0,
+            "panX": -4,
+            "panY": 2,
+            "zoom": 1,
+            "tilt": 0,
+            "easing": "easeInOut"
+          },
+          {
+            "id": "ckf-s5-1",
+            "time": 12,
+            "panX": 4,
+            "panY": -2,
+            "zoom": 1.12,
+            "tilt": 0,
+            "easing": "easeInOut"
+          }
+        ],
+        "audio": {
+          "src": "/api/media/kronik-atlas-cahaya-showcase/tts-scene-5-observatory-1796793625328.mp3",
+          "durationSec": 11.35,
+          "volume": 1,
+          "voice": "id-ID-GadisNeural",
+          "style": "puitis",
+          "wordTimings": [
+            {
+              "word": "Di",
+              "start": 0.1,
+              "end": 0.30379100000000003
+            },
+            {
+              "word": "puncak",
+              "start": 0.303791,
+              "end": 0.738582
+            },
+            {
+              "word": "sunyi",
+              "start": 0.738583,
+              "end": 1.118999
+            },
+            {
+              "word": "berselimut",
+              "start": 1.119041,
+              "end": 1.703249
+            },
+            {
+              "word": "salju",
+              "start": 1.70325,
+              "end": 2.3689999999999998
+            },
+            {
+              "word": "cermin",
+              "start": 2.763041,
+              "end": 3.211416
+            },
+            {
+              "word": "raksasa",
+              "start": 3.211416,
+              "end": 3.809249
+            },
+            {
+              "word": "menangkap",
+              "start": 3.80925,
+              "end": 4.298375
+            },
+            {
+              "word": "cahaya",
+              "start": 4.298375,
+              "end": 4.692375
+            },
+            {
+              "word": "bintang",
+              "start": 4.692375,
+              "end": 5.263041
+            },
+            {
+              "word": "yang",
+              "start": 5.263041,
+              "end": 5.398916000000001
+            },
+            {
+              "word": "berangkat",
+              "start": 5.398916,
+              "end": 5.860874
+            },
+            {
+              "word": "jutaan",
+              "start": 5.860875,
+              "end": 6.39075
+            },
+            {
+              "word": "tahun",
+              "start": 6.39075,
+              "end": 6.771166
+            },
+            {
+              "word": "silam",
+              "start": 6.771208,
+              "end": 7.341874
+            },
+            {
+              "word": "menulis",
+              "start": 7.722291,
+              "end": 8.197832
+            },
+            {
+              "word": "ulang",
+              "start": 8.197833,
+              "end": 8.659790999999998
+            },
+            {
+              "word": "sejarah",
+              "start": 8.659791,
+              "end": 9.216832
+            },
+            {
+              "word": "alam",
+              "start": 9.216833,
+              "end": 9.665208
+            },
+            {
+              "word": "semesta",
+              "start": 9.665208,
+              "end": 10.426083
+            }
+          ]
+        },
+        "audioObjects": [
+          {
+            "id": "aud-s5-wind",
+            "name": "Angin Puncak Salju",
+            "src": "/api/media/kronik-atlas-cahaya-showcase/sfx-mountain-wind.mp3",
+            "kind": "ambience",
+            "volume": 0.28,
+            "startSec": 0,
+            "durationSec": 12,
+            "fadeInSec": 0.9,
+            "fadeOutSec": 1,
+            "loop": true,
+            "muted": false
+          }
+        ],
+        "markers": [
+          {
+            "id": "mk-s5-1",
+            "timeSec": 0.4,
+            "label": "Cetak Biru Reflektor",
+            "color": "#93C5FD",
+            "kind": "shot"
+          }
+        ],
+        "shots": [
+          {
+            "id": "shot-s5-1",
+            "label": "01",
+            "startSec": 0,
+            "endSec": 12,
+            "narration": "Di puncak sunyi berselimut salju, cermin raksasa menangkap cahaya bintang yang berangkat jutaan tahun silam, menulis ulang sejarah alam semesta.",
+            "visualDescription": "Observatorium pegunungan bersalju dan cetak biru teleskop reflektor",
+            "visualType": "archival_documentary",
+            "cameraMovement": "smooth_float",
+            "transitionOut": "camera-pan",
+            "placeholderLayerId": "bg-s5-mountain"
+          }
+        ],
+        "layers": [
+          {
+            "id": "bg-s5-mountain",
+            "name": "Latar Observatorium Salju",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/bg-05-mountain.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-bg-s5-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "obj-s5-blueprint",
+            "name": "Cetak Biru Teleskop Reflektor",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/obj-05-blueprint.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "normal",
+            "motionPreset": "sway",
+            "motionIntensity": 0.85,
+            "visibleFromSec": 0.35,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "fade",
+              "durationSec": 0.5
+            },
+            "keyframes": [
+              {
+                "id": "kf-obj-s5-0",
+                "time": 0.35,
+                "x": 50,
+                "y": 41,
+                "scale": 0.52,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          }
+        ],
+        "shapes": [
+          {
+            "id": "shp-s5-frame",
+            "name": "Bingkai Perak Cetak Biru",
+            "shape": "rectangle",
+            "purpose": "photo_frame",
+            "linkedLayerId": "obj-s5-blueprint",
+            "xPct": 50,
+            "yPct": 41,
+            "widthPct": 42,
+            "heightPct": 24,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#000000",
+            "fillOpacity": 0,
+            "strokeColor": "#93C5FD",
+            "strokeWidth": 3,
+            "strokeOpacity": 0.9,
+            "borderRadius": 10,
+            "visibleFromSec": 0.35,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "fade",
+              "durationSec": 0.5
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 05",
+            "text": "Kubah Sunyi di Puncak Salju",
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 30,
+            "fontFamily": "serif",
+            "textAlign": "center",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "tc-kf-4",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "Kubah Sunyi di Puncak Salju",
+            "xPct": 50,
+            "yPct": 73,
+            "widthPct": 40,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "keyframes": [
+              {
+                "id": "tt-kf-4",
+                "time": 0,
+                "x": 50,
+                "y": 73,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s5-header",
+            "enabled": true,
+            "text": "SPEKTRUM GALAKSI",
+            "kicker": "OBSERVATORIUM PUNCAK SALJU · 1929",
+            "kickerFontFamily": "mono",
+            "kickerFontSize": 10,
+            "accentColor": "#93C5FD",
+            "xPct": 50,
+            "yPct": 12,
+            "widthPct": 82,
+            "fontSize": 22,
+            "fontFamily": "serif",
+            "bold": true,
+            "textColor": "#EFF6FF",
+            "bgColor": "#0F172A",
+            "bgOpacity": 0.68,
+            "borderRadius": 10,
+            "textAlign": "center",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "fade",
+              "durationSec": 0.45
+            }
+          },
+          {
+            "id": "txt-s5-quote",
+            "enabled": true,
+            "kicker": "",
+            "text": "\"Cahaya yang tiba malam ini berangkat jutaan tahun silam.\"",
+            "xPct": 50,
+            "yPct": 68,
+            "widthPct": 82,
+            "fontSize": 15,
+            "fontFamily": "serif",
+            "italic": true,
+            "textColor": "#E0F2FE",
+            "accentColor": "#60A5FA",
+            "bgColor": "#0F172A",
+            "bgOpacity": 0.74,
+            "borderEnabled": true,
+            "borderColor": "#60A5FA",
+            "borderWidth": 1,
+            "borderOpacity": 0.8,
+            "borderRadius": 12,
+            "textAlign": "center",
+            "visibleFromSec": 1.2,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-up",
+              "durationSec": 0.45
+            }
+          }
+        ],
+        "subtitle": {
+          "enabled": true,
+          "text": "Di puncak sunyi berselimut salju, cermin raksasa menangkap cahaya bintang yang berangkat jutaan tahun silam, menulis ulang sejarah alam semesta.",
+          "timelineMode": "manual",
+          "cues": [
+            {
+              "id": "cue-1",
+              "start": 0.1,
+              "end": 2.37,
+              "text": "Di puncak sunyi berselimut salju"
+            },
+            {
+              "id": "cue-2",
+              "start": 2.76,
+              "end": 5.26,
+              "text": "cermin raksasa menangkap cahaya bintang"
+            },
+            {
+              "id": "cue-3",
+              "start": 5.26,
+              "end": 7.34,
+              "text": "yang berangkat jutaan tahun silam"
+            },
+            {
+              "id": "cue-4",
+              "start": 7.72,
+              "end": 10.43,
+              "text": "menulis ulang sejarah alam semesta"
+            }
+          ],
+          "wordByWord": true,
+          "activeWordColor": "#93C5FD",
+          "maxWordsPerLine": 5,
+          "fontSize": 20,
+          "fontFamily": "serif",
+          "italic": true,
+          "textAlign": "center",
+          "textColor": "#F8FAFC",
+          "bgStyle": "box",
+          "bgColor": "#0F172A",
+          "bgOpacity": 0.76,
+          "xPct": 50,
+          "yPct": 84,
+          "widthPct": 88
+        }
+      },
+      {
+        "id": "scene-6-voyager",
+        "title": "Piringan Emas Menuju Bintang",
+        "yearLocation": "1977 · Ruang Antarbintang",
+        "narrationText": "Kini wahana Voyager melesat jauh di ruang antar-bintang, membawa piringan emas berisi salam dan musik peradaban Bumi.",
+        "durationSec": 8.38,
+        "atmosphere": "pollen",
+        "transition": {
+          "mode": "zoom",
+          "durationSec": 0.65
+        },
+        "vignetteIntensity": 0.56,
+        "colorGrading": {
+          "brightness": 0.99,
+          "contrast": 1.2,
+          "saturation": 1.18,
+          "temperature": -0.06,
+          "tint": 0.02
+        },
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1,
+          "tilt": 0
+        },
+        "cameraMotionPreset": "ken-zoom-in",
+        "cameraMotionIntensity": 1.05,
+        "sfxSrc": "/api/media/kronik-atlas-cahaya-showcase/sfx-cosmic-resonance.mp3",
+        "sfxName": "Resonansi Antariksa",
+        "sfxVolume": 0.45,
+        "audio": {
+          "src": "/api/media/kronik-atlas-cahaya-showcase/tts-scene-6-voyager-1796793631724.mp3",
+          "durationSec": 7.73,
+          "volume": 1,
+          "voice": "id-ID-ArdiNeural",
+          "style": "misteri",
+          "wordTimings": [
+            {
+              "word": "Kini",
+              "start": 0.118666,
+              "end": 0.338457
+            },
+            {
+              "word": "wahana",
+              "start": 0.338458,
+              "end": 0.654374
+            },
+            {
+              "word": "Voyager",
+              "start": 0.654375,
+              "end": 1.176333
+            },
+            {
+              "word": "melesat",
+              "start": 1.176375,
+              "end": 1.574708
+            },
+            {
+              "word": "jauh",
+              "start": 1.574708,
+              "end": 1.959333
+            },
+            {
+              "word": "di",
+              "start": 1.959333,
+              "end": 2.082958
+            },
+            {
+              "word": "ruang",
+              "start": 2.082958,
+              "end": 2.302749
+            },
+            {
+              "word": "antar-bintang",
+              "start": 2.30275,
+              "end": 3.223083
+            },
+            {
+              "word": "membawa",
+              "start": 3.539,
+              "end": 3.937333
+            },
+            {
+              "word": "piringan",
+              "start": 3.937375,
+              "end": 4.2945
+            },
+            {
+              "word": "emas",
+              "start": 4.2945,
+              "end": 4.5967080000000005
+            },
+            {
+              "word": "berisi",
+              "start": 4.596708,
+              "end": 4.871416
+            },
+            {
+              "word": "salam",
+              "start": 4.871416,
+              "end": 5.297249
+            },
+            {
+              "word": "dan",
+              "start": 5.29725,
+              "end": 5.475833
+            },
+            {
+              "word": "musik",
+              "start": 5.475833,
+              "end": 5.819249
+            },
+            {
+              "word": "peradaban",
+              "start": 5.81925,
+              "end": 6.313750000000001
+            },
+            {
+              "word": "Bumi",
+              "start": 6.31375,
+              "end": 6.794499999999999
+            }
+          ]
+        },
+        "audioObjects": [],
+        "markers": [
+          {
+            "id": "mk-s6-1",
+            "timeSec": 0,
+            "label": "Video Sonar Kosmik",
+            "color": "#38BDF8",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s6-2",
+            "timeSec": 4.19,
+            "label": "Putaran Piringan Emas",
+            "color": "#FDE047",
+            "kind": "shot"
+          }
+        ],
+        "shots": [
+          {
+            "id": "shot-s6-1",
+            "label": "01",
+            "startSec": 0,
+            "endSec": 8.38,
+            "narration": "Kini wahana Voyager melesat jauh di ruang antar-bintang, membawa piringan emas berisi salam dan musik peradaban Bumi.",
+            "visualDescription": "Wahana Voyager dengan overlay video telemetri kosmik dan piringan emas",
+            "visualType": "cinematic_photography",
+            "cameraMovement": "zoom_in",
+            "transitionOut": "zoom",
+            "placeholderLayerId": "bg-s6-voyager"
+          }
+        ],
+        "layers": [
+          {
+            "id": "bg-s6-voyager",
+            "name": "Latar Antariksa Voyager",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/bg-06-voyager.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-bg-s6-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "vid-s6-pulse",
+            "name": "Video Gelombang Telemetri (Screen)",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/fx-cosmic-pulse.mp4",
+            "mediaType": "video",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "screen",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "fade",
+              "durationSec": 0.4
+            },
+            "keyframes": [
+              {
+                "id": "kf-vid-s6-0",
+                "time": 0,
+                "x": 50,
+                "y": 46,
+                "scale": 0.92,
+                "rotation": 0,
+                "opacity": 0.88,
+                "easing": "linear"
+              }
+            ]
+          },
+          {
+            "id": "obj-s6-golden-record",
+            "name": "Voyager Golden Record",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/obj-06-golden-record.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "object",
+            "fitMode": "contain",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0.4,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "zoom-in",
+              "durationSec": 0.45
+            },
+            "keyframes": [
+              {
+                "id": "kf-obj-s6-0",
+                "time": 0.4,
+                "x": 50,
+                "y": 46,
+                "scale": 0.42,
+                "scaleX": 1,
+                "scaleY": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              },
+              {
+                "id": "kf-obj-s6-1",
+                "time": 4.02,
+                "x": 50,
+                "y": 46,
+                "scale": 0.45,
+                "scaleX": 0.82,
+                "scaleY": 1,
+                "rotation": 8,
+                "opacity": 1,
+                "easing": "easeInOut"
+              },
+              {
+                "id": "kf-obj-s6-2",
+                "time": 8.38,
+                "x": 50,
+                "y": 46,
+                "scale": 0.44,
+                "scaleX": 1,
+                "scaleY": 1,
+                "rotation": 16,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          }
+        ],
+        "shapes": [
+          {
+            "id": "shp-s6-orbit",
+            "name": "Lingkar Orbit Emas",
+            "shape": "ellipse",
+            "purpose": "focus_callout",
+            "xPct": 50,
+            "yPct": 46,
+            "widthPct": 50,
+            "heightPct": 28,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#F59E0B",
+            "fillOpacity": 0.06,
+            "strokeColor": "#FDE047",
+            "strokeWidth": 2,
+            "strokeOpacity": 0.78,
+            "borderRadius": 0,
+            "visibleFromSec": 0.4,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "zoom-in",
+              "durationSec": 0.5
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 06",
+            "text": "Piringan Emas Menuju Bintang",
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 30,
+            "fontFamily": "serif",
+            "textAlign": "center",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "tc-kf-5",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "Piringan Emas Menuju Bintang",
+            "xPct": 50,
+            "yPct": 73,
+            "widthPct": 40,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "keyframes": [
+              {
+                "id": "tt-kf-5",
+                "time": 0,
+                "x": 50,
+                "y": 73,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s6-telemetry",
+            "enabled": true,
+            "text": "VOYAGER GOLDEN RECORD",
+            "kicker": "JARAK > 24 MILIAR KM · DILUNCURKAN 1977",
+            "kickerFontFamily": "mono",
+            "kickerFontSize": 10,
+            "accentColor": "#FDE047",
+            "xPct": 50,
+            "yPct": 14,
+            "widthPct": 86,
+            "fontSize": 21,
+            "fontFamily": "mono",
+            "bold": true,
+            "textColor": "#FEF9C3",
+            "bgColor": "#020617",
+            "bgOpacity": 0.74,
+            "borderEnabled": true,
+            "borderColor": "#38BDF8",
+            "borderWidth": 2,
+            "borderOpacity": 0.88,
+            "borderRadius": 10,
+            "textAlign": "center",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "wipe-left",
+              "durationSec": 0.45
+            }
+          }
+        ],
+        "subtitle": {
+          "enabled": true,
+          "text": "Kini wahana Voyager melesat jauh di ruang antar-bintang, membawa piringan emas berisi salam dan musik peradaban Bumi.",
+          "timelineMode": "auto",
+          "cues": [],
+          "wordByWord": true,
+          "activeWordColor": "#FDE047",
+          "maxWordsPerLine": 4,
+          "fontSize": 20,
+          "fontFamily": "sans",
+          "textAlign": "center",
+          "textColor": "#E0F2FE",
+          "bgStyle": "line",
+          "bgColor": "#020617",
+          "bgOpacity": 0.78,
+          "xPct": 50,
+          "yPct": 84,
+          "widthPct": 88
+        }
+      },
+      {
+        "id": "scene-7-warisan",
+        "title": "Cahaya yang Kita Wariskan",
+        "yearLocation": "Masa Kini · Orbit Bumi",
+        "narrationText": "Dari astrolabe hingga sinyal antariksa, setiap kilau cahaya adalah bukti rasa ingin tahu manusia yang tak pernah padam.",
+        "durationSec": 8.83,
+        "atmosphere": "none",
+        "transition": {
+          "mode": "fade-black",
+          "durationSec": 0.8
+        },
+        "vignetteIntensity": 0.36,
+        "colorGrading": {
+          "brightness": 1.04,
+          "contrast": 1.16,
+          "saturation": 1.22,
+          "temperature": 0.05,
+          "tint": 0
+        },
+        "camera": {
+          "panX": 0,
+          "panY": 0,
+          "zoom": 1,
+          "tilt": 0
+        },
+        "cameraMotionPreset": "ken-zoom-out",
+        "cameraMotionIntensity": 1.15,
+        "sfxSrc": "/api/media/kronik-atlas-cahaya-showcase/sfx-finale-swell.mp3",
+        "sfxName": "Klimaks Harmoni",
+        "sfxVolume": 0.45,
+        "audio": {
+          "src": "/api/media/kronik-atlas-cahaya-showcase/tts-scene-7-warisan-1796793638563.mp3",
+          "durationSec": 8.18,
+          "volume": 1,
+          "voice": "id-ID-GadisNeural",
+          "style": "enerjik",
+          "wordTimings": [
+            {
+              "word": "Dari",
+              "start": 0.1,
+              "end": 0.390166
+            },
+            {
+              "word": "astrolabe",
+              "start": 0.390166,
+              "end": 1.0821239999999999
+            },
+            {
+              "word": "hingga",
+              "start": 1.082125,
+              "end": 1.372291
+            },
+            {
+              "word": "sinyal",
+              "start": 1.372333,
+              "end": 1.762958
+            },
+            {
+              "word": "antariksa",
+              "start": 1.762958,
+              "end": 2.588833
+            },
+            {
+              "word": "setiap",
+              "start": 2.9125,
+              "end": 3.303125
+            },
+            {
+              "word": "kilau",
+              "start": 3.303125,
+              "end": 3.582125
+            },
+            {
+              "word": "cahaya",
+              "start": 3.582125,
+              "end": 4.062041
+            },
+            {
+              "word": "adalah",
+              "start": 4.062041,
+              "end": 4.452666
+            },
+            {
+              "word": "bukti",
+              "start": 4.452666,
+              "end": 4.765166
+            },
+            {
+              "word": "rasa",
+              "start": 4.765166,
+              "end": 5.044166
+            },
+            {
+              "word": "ingin",
+              "start": 5.044208,
+              "end": 5.378999
+            },
+            {
+              "word": "tahu",
+              "start": 5.379,
+              "end": 5.646875
+            },
+            {
+              "word": "manusia",
+              "start": 5.646875,
+              "end": 6.16025
+            },
+            {
+              "word": "yang",
+              "start": 6.16025,
+              "end": 6.372291
+            },
+            {
+              "word": "tak",
+              "start": 6.372333,
+              "end": 6.562041000000001
+            },
+            {
+              "word": "pernah",
+              "start": 6.562041,
+              "end": 6.8968739999999995
+            },
+            {
+              "word": "padam",
+              "start": 6.896875,
+              "end": 7.432582999999999
+            }
+          ]
+        },
+        "audioObjects": [],
+        "markers": [
+          {
+            "id": "mk-s7-1",
+            "timeSec": 0.4,
+            "label": "Kartu 01: Bintang",
+            "color": "#F59E0B",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s7-2",
+            "timeSec": 1.7,
+            "label": "Kartu 02: Sinyal",
+            "color": "#38BDF8",
+            "kind": "shot"
+          },
+          {
+            "id": "mk-s7-3",
+            "timeSec": 3,
+            "label": "Kartu 03: Angkasa",
+            "color": "#A855F7",
+            "kind": "shot"
+          }
+        ],
+        "shots": [
+          {
+            "id": "shot-s7-1",
+            "label": "01",
+            "startSec": 0,
+            "endSec": 8.83,
+            "narration": "Dari astrolabe hingga sinyal antariksa, setiap kilau cahaya adalah bukti rasa ingin tahu manusia yang tak pernah padam.",
+            "visualDescription": "Bumi bercahaya dari orbit dengan tiga ringkasan tonggak sejarah",
+            "visualType": "timeline_graphic",
+            "cameraMovement": "zoom_out",
+            "transitionOut": "fade-black",
+            "placeholderLayerId": "bg-s7-earth"
+          }
+        ],
+        "layers": [
+          {
+            "id": "bg-s7-earth",
+            "name": "Latar Bumi Bercahaya dari Orbit",
+            "imageSrc": "/api/media/kronik-atlas-cahaya-showcase/bg-07-earth-lights.jpg",
+            "mediaType": "image",
+            "visible": true,
+            "layerRole": "background",
+            "fitMode": "cover",
+            "blendMode": "normal",
+            "motionPreset": "none",
+            "motionIntensity": 1,
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "keyframes": [
+              {
+                "id": "kf-bg-s7-0",
+                "time": 0,
+                "x": 50,
+                "y": 50,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          }
+        ],
+        "shapes": [
+          {
+            "id": "shp-s7-bg1",
+            "name": "Backdrop Tonggak 01",
+            "shape": "rectangle",
+            "purpose": "text_backdrop",
+            "linkedTextId": "txt-s7-m1",
+            "xPct": 50,
+            "yPct": 33,
+            "widthPct": 84,
+            "heightPct": 9.5,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#0F172A",
+            "fillOpacity": 0.8,
+            "strokeColor": "#F59E0B",
+            "strokeWidth": 2,
+            "strokeOpacity": 0.88,
+            "borderRadius": 14,
+            "visibleFromSec": 0.35,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-left",
+              "durationSec": 0.4
+            }
+          },
+          {
+            "id": "shp-s7-bg2",
+            "name": "Backdrop Tonggak 02",
+            "shape": "rectangle",
+            "purpose": "text_backdrop",
+            "linkedTextId": "txt-s7-m2",
+            "xPct": 50,
+            "yPct": 49,
+            "widthPct": 84,
+            "heightPct": 9.5,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#0F172A",
+            "fillOpacity": 0.8,
+            "strokeColor": "#38BDF8",
+            "strokeWidth": 2,
+            "strokeOpacity": 0.88,
+            "borderRadius": 14,
+            "visibleFromSec": 1.65,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-right",
+              "durationSec": 0.4
+            }
+          },
+          {
+            "id": "shp-s7-bg3",
+            "name": "Backdrop Tonggak 03",
+            "shape": "rectangle",
+            "purpose": "text_backdrop",
+            "linkedTextId": "txt-s7-m3",
+            "xPct": 50,
+            "yPct": 65,
+            "widthPct": 84,
+            "heightPct": 9.5,
+            "scale": 1,
+            "rotationDeg": 0,
+            "fillColor": "#0F172A",
+            "fillOpacity": 0.8,
+            "strokeColor": "#C084FC",
+            "strokeWidth": 2,
+            "strokeOpacity": 0.88,
+            "borderRadius": 14,
+            "visibleFromSec": 2.95,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-up",
+              "durationSec": 0.4
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 07",
+            "text": "Cahaya yang Kita Wariskan",
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 30,
+            "fontFamily": "serif",
+            "textAlign": "center",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "tc-kf-6",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "Cahaya yang Kita Wariskan",
+            "xPct": 50,
+            "yPct": 73,
+            "widthPct": 40,
+            "fontSize": 22,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderEnabled": false,
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "keyframes": [
+              {
+                "id": "tt-kf-6",
+                "time": 0,
+                "x": 50,
+                "y": 73,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut"
+              }
+            ]
+          },
+          {
+            "id": "txt-s7-title",
+            "enabled": true,
+            "text": "SATU BAHASA CAHAYA",
+            "kicker": "EPILOG · WARISAN PERADABAN",
+            "kickerFontFamily": "mono",
+            "kickerFontSize": 10,
+            "accentColor": "#FDE047",
+            "xPct": 50,
+            "yPct": 14,
+            "widthPct": 86,
+            "fontSize": 25,
+            "fontFamily": "serif",
+            "bold": true,
+            "textColor": "#FFFFFF",
+            "bgColor": "#020617",
+            "bgOpacity": 0.68,
+            "borderRadius": 12,
+            "textAlign": "center",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "fade",
+              "durationSec": 0.45
+            }
+          },
+          {
+            "id": "txt-s7-m1",
+            "enabled": true,
+            "kicker": "",
+            "text": "01 · BINTANG — Astrolabe & kompas memetakan samudra",
+            "xPct": 50,
+            "yPct": 33,
+            "widthPct": 78,
+            "fontSize": 14,
+            "fontFamily": "sans",
+            "bold": true,
+            "textColor": "#FEF3C7",
+            "accentColor": "#F59E0B",
+            "bgColor": "#000000",
+            "bgOpacity": 0,
+            "borderWidth": 0,
+            "textAlign": "center",
+            "visibleFromSec": 0.35,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-left",
+              "durationSec": 0.4
+            }
+          },
+          {
+            "id": "txt-s7-m2",
+            "enabled": true,
+            "kicker": "",
+            "text": "02 · SINYAL — Fresnel & Morse menyatukan benua",
+            "xPct": 50,
+            "yPct": 49,
+            "widthPct": 78,
+            "fontSize": 14,
+            "fontFamily": "sans",
+            "bold": true,
+            "textColor": "#E0F2FE",
+            "accentColor": "#38BDF8",
+            "bgColor": "#000000",
+            "bgOpacity": 0,
+            "borderWidth": 0,
+            "textAlign": "center",
+            "visibleFromSec": 1.65,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-right",
+              "durationSec": 0.4
+            }
+          },
+          {
+            "id": "txt-s7-m3",
+            "enabled": true,
+            "kicker": "",
+            "text": "03 · ANGKASA — Voyager membawa suara Bumi ke bintang",
+            "xPct": 50,
+            "yPct": 65,
+            "widthPct": 78,
+            "fontSize": 14,
+            "fontFamily": "sans",
+            "bold": true,
+            "textColor": "#F3E8FF",
+            "accentColor": "#C084FC",
+            "bgColor": "#000000",
+            "bgOpacity": 0,
+            "borderWidth": 0,
+            "textAlign": "center",
+            "visibleFromSec": 2.95,
+            "visibleToSec": null,
+            "transitionIn": {
+              "mode": "slide-up",
+              "durationSec": 0.4
+            }
+          }
+        ],
+        "subtitle": {
+          "enabled": true,
+          "text": "Dari astrolabe hingga sinyal antariksa, setiap kilau cahaya adalah bukti rasa ingin tahu manusia yang tak pernah padam.",
+          "timelineMode": "manual",
+          "cues": [
+            {
+              "id": "cue-1",
+              "start": 0.1,
+              "end": 2.59,
+              "text": "Dari astrolabe hingga sinyal antariksa"
+            },
+            {
+              "id": "cue-2",
+              "start": 2.91,
+              "end": 4.77,
+              "text": "setiap kilau cahaya adalah bukti"
+            },
+            {
+              "id": "cue-3",
+              "start": 4.77,
+              "end": 6.37,
+              "text": "rasa ingin tahu manusia yang"
+            },
+            {
+              "id": "cue-4",
+              "start": 6.37,
+              "end": 7.43,
+              "text": "tak pernah padam"
+            }
+          ],
+          "wordByWord": true,
+          "activeWordColor": "#FDE047",
+          "maxWordsPerLine": 5,
+          "fontSize": 20,
+          "fontFamily": "sans",
+          "bold": true,
+          "textAlign": "center",
+          "textColor": "#FFFFFF",
+          "bgStyle": "box",
+          "bgColor": "#020617",
+          "bgOpacity": 0.82,
+          "borderEnabled": true,
+          "borderColor": "#F59E0B",
+          "borderWidth": 1,
+          "borderOpacity": 0.88,
+          "borderRadius": 12,
+          "xPct": 50,
+          "yPct": 84,
+          "widthPct": 88
+        }
+      }
+    ]
+  },
+  {
     "id": "http-check",
     "title": "HTTP Check",
     "subtitle": "",
@@ -67,6 +3494,8 @@
           "enabled": false,
           "kicker": "ADEGAN 01",
           "text": "Test",
+          "visibleFromSec": 0,
+          "visibleToSec": null,
           "xPct": 50,
           "yPct": 19,
           "widthPct": 86,
@@ -81,7 +3510,24 @@
           "borderWidth": 0,
           "borderOpacity": 0.35,
           "borderRadius": 12,
-          "keyframes": []
+          "keyframes": [
+            {
+              "id": "kf-0",
+              "time": 0,
+              "x": 50,
+              "y": 19,
+              "scale": 1,
+              "rotation": 0,
+              "opacity": 1,
+              "easing": "easeInOut",
+              "bezierCp": [
+                0.42,
+                0,
+                0.58,
+                1
+              ]
+            }
+          ]
         },
         "textOverlays": [
           {
@@ -89,6 +3535,8 @@
             "enabled": false,
             "kicker": "ADEGAN 01",
             "text": "Test",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
             "xPct": 50,
             "yPct": 19,
             "widthPct": 86,
@@ -103,7 +3551,24 @@
             "borderWidth": 0,
             "borderOpacity": 0.35,
             "borderRadius": 12,
-            "keyframes": [],
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
             "__kind": "title"
           },
           {
