@@ -282,10 +282,14 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     setReaderSourceItem(null);
     setSelectedNewsMap({});
     setCreatingKronik(false);
+    const isPlaceholderTitle = (raw: string) =>
+      /^(?:adegan\s*\d+|scene\s*\d+|shot\s*\d+|test(?:ing)?|coba|uji\s*coba|draft|untitled|tanpa\s*judul|pembukaan|pembuka|inti\s*cerita|penutup|prolog|epilog|intro|outro)$/i.test(
+        raw.trim()
+      );
     const cleanedInitNewsQ =
       (defaultTab === 'news' || pickerMode === 'news-kronik') &&
       initialQuery &&
-      !/^adegan\s+\d+$/i.test(initialQuery.trim())
+      !isPlaceholderTitle(initialQuery)
         ? initialQuery.trim()
         : '';
     if (defaultTab === 'news' || pickerMode === 'news-kronik') {

@@ -11772,7 +11772,6 @@ export default function App() {
                   open: true,
                   sceneId: targetScene.id,
                   defaultTab: 'news',
-                  initialQuery: targetScene.title,
                   targetLabel: targetScene.title,
                 });
               }}
@@ -11960,7 +11959,6 @@ export default function App() {
                           open: true,
                           sceneId: targetScene.id,
                           defaultTab: 'news',
-                          initialQuery: targetScene.title,
                           targetLabel: targetScene.title,
                         });
                       }
@@ -12161,6 +12159,7 @@ export default function App() {
                   selectedGroupId={null}
                   activeTab="scene"
                   stageZoom="fit"
+                  compactPreview
                   showGuides={false}
                   showSafeZones={false}
                   cameraEditMode={false}

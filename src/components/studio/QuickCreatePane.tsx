@@ -1029,15 +1029,15 @@ export function QuickCreatePane({
                           src={resultVideoUrl}
                           controls
                           playsInline
-                          className="h-full w-full object-contain"
+                          className="h-full w-full object-cover"
                         />
                       </div>
                     ) : (
                       <div
-                        className={`relative flex overflow-hidden rounded-lg border border-[#242938] bg-[#090B10] ${
+                        className={`relative flex overflow-hidden rounded-lg border border-[#242938] bg-[#0F172A] ${
                           previewAspectRatio === '9:16'
-                            ? 'w-[220px] h-[391px]'
-                            : 'w-full sm:w-[360px] h-[203px]'
+                            ? 'w-[220px] aspect-[9/16]'
+                            : 'w-full sm:w-[360px] aspect-video'
                         }`}
                       >
                         {previewStageNode}

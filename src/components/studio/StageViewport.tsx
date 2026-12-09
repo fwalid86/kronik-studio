@@ -127,6 +127,8 @@ interface StageViewportProps {
   /** Mode framing kamera langsung di monitor (drag = pan, scroll = zoom). */
   cameraEditMode?: boolean;
   onUpdateCameraDirect?: (patch: Partial<CameraRig>) => void;
+  /** Mode preview ringkas (mis. Buat Cepat): penuh ke tepi bingkai tanpa padding kanvas kosong di luarnya. */
+  compactPreview?: boolean;
 }
 
 const HANDLE_DIRS: readonly [number, number][] = [
@@ -183,6 +185,7 @@ export function StageViewport({
   subtitleFocus = false,
   cameraEditMode = false,
   onUpdateCameraDirect,
+  compactPreview = false,
 }: StageViewportProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cameraOverlayRef = useRef<HTMLDivElement | null>(null);
@@ -757,6 +760,10 @@ export function StageViewport({
   }, [playbackRate, scene]);
 
   useLayoutEffect(() => {
+    if (compactPreview) {
+      setFrameBox({ width: 0, height: 0 });
+      return;
+    }
     const el = frameWrapRef.current;
     if (!el) return;
     const ratio = isPortrait ? 9 / 16 : 16 / 9;
@@ -790,7 +797,7 @@ export function StageViewport({
       observer.disconnect();
       desktopQuery.removeEventListener('change', update);
     };
-  }, [isPortrait, stageZoom]);
+  }, [isPortrait, stageZoom, compactPreview]);
 
   // Measure the stage in CSS pixels so the subtitle can use the same
   // proportional layout as the video renderer.
@@ -2783,7 +2790,11 @@ export function StageViewport({
   return (
     <div
       ref={frameWrapRef}
-      className="flex min-h-0 w-full items-center justify-center bg-[#020617] p-4 sm:p-6 lg:h-full"
+      className={
+        compactPreview
+          ? 'flex h-full w-full items-center justify-center overflow-hidden bg-[#0F172A]'
+          : 'flex min-h-0 w-full items-center justify-center bg-[#020617] p-4 sm:p-6 lg:h-full'
+      }
     >
       <div
         ref={containerRef}
@@ -2791,14 +2802,22 @@ export function StageViewport({
           if (!subtitleFocus) onClearSelection?.();
         }}
         onPointerUp={handlePointerUp}
-        style={frameBox.width > 0 ? { width: frameBox.width, height: frameBox.height } : undefined}
-        className={`relative border border-slate-700 bg-[#0F172A] shadow-2xl select-none ${
-          frameBox.width > 0
-            ? ''
-            :             isPortrait
-              ? 'aspect-[9/16] h-[520px] max-h-[68vh] w-auto'
-              : 'aspect-[16/9] w-full'
-        }`}
+        style={
+          !compactPreview && frameBox.width > 0
+            ? { width: frameBox.width, height: frameBox.height }
+            : undefined
+        }
+        className={
+          compactPreview
+            ? 'relative h-full w-full bg-[#0F172A] select-none'
+            : `relative border border-slate-700 bg-[#0F172A] shadow-2xl select-none ${
+                frameBox.width > 0
+                  ? ''
+                  : isPortrait
+                    ? 'aspect-[9/16] h-[520px] max-h-[68vh] w-auto'
+                    : 'aspect-[16/9] w-full'
+              }`
+        }
       >
         {/* Semua isi kanvas dipotong di bingkai; handle seleksi dirender di
             luarnya agar tetap mengikuti tepi objek walau objek keluar frame. */}
