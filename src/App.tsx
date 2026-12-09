@@ -67,6 +67,7 @@ import type {
   TitleConfig,
   TtsProviderId,
   VisualSourceMode,
+  VisualStoryContext,
 } from './shared/comicTypes';
 import { isVideoSrc } from './shared/layerMedia';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
@@ -74,6 +75,7 @@ import {
   interpretQuickPromptDirectives,
   resolveEffectiveVoice,
 } from './shared/quickPromptDirectives';
+import { buildVisualStoryContext } from './shared/visualPromptContext';
 import {
   blueprintToProject,
   buildAnchoredEntranceKeyframes,
@@ -2085,6 +2087,9 @@ export default function App() {
     setErrorMessage(null);
     setBusyMessage('Membuat ilustrasi komik AI...');
     try {
+      const isMainBackground = !activeScene.layers.some(
+        (l) => l.layerRole === 'background' || (l.layerRole === undefined && l.fitMode === 'cover')
+      );
       const res = await generateComicImageOnServer({
         projectId: activeProject.id,
         sceneId: activeScene.id,
@@ -2093,12 +2098,15 @@ export default function App() {
         stylePrompt: activeProject.comicStylePrompt,
         aspectRatio: activeProject.aspectRatio,
         provider: activeProject.aiImageProvider,
+        storyContext: buildVisualStoryContext({
+          project: activeProject,
+          scene: activeScene,
+          layer: { layerRole: isMainBackground ? 'background' : 'object' },
+          shotNarration: customPrompt,
+        }),
       });
 
       const layerId = `ai-layer-${Date.now()}`;
-      const isMainBackground = !activeScene.layers.some(
-        (l) => l.layerRole === 'background' || (l.layerRole === undefined && l.fitMode === 'cover')
-      );
       const newLayer = createDefaultLayer(
         layerId,
         `Ilustrasi AI (${activeScene.title})`,
@@ -4700,6 +4708,7 @@ export default function App() {
     strictMode?: 'ai' | 'free-stock';
     excludeSourceUrls?: string[];
     fallbackTitle?: string;
+    storyContext?: VisualStoryContext;
   }): Promise<{ imageUrl: string; usedFallback: boolean }> => {
     const cleanPrompt = (opts.prompt || opts.keywords || opts.fallbackTitle || opts.narrationText || '').trim();
     const excludeList = opts.excludeSourceUrls;
@@ -4773,6 +4782,7 @@ export default function App() {
         stylePrompt: opts.stylePrompt,
         aspectRatio: opts.aspectRatio,
         provider: opts.provider,
+        storyContext: opts.storyContext,
       });
       return aiRes?.imageUrl || '';
     };
@@ -4892,6 +4902,13 @@ export default function App() {
         preferRealPhoto: mode === 'free-stock',
         strictMode: mode,
         fallbackTitle: projNow.title,
+        storyContext: buildVisualStoryContext({
+          project: projNow,
+          scene: targetScene,
+          layer: targetLayer,
+          shot: matchedShot,
+          shotNarration: narrationSlice,
+        }),
       });
       if (!imageUrl) throw new Error('Tidak memperoleh gambar atau foto yang sesuai.');
       updateActiveProject((proj) => ({
@@ -5131,9 +5148,11 @@ export default function App() {
       keywords?: string;
       narration: string;
       visualType?: string;
+      storyContext: VisualStoryContext;
     };
     const tasks: VisualTask[] = [];
-    for (const sc of projNow.scenes) {
+    for (let si = 0; si < projNow.scenes.length; si++) {
+      const sc = projNow.scenes[si];
       const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
       if (phLayers.length > 0) {
         for (const l of phLayers) {
@@ -5168,6 +5187,14 @@ export default function App() {
             keywords: derivedKw,
             narration: narrationSlice,
             visualType: l.visualType || matchedShot?.visualType,
+            storyContext: buildVisualStoryContext({
+              project: projNow,
+              scene: sc,
+              sceneIndex: si,
+              layer: l,
+              shot: matchedShot,
+              shotNarration: narrationSlice,
+            }),
           });
         }
       } else if (sc.layers.length === 0 && (sc.narrationText?.trim() || sc.title?.trim())) {
@@ -5177,6 +5204,12 @@ export default function App() {
           layerId: null,
           prompt: sc.narrationText || sc.title,
           narration: sc.narrationText,
+          storyContext: buildVisualStoryContext({
+            project: projNow,
+            scene: sc,
+            sceneIndex: si,
+            layer: { layerRole: 'background' },
+          }),
         });
       }
     }
@@ -5232,6 +5265,7 @@ export default function App() {
           strictMode: mode === 'auto' ? undefined : mode,
           excludeSourceUrls,
           fallbackTitle: task.sceneTitle,
+          storyContext: task.storyContext,
         });
 
         if (!imageUrl) {
@@ -5614,6 +5648,9 @@ export default function App() {
         });
         imageUrl = free.imageUrl;
       } else {
+        const isMainBgTarget = !targetScene.layers.some(
+          (l) => l.layerRole === 'background' || (l.layerRole === undefined && l.fitMode === 'cover')
+        );
         const aiRes = await generateComicImageOnServer({
           projectId: projNow.id,
           sceneId: targetScene.id,
@@ -5622,6 +5659,11 @@ export default function App() {
           stylePrompt: projNow.comicStylePrompt,
           aspectRatio: projNow.aspectRatio,
           provider: projNow.aiImageProvider,
+          storyContext: buildVisualStoryContext({
+            project: projNow,
+            scene: targetScene,
+            layer: { layerRole: isMainBgTarget ? 'background' : 'object' },
+          }),
         });
         imageUrl = aiRes.imageUrl;
       }
@@ -7659,6 +7701,7 @@ export default function App() {
         keywords: string;
         visualType?: string;
         label: string;
+        storyContext: VisualStoryContext;
       };
       const visualTasks: QuickVisualTask[] = [];
       working.scenes.forEach((sc, si) => {
@@ -7694,6 +7737,14 @@ export default function App() {
               label: isFloatingObj
                 ? `Adegan ${si + 1}/${working.scenes.length} · ${ph.name || `Objek ${pi + 1}`}`
                 : `Adegan ${si + 1}/${working.scenes.length} · Shot ${pi + 1}/${phLayers.length}`,
+              storyContext: buildVisualStoryContext({
+                project: working,
+                scene: sc,
+                sceneIndex: si,
+                layer: ph,
+                shot,
+                shotNarration: narrationSlice,
+              }),
             });
           });
         } else {
@@ -7709,6 +7760,12 @@ export default function App() {
             narrationSlice: sc.narrationText || sc.title,
             keywords: derivedKeywords,
             label: `Adegan ${si + 1}/${working.scenes.length}`,
+            storyContext: buildVisualStoryContext({
+              project: working,
+              scene: sc,
+              sceneIndex: si,
+              layer: { layerRole: 'background' },
+            }),
           });
         }
       });
@@ -7839,6 +7896,7 @@ export default function App() {
             strictMode: isAiOnlyVisual ? 'ai' : isRealPhotoOnlyVisual ? 'free-stock' : undefined,
             excludeSourceUrls,
             fallbackTitle: config.topic,
+            storyContext: task.storyContext,
           });
           imgUrl = resolved.imageUrl;
           usedFallback = resolved.usedFallback;
@@ -8122,6 +8180,14 @@ export default function App() {
               strictMode: repairIsAiOnly ? 'ai' : repairIsRealOnly ? 'free-stock' : undefined,
               excludeSourceUrls,
               fallbackTitle: working.title,
+              storyContext: buildVisualStoryContext({
+                project: working,
+                scene: sc,
+                sceneIndex: si,
+                layer: ph,
+                shot,
+                shotNarration: narrationSlice,
+              }),
             });
             if (imgUrl) {
               repairedVisual += 1;
@@ -8168,6 +8234,12 @@ export default function App() {
             strictMode: repairIsAiOnly ? 'ai' : repairIsRealOnly ? 'free-stock' : undefined,
             excludeSourceUrls,
             fallbackTitle: working.title,
+            storyContext: buildVisualStoryContext({
+              project: working,
+              scene: sc,
+              sceneIndex: si,
+              layer: { layerRole: 'background' },
+            }),
           });
           if (imgUrl) {
             repairedVisual += 1;
@@ -8404,6 +8476,13 @@ export default function App() {
               strictMode: aiIsAiOnly ? 'ai' : aiIsRealOnly ? 'free-stock' : undefined,
               excludeSourceUrls,
               fallbackTitle: sc.title,
+              storyContext: buildVisualStoryContext({
+                project: working,
+                scene: sc,
+                sceneIndex: i,
+                layer: ph,
+                shot,
+              }),
             });
             if (imgUrl) {
               sc.layers = sc.layers.map((l) =>
@@ -8452,6 +8531,12 @@ export default function App() {
             strictMode: aiIsAiOnly ? 'ai' : aiIsRealOnly ? 'free-stock' : undefined,
             excludeSourceUrls,
             fallbackTitle: sc.title,
+            storyContext: buildVisualStoryContext({
+              project: working,
+              scene: sc,
+              sceneIndex: i,
+              layer: { layerRole: 'background' },
+            }),
           });
           if (imageUrl) {
             const layerId = `ai-layer-${Date.now()}-${i}`;
@@ -9227,6 +9312,17 @@ export default function App() {
                   preferRealPhoto,
                   strictMode,
                   fallbackTitle: targetSc.title,
+                  storyContext: buildVisualStoryContext({
+                    project: projNow,
+                    scene: targetSc,
+                    sceneIndex: idx,
+                    layer: {
+                      name: action.title || undefined,
+                      layerRole:
+                        (action as any).layerRole === 'background' ? 'background' : 'object',
+                    },
+                    shotNarration: String(query || ''),
+                  }),
                 });
                 imageSrc = imageUrl || undefined;
               } finally {
@@ -9597,6 +9693,9 @@ export default function App() {
                   : undefined;
             setBusyMessage(`Membuat visual AI adegan ${idx + 1}...`);
             try {
+              const isMainBgAssist = !targetScene.layers.some(
+                (l) => l.layerRole === 'background' || (l.layerRole === undefined && l.fitMode === 'cover')
+              );
               const { imageUrl } = await resolveVisualWithCascade({
                 projectId: projNow.id,
                 sceneId: targetScene.id,
@@ -9610,6 +9709,13 @@ export default function App() {
                 preferRealPhoto: false,
                 strictMode: 'ai',
                 fallbackTitle: targetScene.title,
+                storyContext: buildVisualStoryContext({
+                  project: projNow,
+                  scene: targetScene,
+                  sceneIndex: idx,
+                  layer: { layerRole: isMainBgAssist ? 'background' : 'object' },
+                  shotNarration: action.text || undefined,
+                }),
               });
               if (!imageUrl) {
                 actionErrors.push(`Adegan ${idx + 1}: gagal membuat visual atau foto cadangan.`);
@@ -12927,6 +13033,12 @@ export default function App() {
           activeScene ??
           activeProject.scenes[0];
         if (!modalScene) return null;
+        const modalLayer = visualSearchGenModal.layerId
+          ? modalScene.layers.find((l) => l.id === visualSearchGenModal.layerId)
+          : undefined;
+        const modalShot = visualSearchGenModal.shotId
+          ? (modalScene.shots || []).find((sh) => sh.id === visualSearchGenModal.shotId)
+          : undefined;
         return (
           <VisualSearchGenModal
             open={visualSearchGenModal.open}
@@ -12946,6 +13058,13 @@ export default function App() {
             targetLabel={visualSearchGenModal.targetLabel}
             initialFreeProvider={activeProject.freeImageProvider ?? 'auto'}
             initialAiProvider={activeProject.aiImageProvider}
+            storyContext={buildVisualStoryContext({
+              project: activeProject,
+              scene: modalScene,
+              layer: modalLayer,
+              shot: modalShot,
+              shotNarration: visualSearchGenModal.initialPrompt,
+            })}
             onChangeFreeProvider={(provider) =>
               updateActiveProject((proj) => ({ ...proj, freeImageProvider: provider }))
             }

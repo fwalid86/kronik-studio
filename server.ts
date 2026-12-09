@@ -35,6 +35,7 @@ import {
   generateComicImage,
   generateSocialCaptionForProject,
   generateStoryboardFromTopic,
+  refineVisualPromptWithContext,
   runStudioAssistant,
 } from './server/aiProviders.ts';
 import type { SocialPlatform } from './src/shared/socialCaption.ts';
@@ -63,6 +64,7 @@ import type {
   NewsTrendRadar,
   TtsProviderId,
   VisualSourceMode,
+  VisualStoryContext,
 } from './src/shared/comicTypes.ts';
 import { interpretQuickPromptDirectives } from './src/shared/quickPromptDirectives.ts';
 import {
@@ -829,7 +831,7 @@ app.post('/api/news/photos', async (req, res) => {
   }
 });
 
-// Generate AI Comic illustration matching scene narration
+// Generate AI Comic illustration matching scene narration + full story context
 app.post('/api/ai/generate-comic', async (req, res) => {
   try {
     const {
@@ -840,6 +842,7 @@ app.post('/api/ai/generate-comic', async (req, res) => {
       stylePrompt,
       aspectRatio,
       provider,
+      storyContext,
     } = req.body as {
       projectId: string;
       sceneId: string;
@@ -848,6 +851,7 @@ app.post('/api/ai/generate-comic', async (req, res) => {
       stylePrompt: string;
       aspectRatio: ComicProject['aspectRatio'];
       provider: ComicProject['aiImageProvider'];
+      storyContext?: VisualStoryContext;
     };
 
     const result = await generateComicImage({
@@ -858,6 +862,7 @@ app.post('/api/ai/generate-comic', async (req, res) => {
       stylePrompt,
       aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
       provider: provider || 'pollinations-flux',
+      storyContext,
     });
 
     res.json(result);
@@ -869,6 +874,38 @@ app.post('/api/ai/generate-comic', async (req, res) => {
         message
       );
     res.status(isUpstreamFailure ? 502 : 400).json({ error: message });
+  }
+});
+
+// Expand / clarify a short subtitle or visual prompt with full story & scene context
+app.post('/api/ai/refine-visual-prompt', async (req, res) => {
+  try {
+    const {
+      prompt,
+      narrationText,
+      stylePrompt,
+      aspectRatio,
+      storyContext,
+    } = req.body as {
+      prompt?: string;
+      narrationText?: string;
+      stylePrompt?: string;
+      aspectRatio?: ComicProject['aspectRatio'];
+      storyContext?: VisualStoryContext;
+    };
+
+    const result = await refineVisualPromptWithContext({
+      prompt: String(prompt || ''),
+      narrationText: typeof narrationText === 'string' ? narrationText : undefined,
+      stylePrompt: String(stylePrompt || ''),
+      aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
+      storyContext,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal memperjelas prompt visual.',
+    });
   }
 });
 

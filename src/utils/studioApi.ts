@@ -16,6 +16,7 @@ import type {
   ProviderStatus,
   TtsProviderId,
   VisualSourceMode,
+  VisualStoryContext,
 } from '../shared/comicTypes';
 import type { SocialCaptionResult, SocialPlatform } from '../shared/socialCaption';
 
@@ -367,8 +368,31 @@ export async function generateComicImageOnServer(params: {
   stylePrompt: string;
   aspectRatio: AspectRatioMode;
   provider: AiImageProviderId;
-}): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
+  storyContext?: VisualStoryContext;
+}): Promise<{
+  imageUrl: string;
+  provider: AiImageProviderId;
+  resolvedPrompt?: string;
+  contextSource?: 'gemini' | 'context-stitcher' | 'direct';
+}> {
   return apiJson('/api/ai/generate-comic', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function refineVisualPromptOnServer(params: {
+  prompt: string;
+  narrationText?: string;
+  stylePrompt: string;
+  aspectRatio: AspectRatioMode;
+  storyContext?: VisualStoryContext;
+}): Promise<{
+  resolvedPrompt: string;
+  contextSource: 'gemini' | 'context-stitcher' | 'direct';
+}> {
+  return apiJson('/api/ai/refine-visual-prompt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

@@ -647,6 +647,21 @@ export interface NewsStoryboardSource {
 
 export type VisualSourceMode = 'auto' | 'ai-only' | 'real-photo-only';
 
+export interface VisualStoryContext {
+  projectTitle?: string;
+  projectSubtitle?: string;
+  sceneTitle?: string;
+  sceneIndex?: number;
+  totalScenes?: number;
+  yearLocation?: string;
+  fullSceneNarration?: string;
+  prevSceneSummary?: string;
+  nextSceneSummary?: string;
+  shotNarration?: string;
+  layerName?: string;
+  layerRole?: 'background' | 'object';
+}
+
 export interface ComicProject {
   id: string;
   title: string;

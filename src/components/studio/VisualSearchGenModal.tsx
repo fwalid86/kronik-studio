@@ -38,6 +38,7 @@ import type {
   NewsStoryboardSource,
   NewsTrendRadar,
   ProviderStatus,
+  VisualStoryContext,
 } from '../../shared/comicTypes';
 import {
   downloadFreeImageOnServer,
@@ -45,6 +46,7 @@ import {
   fetchFullNewsArticleOnServer,
   fetchNewsHealthReport,
   generateComicImageOnServer,
+  refineVisualPromptOnServer,
   searchFreeImageOnServer,
   searchNewsOnServer,
   type FreeImageCandidateInfo,
@@ -75,6 +77,7 @@ interface VisualSearchGenModalProps {
   targetLabel?: string;
   initialFreeProvider: FreeImageProviderId;
   initialAiProvider: AiImageProviderId;
+  storyContext?: VisualStoryContext;
   onChangeFreeProvider: (provider: FreeImageProviderId) => void;
   onChangeAiProvider: (provider: AiImageProviderId) => void;
   onApplyImage: (imageUrl: string, meta?: { title?: string; sourceLabel?: string }) => void;
@@ -147,6 +150,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   targetLabel,
   initialFreeProvider,
   initialAiProvider,
+  storyContext,
   onChangeFreeProvider,
   onChangeAiProvider,
   onApplyImage,
@@ -200,6 +204,8 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   const [genError, setGenError] = useState<string | null>(null);
   const [generatedPreviewUrl, setGeneratedPreviewUrl] = useState<string | null>(null);
   const [generatedProviderLabel, setGeneratedProviderLabel] = useState<string>('');
+  const [refiningPrompt, setRefiningPrompt] = useState(false);
+  const [resolvedPromptHint, setResolvedPromptHint] = useState<string | null>(null);
 
   const loadHealthReport = useCallback(
     async (refresh = false) => {
@@ -278,6 +284,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     setGenError(null);
     setNewsError(null);
     setGeneratedPreviewUrl(null);
+    setResolvedPromptHint(null);
     setReaderArticle(null);
     setReaderSourceItem(null);
     setSelectedNewsMap({});
@@ -573,6 +580,33 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     }
   };
 
+  const handleRefinePromptWithContext = async () => {
+    const prompt = aiPrompt.trim() || narrationText.trim();
+    if (!prompt) {
+      setGenError('Tuliskan deskripsi visual atau narasi terlebih dahulu.');
+      return;
+    }
+    setRefiningPrompt(true);
+    setGenError(null);
+    try {
+      const res = await refineVisualPromptOnServer({
+        prompt,
+        narrationText: narrationText || prompt,
+        stylePrompt,
+        aspectRatio,
+        storyContext,
+      });
+      if (res.resolvedPrompt) {
+        setAiPrompt(res.resolvedPrompt);
+        setResolvedPromptHint(res.resolvedPrompt);
+      }
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : 'Gagal memperjelas prompt dengan konteks.');
+    } finally {
+      setRefiningPrompt(false);
+    }
+  };
+
   const handleGenerateAi = async () => {
     const prompt = aiPrompt.trim() || narrationText.trim();
     if (!prompt) {
@@ -590,8 +624,12 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
         stylePrompt,
         aspectRatio,
         provider: aiProvider,
+        storyContext,
       });
       setGeneratedPreviewUrl(res.imageUrl);
+      if (res.resolvedPrompt) {
+        setResolvedPromptHint(res.resolvedPrompt);
+      }
       const usedMeta = aiCatalog.find((p) => p.id === res.provider);
       setGeneratedProviderLabel(usedMeta?.label || res.provider);
     } catch (err) {
@@ -2022,15 +2060,54 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                 </div>
               </div>
 
+              {storyContext && (storyContext.projectTitle || storyContext.fullSceneNarration || storyContext.yearLocation) && (
+                <div className="rounded-lg border border-indigo-500/25 bg-indigo-950/20 px-3 py-2 text-[11px] text-slate-300">
+                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-indigo-200">
+                    <span>Konteks Cerita Aktif:</span>
+                    {storyContext.projectTitle && (
+                      <span className="text-white">{storyContext.projectTitle}</span>
+                    )}
+                    {storyContext.yearLocation && (
+                      <span className="text-slate-400">· {storyContext.yearLocation}</span>
+                    )}
+                    {storyContext.layerRole && (
+                      <span className="text-emerald-300">
+                        · {storyContext.layerRole === 'object' ? 'Objek Melayang' : 'Latar Adegan'}
+                      </span>
+                    )}
+                  </div>
+                  {storyContext.fullSceneNarration && (
+                    <p className="mt-1 line-clamp-2 text-[10px] leading-relaxed text-slate-400">
+                      Narasi utuh adegan otomatis dipakai AI untuk mencegah ambiguitas kata ganti/potongan subtitle: “{storyContext.fullSceneNarration}”
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                  Deskripsi Visual / Prompt ({aspectRatio})
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-[11px] font-medium text-slate-400">
+                    Deskripsi Visual / Prompt ({aspectRatio})
+                  </label>
+                  <button
+                    type="button"
+                    disabled={refiningPrompt || generating}
+                    onClick={handleRefinePromptWithContext}
+                    className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 py-0.5 text-[10px] font-medium text-indigo-300 hover:border-indigo-400/60 disabled:opacity-50"
+                  >
+                    {refiningPrompt ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Wand2 className="h-3 w-3" />
+                    )}
+                    <span>{refiningPrompt ? 'Memperjelas...' : 'Perjelas dgn Konteks'}</span>
+                  </button>
+                </div>
                 <textarea
                   rows={3}
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="Deskripsikan adegan atau objek visual yang ingin dibuat..."
+                  placeholder="Deskripsikan adegan atau objek visual (kata ganti/potongan subtitle otomatis dipahami dari konteks adegan)..."
                   className="w-full rounded-lg border border-[#242938] bg-[#090B10] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-[#6366F1] focus:outline-none"
                 />
                 <p className="mt-1 truncate text-[10px] text-slate-500">
@@ -2041,7 +2118,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={generating}
+                  disabled={generating || refiningPrompt}
                   onClick={handleGenerateAi}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#6366F1] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-50"
                 >
@@ -2086,6 +2163,11 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                     alt="Hasil AI"
                     className="mx-auto max-h-[340px] rounded-lg object-contain"
                   />
+                  {resolvedPromptHint && (
+                    <p className="mt-2 rounded bg-[#111520] px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-400">
+                      <span className="font-semibold text-slate-300">Prompt kontekstual:</span> {resolvedPromptHint}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

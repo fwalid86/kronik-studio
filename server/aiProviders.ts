@@ -11,6 +11,7 @@ import type {
   NewsTrendRadar,
   TtsProviderId,
   VisualSourceMode,
+  VisualStoryContext,
 } from '../src/shared/comicTypes.ts';
 import {
   interpretQuickPromptDirectives,
@@ -105,6 +106,7 @@ export interface GenerateComicImageParams {
   stylePrompt: string;
   aspectRatio: AspectRatioMode;
   provider: AiImageProviderId;
+  storyContext?: VisualStoryContext;
 }
 
 const POLLINATIONS_MAX_ATTEMPTS = 3;
@@ -685,21 +687,194 @@ async function generateWithGeminiImage(
   };
 }
 
-export async function generateComicImage(
-  params: GenerateComicImageParams
-): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
-  const provider = normalizeImageProvider(params.provider);
-  const mediaDir = getProjectMediaDir(params.projectId);
-  const safeScene = params.sceneId.replace(/[^a-zA-Z0-9_-]/g, '');
-  const stamp = Date.now();
+function hasAmbiguousPronounsOrFragments(text: string): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 10) return true;
+  return /\b(?:ia|dia|beliau|mereka|kalian|kami|kita|nya|ini|itu|tersebut|di sana|di sini|tempat itu|benda itu|orang itu|hal itu|hal ini|kejadian itu|suasana itu|he|she|they|them|it|this|that|there|here|someone|something)\b/i.test(
+    text
+  );
+}
 
-  const subject = (params.customVisualPrompt || params.narrationText || '').trim();
-  if (!subject) {
-    throw new Error('Isi narasi atau deskripsi visual terlebih dahulu.');
+export function buildDeterministicContextualPrompt(params: {
+  subject: string;
+  stylePrompt: string;
+  aspectRatio: AspectRatioMode;
+  storyContext?: VisualStoryContext;
+}): { finalPrompt: string; resolvedSubject: string } {
+  const subject = params.subject.trim();
+  const ctx = params.storyContext;
+  const parts: string[] = [];
+
+  if (ctx) {
+    const storyFacts = [
+      ctx.projectTitle ? `Story "${ctx.projectTitle}"` : '',
+      ctx.yearLocation ? `Era/Location: ${ctx.yearLocation}` : '',
+      ctx.sceneTitle ? `Scene: ${ctx.sceneTitle}` : '',
+    ].filter(Boolean);
+    if (storyFacts.length > 0) {
+      parts.push(storyFacts.join(', ') + '.');
+    }
+    if (ctx.layerRole === 'object') {
+      parts.push(
+        `Focused foreground subject/artifact${ctx.layerName ? ` (${ctx.layerName})` : ''}, clean isolated subject composition.`
+      );
+    } else if (ctx.layerRole === 'background') {
+      parts.push('Cinematic environment and setting backdrop.');
+    }
   }
 
-  const fullPrompt = `${params.stylePrompt}. Scene depiction: ${subject}. Framing suited for ${params.aspectRatio}, rich atmospheric depth, sharp focal subject, no embedded text, no speech bubbles, no watermarks.`;
+  parts.push(`Moment to depict: ${subject}.`);
 
+  const fullScene = ctx?.fullSceneNarration?.trim();
+  const isDifferentFromFull =
+    Boolean(fullScene) &&
+    fullScene!.toLowerCase() !== subject.toLowerCase() &&
+    !subject.toLowerCase().includes(fullScene!.toLowerCase());
+  if (fullScene && (isDifferentFromFull || hasAmbiguousPronounsOrFragments(subject))) {
+    parts.push(`Full scene context (for characters, era, and setting accuracy): ${fullScene}.`);
+  }
+  if (ctx?.prevSceneSummary && hasAmbiguousPronounsOrFragments(subject)) {
+    parts.push(`Preceding story context: ${ctx.prevSceneSummary}.`);
+  }
+
+  const resolvedSubject = parts.join(' ').trim();
+  const finalPrompt = `${params.stylePrompt}. ${resolvedSubject} Framing suited for ${params.aspectRatio}, rich atmospheric depth, sharp focal subject, no embedded text, no speech bubbles, no watermarks.`;
+  return { finalPrompt, resolvedSubject };
+}
+
+export async function resolveContextAwareImagePrompt(params: {
+  subject: string;
+  stylePrompt: string;
+  aspectRatio: AspectRatioMode;
+  storyContext?: VisualStoryContext;
+  preferLlm?: boolean;
+}): Promise<{
+  finalPrompt: string;
+  resolvedSubject: string;
+  contextSource: 'gemini' | 'context-stitcher' | 'direct';
+}> {
+  const subject = params.subject.trim();
+  const ctx = params.storyContext;
+  const hasMeaningfulContext = Boolean(
+    ctx &&
+      (ctx.projectTitle ||
+        ctx.yearLocation ||
+        ctx.sceneTitle ||
+        ctx.fullSceneNarration ||
+        ctx.prevSceneSummary ||
+        ctx.nextSceneSummary ||
+        ctx.shotNarration ||
+        ctx.layerRole)
+  );
+
+  if (!hasMeaningfulContext) {
+    return {
+      finalPrompt: `${params.stylePrompt}. Scene depiction: ${subject}. Framing suited for ${params.aspectRatio}, rich atmospheric depth, sharp focal subject, no embedded text, no speech bubbles, no watermarks.`,
+      resolvedSubject: subject,
+      contextSource: 'direct',
+    };
+  }
+
+  const fallback = buildDeterministicContextualPrompt(params);
+
+  if (params.preferLlm !== false && getApiKeys('GEMINI_API_KEY').length > 0) {
+    try {
+      const response = await generateContentWithModelFallback(async (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Kamu adalah Visual Continuity Director untuk generator gambar AI.
+Tugasmu mengubah deskripsi visual mentah / potongan subtitle / narasi pendek menjadi SATU prompt gambar bahasa Inggris yang 100% spesifik, kaya detail visual, akurat zaman & lokasi, serta bebas ambiguitas kata ganti ("ia", "dia", "mereka", "tempat itu", "benda itu", "pintu tersebut").
+
+DATA KONTEKS LENGKAP CERITA:
+- Judul Proyek: ${ctx?.projectTitle || '-'}
+- Subjudul / Topik: ${ctx?.projectSubtitle || '-'}
+- Adegan ${ctx?.sceneIndex && ctx?.totalScenes ? `${ctx.sceneIndex}/${ctx.totalScenes}` : ''}: ${ctx?.sceneTitle || '-'}
+- Era / Waktu & Lokasi: ${ctx?.yearLocation || '-'}
+- Ringkasan Adegan Sebelumnya: ${ctx?.prevSceneSummary || '-'}
+- Narasi Utuh Adegan Ini: ${ctx?.fullSceneNarration || '-'}
+- Ringkasan Adegan Sesudahnya: ${ctx?.nextSceneSummary || '-'}
+- Potongan Narasi/Subtitle Shot Saat Ini: ${ctx?.shotNarration || '-'}
+- Peran Layer: ${ctx?.layerRole === 'object' ? 'OBJEK MELAYANG / FOKUS SUBJEK (potret tokoh, benda bukti, artefak, atau detail utama yang bersih dan terisolasi dengan komposisi tegas)' : ctx?.layerRole === 'background' ? 'LATAR ADEGAN FULL-SCREEN (lingkungan, suasana, arsitektur, pencahayaan)' : 'Umum'}
+- Nama Layer: ${ctx?.layerName || '-'}
+- Gaya Proyek: ${params.stylePrompt}
+- Rasio Kanvas: ${params.aspectRatio}
+
+INPUT VISUAL / SUBTITLE YANG INGIN DIGAMBAR:
+"${subject}"
+
+ATURAN KETAT:
+1. Ganti semua kata ganti/rujukan samar ("ia", "mereka", "nya", "benda itu", "tempat itu") menjadi subjek nyata, pakaian/seragam/ciri fisik, objek, dan latar era yang tepat berdasarkan Narasi Utuh & Konteks Cerita!
+2. Jika INPUT sudah menyebut detail konkret dari pengguna, PERTAHANKAN detail itu dan perkaya dengan latar era/lokasi/karakter yang konsisten — JANGAN bertentangan dengan input pengguna.
+3. Tulis prompt gambar dalam BAHASA INGGRIS (50–90 kata), langsung menggambarkan apa yang terlihat kamera (komposisi, pencahayaan, kostum sesuai tahun, ekspresi/aksi konkret, lingkungan).
+4. JANGAN memasukkan teks/tulisan/balon kata/watermark ke dalam adegan.`,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                visualPrompt: { type: Type.STRING },
+              },
+              required: ['visualPrompt'],
+            },
+          },
+        })
+      );
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as { visualPrompt?: string };
+      const refined = String(parsed?.visualPrompt || '').replace(/\s+/g, ' ').trim();
+      if (refined.length >= 16) {
+        return {
+          finalPrompt: `${params.stylePrompt}. ${refined} Framing suited for ${params.aspectRatio}, no embedded text, no speech bubbles, no watermarks.`,
+          resolvedSubject: refined,
+          contextSource: 'gemini',
+        };
+      }
+    } catch {
+      // Lanjut ke context-stitcher deterministik bila Gemini tidak tersedia/timeout
+    }
+  }
+
+  return {
+    ...fallback,
+    contextSource: 'context-stitcher',
+  };
+}
+
+export async function refineVisualPromptWithContext(params: {
+  prompt: string;
+  narrationText?: string;
+  stylePrompt: string;
+  aspectRatio: AspectRatioMode;
+  storyContext?: VisualStoryContext;
+}): Promise<{
+  resolvedPrompt: string;
+  contextSource: 'gemini' | 'context-stitcher' | 'direct';
+}> {
+  const subject = (params.prompt || params.narrationText || '').trim();
+  if (!subject) {
+    throw new Error('Tuliskan deskripsi visual atau narasi terlebih dahulu.');
+  }
+  const out = await resolveContextAwareImagePrompt({
+    subject,
+    stylePrompt: params.stylePrompt || 'Cinematic illustration',
+    aspectRatio: params.aspectRatio === '16:9' ? '16:9' : '9:16',
+    storyContext: params.storyContext,
+    preferLlm: true,
+  });
+  return {
+    resolvedPrompt: out.resolvedSubject,
+    contextSource: out.contextSource,
+  };
+}
+
+async function dispatchComicImageToProvider(
+  provider: AiImageProviderId,
+  fullPrompt: string,
+  params: GenerateComicImageParams,
+  mediaDir: string,
+  safeScene: string,
+  stamp: number
+): Promise<{ imageUrl: string; provider: AiImageProviderId }> {
   if (provider === 'pollinations-flux') {
     try {
       return await generateWithPollinations(fullPrompt, params, mediaDir, safeScene, stamp, 'flux');
@@ -845,6 +1020,56 @@ export async function generateComicImage(
   }
 
   throw new Error('Provider gambar AI tidak dikenali.');
+}
+
+export async function generateComicImage(
+  params: GenerateComicImageParams
+): Promise<{
+  imageUrl: string;
+  provider: AiImageProviderId;
+  resolvedPrompt?: string;
+  contextSource?: 'gemini' | 'context-stitcher' | 'direct';
+}> {
+  const provider = normalizeImageProvider(params.provider);
+  const mediaDir = getProjectMediaDir(params.projectId);
+  const safeScene = params.sceneId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const stamp = Date.now();
+
+  const subject = (params.customVisualPrompt || params.narrationText || '').trim();
+  if (!subject) {
+    throw new Error('Isi narasi atau deskripsi visual terlebih dahulu.');
+  }
+
+  const effectiveContext: VisualStoryContext | undefined =
+    params.storyContext ||
+    (params.customVisualPrompt &&
+    params.narrationText &&
+    params.customVisualPrompt.trim().toLowerCase() !== params.narrationText.trim().toLowerCase()
+      ? { fullSceneNarration: params.narrationText.trim() }
+      : undefined);
+
+  const { finalPrompt, resolvedSubject, contextSource } = await resolveContextAwareImagePrompt({
+    subject,
+    stylePrompt: params.stylePrompt,
+    aspectRatio: params.aspectRatio,
+    storyContext: effectiveContext,
+    preferLlm: true,
+  });
+
+  const result = await dispatchComicImageToProvider(
+    provider,
+    finalPrompt,
+    params,
+    mediaDir,
+    safeScene,
+    stamp
+  );
+
+  return {
+    ...result,
+    resolvedPrompt: resolvedSubject,
+    contextSource,
+  };
 }
 
 export interface GeneratedStoryKeyframeDraft {
@@ -2067,14 +2292,14 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
   * colorGrading: { brightness, contrast, saturation, temperature, tint }
   * shots[]: WAJIB berisi shot berurutan (2–7 shot!). Tiap shot punya:
     - narration, subtitlePhrases (1–4 frasa <=6 kata; gabungan semua subtitlePhrases sama persis dengan shot.narration, dan gabungan semua shot.narration = scene.narrationText),
-    - visualPrompt (deskripsi visual detail tanpa teks untuk fallback ilustrasi AI),
+    - visualPrompt (WAJIB berdiri sendiri dalam Bahasa Inggris, spesifik, tanpa kata ganti ambigu seperti 'he'/'she'/'they'/'it'/'this place'/'the object'; selalu sebutkan nama tokoh/pakaian/era/lokasi/benda konkret sesuai konteks cerita utuh!),
     - searchKeywords (2–4 kata kunci bersih untuk mencari foto nyata di Wikipedia/Wikimedia/Openverse!),
     - visualType ('real_photo'|'documentary_photography'|'archival_photography'|'evidence_photo'|'news_photo' untuk foto nyata, atau 'historical_illustration'|'historical_reconstruction'|'animated_map'|'data_infographic'|'cinematic_documentary'),
     - layerRole ('background'), fitMode ('cover'),
     - cameraMovement, motionPreset, transitionIn, transitionOut,
     - keyframes (opsional, animasi gerak/zoom shot selaras narasi).
   * overlayObjects[]: WAJIB berisi 1–3 foto/potret/dokumen/peta melayang per adegan yang muncul di dalam shot tanpa menutupi teks! Tiap item punya:
-    - name, visualPrompt, searchKeywords (berbeda dari background shot!), visualType ('real_photo'|'evidence_photo'|'archival_photography'|'animated_map'|'data_infographic'),
+    - name, visualPrompt (WAJIB berdiri sendiri & spesifik tokoh/benda/era dalam Bahasa Inggris tanpa kata ganti ambigu!), searchKeywords (berbeda dari background shot!), visualType ('real_photo'|'evidence_photo'|'archival_photography'|'animated_map'|'data_infographic'),
     - shotIndex (0-based), cueIndex (0-based indeks frasa subtitle seadegan saat objek muncul),
     - xPct (28..72), yPct (28..56), scale (0.36..0.54), rotationDeg (-4..4),
     - motionPreset ('float'|'sway'|'ken-zoom-in'),
