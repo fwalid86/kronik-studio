@@ -31,8 +31,8 @@
         "layers": [
           {
             "id": "l1",
-            "name": "Bg",
-            "imageSrc": "/api/media/pala-banda-2026/01-pulau.jpg",
+            "name": "Chaotic Hezbollah protests in Beirut: Another Le",
+            "imageSrc": "/api/media/http-check/free-s1-1796789913976.jpg",
             "visible": true,
             "layerRole": "background",
             "fitMode": "cover",
@@ -46,15 +46,149 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "linear"
+                "easing": "linear",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
-            ]
+            ],
+            "mediaType": "image",
+            "visibleFromSec": 0,
+            "visibleToSec": null
           }
         ],
-        "shapes": []
+        "shapes": [],
+        "cameraMotionPreset": "none",
+        "cameraMotionIntensity": 1,
+        "titleCard": {
+          "enabled": false,
+          "kicker": "ADEGAN 01",
+          "text": "Test",
+          "xPct": 50,
+          "yPct": 19,
+          "widthPct": 86,
+          "fontSize": 38,
+          "fontFamily": "serif",
+          "textAlign": "left",
+          "textColor": "#F7F4EE",
+          "accentColor": "#E9A23B",
+          "bgColor": "#141210",
+          "bgOpacity": 0,
+          "borderColor": "#E9A23B",
+          "borderWidth": 0,
+          "borderOpacity": 0.35,
+          "borderRadius": 12,
+          "keyframes": []
+        },
+        "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 01",
+            "text": "Test",
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 38,
+            "fontFamily": "serif",
+            "textAlign": "left",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [],
+            "__kind": "title"
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "TAG",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 72,
+            "widthPct": 40,
+            "fontSize": 28,
+            "fontFamily": "sans",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "borderEnabled": false,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 72,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "tag"
+          }
+        ],
+        "audioObjects": [],
+        "markers": [],
+        "subtitle": {
+          "enabled": true,
+          "text": "",
+          "titleTag": "ADEGAN 01",
+          "showTitleTag": false,
+          "xPct": 50,
+          "yPct": 83,
+          "widthPct": 0,
+          "heightPct": 0,
+          "fontSize": 22,
+          "titleFontSize": 18,
+          "fontFamily": "sans",
+          "textAlign": "left",
+          "textColor": "#F7F4EE",
+          "bgColor": "#141210",
+          "bgOpacity": 0.78,
+          "borderColor": "#F7F4EE",
+          "borderWidth": 1,
+          "borderOpacity": 0.16,
+          "borderRadius": 6,
+          "bgStyle": "box",
+          "wordByWord": false,
+          "maxWordsPerLine": 0,
+          "activeWordColor": "#FACC15"
+        },
+        "colorGrading": {
+          "brightness": 1,
+          "contrast": 1,
+          "saturation": 1,
+          "temperature": 0,
+          "tint": 0
+        },
+        "groups": []
       }
     ],
-    "updatedAt": "2026-12-08T23:39:41.775Z"
+    "updatedAt": "2026-12-09T04:18:34.685Z",
+    "ttsProvider": "edge-tts",
+    "ttsVoice": "id-ID-GadisNeural"
   },
   {
     "id": "proj-naskah-1796667134743-5gjt",

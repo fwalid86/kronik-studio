@@ -41,19 +41,24 @@ import {
   searchFreeImages,
 } from './server/freeImageProviders.ts';
 import {
+  checkNewsProvidersHealth,
   extractFullNewsArticle,
   extractPhotosFromNewsArticle,
   getNewsProviderCatalog,
   searchNewsArticles,
+  searchNewsWithAnalytics,
 } from './server/newsProviders.ts';
+import { buildNewsTrendRadar } from './src/shared/newsAnalytics.ts';
 import type {
   FreeImageProviderId,
   NarrationStyleId,
+  NewsArticleItem,
   NewsCategory,
   NewsKronikMode,
   NewsProviderId,
   NewsRegion,
   NewsStoryboardSource,
+  NewsTrendRadar,
 } from './src/shared/comicTypes.ts';
 import {
   cancelRenderJob,
@@ -67,7 +72,18 @@ import {
 } from './server/renderVideo.ts';
 import { spawn as spawnProcess } from 'node:child_process';
 import type { ComicProject } from './src/shared/comicTypes.ts';
+import type { VisualResearchProviderId } from './src/shared/visualResearchTypes.ts';
 import { createBlankProject } from './src/shared/defaultProject.ts';
+import { getVisualResearchProviderCatalog } from './server/visualResearch/searchAdapters.ts';
+import {
+  cancelVisualResearchJob,
+  getVisualResearchJob,
+  recordVisualApprovalDecision,
+  runSceneVisualResearch,
+  startVisualResearchJob,
+  verifySingleCandidateVision,
+} from './server/visualResearch/researchJobs.ts';
+import { loadProjectVisualResearch } from './server/visualResearchStore.ts';
 
 // Ikuti konvensi README: .env.local diprioritaskan, lalu .env.
 // Nilai yang sudah diinject oleh runtime (mis. AI Studio) tidak ditimpa.
@@ -725,7 +741,23 @@ app.get('/api/news/providers', (_req, res) => {
   res.json({ providers: getNewsProviderCatalog() });
 });
 
-// Cari berita terkini Indonesia & Dunia beserta foto-foto artikel (mendukung filter tanggal)
+// Laporan kesehatan sumber berita (--health-report ala news-watch)
+app.get('/api/news/health', async (req, res) => {
+  try {
+    const rawRegion = String(req.query.region || 'all');
+    const region: NewsRegion =
+      rawRegion === 'id' || rawRegion === 'global' ? rawRegion : 'all';
+    const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const report = await checkNewsProvidersHealth({ region, refresh });
+    res.json({ report });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memeriksa kesehatan sumber berita.',
+    });
+  }
+});
+
+// Cari berita terkini Indonesia & Dunia beserta foto-foto artikel, klaster peristiwa & radar tren
 app.post('/api/news/search', async (req, res) => {
   try {
     const { query, region, category, provider, dateFrom, dateTo, limit, enrichImages, sortOrder } = req.body as {
@@ -739,7 +771,7 @@ app.post('/api/news/search', async (req, res) => {
       enrichImages?: boolean;
       sortOrder?: 'latest' | 'oldest';
     };
-    const articles = await searchNewsArticles({
+    const { articles, radar } = await searchNewsWithAnalytics({
       query,
       region,
       category,
@@ -750,7 +782,7 @@ app.post('/api/news/search', async (req, res) => {
       enrichImages,
       sortOrder,
     });
-    res.json({ articles, total: articles.length });
+    res.json({ articles, total: articles.length, radar });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Gagal mengambil berita terkini.';
     const status = /membutuhkan .* di Secrets/i.test(message) ? 400 : 502;
@@ -849,6 +881,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       newsDateFrom,
       newsDateTo,
       newsMode,
+      newsIncludeTrendCard,
     } = req.body as {
       topic: string;
       sceneCount?: number;
@@ -860,6 +893,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       newsDateFrom?: string;
       newsDateTo?: string;
       newsMode?: NewsKronikMode;
+      newsIncludeTrendCard?: boolean;
     };
     if (!topic || !topic.trim()) {
       res.status(400).json({ error: 'Topik cerita tidak boleh kosong.' });
@@ -876,6 +910,7 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
     let resolvedNewsSources: NewsStoryboardSource[] = Array.isArray(newsArticles)
       ? newsArticles.slice(0, 6)
       : [];
+    let computedNewsRadar: NewsTrendRadar | undefined;
 
     // Jika ada artikel terpilih yang isinya masih ringkasan pendek, tarik isi lengkapnya di server
     if (resolvedNewsSources.length > 0) {
@@ -903,6 +938,21 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
         })
       );
       resolvedNewsSources = enriched;
+      const syntheticItems: NewsArticleItem[] = resolvedNewsSources.map((s, idx) => ({
+        id: `src-${idx}-${s.url}`,
+        title: s.title,
+        summary: s.content.slice(0, 260),
+        url: s.url,
+        imageUrl: s.images?.[0] || null,
+        images: s.images || [],
+        source: 'kompas',
+        sourceLabel: s.sourceLabel,
+        region: 'id',
+        language: 'id',
+        publishedAt: s.publishedAt || null,
+        author: s.author || null,
+      }));
+      computedNewsRadar = buildNewsTrendRadar(syntheticItems).radar;
     } else if (newsAutoResearch) {
       // Riset berita otomatis sesuai topik, rentang tanggal & mode kronik sebelum menulis naskah
       try {
@@ -911,10 +961,14 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
           region: 'all',
           dateFrom: newsDateFrom,
           dateTo: newsDateTo,
-          limit: 18,
+          limit: 24,
           enrichImages: false,
           sortOrder: normalizedNewsMode === 'chronology' ? 'oldest' : 'latest',
         });
+
+        if (found.length > 0) {
+          computedNewsRadar = buildNewsTrendRadar(found).radar;
+        }
 
         let topCandidates = found.slice(0, 6);
         if (normalizedNewsMode === 'multi-perspective' && found.length > 1) {
@@ -933,6 +987,18 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
             if (!picked.some((p) => p.url === art.url)) picked.push(art);
           }
           topCandidates = picked;
+        } else if (normalizedNewsMode === 'chronology' && found.length > 6) {
+          const step = (found.length - 1) / 5;
+          const sampled: typeof found = [];
+          const usedIdx = new Set<number>();
+          for (let i = 0; i < 6; i += 1) {
+            const idx = Math.min(found.length - 1, Math.round(i * step));
+            if (!usedIdx.has(idx)) {
+              usedIdx.add(idx);
+              sampled.push(found[idx]);
+            }
+          }
+          topCandidates = sampled;
         }
 
         const fetched = await Promise.all(
@@ -983,10 +1049,13 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
       aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
       newsSources: resolvedNewsSources,
       newsMode: normalizedNewsMode,
+      newsTrendRadar: computedNewsRadar,
+      newsIncludeTrendCard: newsIncludeTrendCard !== false,
     });
     res.json({
       ...result,
       sourceNewsArticles: resolvedNewsSources,
+      newsTrendRadar: computedNewsRadar,
     });
   } catch (err) {
     const formatted = formatGeminiRouteError(err, 'Gagal membuat naskah adegan AI.');
@@ -1083,6 +1152,163 @@ app.post('/api/render/:jobId/cancel', (req, res) => {
   const job = cancelRenderJob(String(req.params.jobId || ''));
   if (!job) {
     res.status(404).json({ error: 'Job render tidak ditemukan.' });
+    return;
+  }
+  res.json({ job });
+});
+
+// ============================================================
+// Visual Research & Evidence Engine Routes
+// ============================================================
+app.get('/api/research/providers', (_req, res) => {
+  res.json({ providers: getVisualResearchProviderCatalog() });
+});
+
+app.get('/api/research/project/:projectId', (req, res) => {
+  try {
+    const store = loadProjectVisualResearch(req.params.projectId);
+    res.json({ research: store });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat data riset bukti proyek.',
+    });
+  }
+});
+
+app.post('/api/research/scene', async (req, res) => {
+  try {
+    const { projectId, sceneId, project, customQueries, enabledProviders, autoVisionTopK } =
+      (req.body ?? {}) as {
+        projectId?: string;
+        sceneId?: string;
+        project?: ComicProject;
+        customQueries?: string[];
+        enabledProviders?: VisualResearchProviderId[];
+        autoVisionTopK?: number;
+      };
+    const targetProject = project?.scenes
+      ? project
+      : projectId
+        ? getProjectById(projectId)
+        : null;
+    if (!targetProject) {
+      res.status(404).json({ error: 'Proyek tidak ditemukan.' });
+      return;
+    }
+    const targetScene = targetProject.scenes.find((s) => s.id === sceneId);
+    if (!targetScene) {
+      res.status(404).json({ error: 'Adegan tidak ditemukan di proyek.' });
+      return;
+    }
+    const result = await runSceneVisualResearch({
+      project: targetProject,
+      scene: targetScene,
+      customQueries,
+      enabledProviders,
+      autoVisionTopK: typeof autoVisionTopK === 'number' ? autoVisionTopK : 3,
+    });
+    res.json({ result });
+  } catch (err) {
+    const formatted = formatGeminiRouteError(err, 'Gagal menjalankan riset bukti adegan.');
+    res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
+  }
+});
+
+app.post('/api/research/verify-vision', async (req, res) => {
+  try {
+    const { projectId, sceneId, assetId } = (req.body ?? {}) as {
+      projectId?: string;
+      sceneId?: string;
+      assetId?: string;
+    };
+    if (!projectId || !sceneId || !assetId) {
+      res.status(400).json({ error: 'projectId, sceneId, dan assetId wajib diisi.' });
+      return;
+    }
+    const candidate = await verifySingleCandidateVision({ projectId, sceneId, assetId });
+    res.json({ candidate });
+  } catch (err) {
+    const formatted = formatGeminiRouteError(err, 'Gagal menjalankan verifikasi visual AI.');
+    res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
+  }
+});
+
+app.post('/api/research/approve', async (req, res) => {
+  try {
+    const { projectId, sceneId, shotId, assetId, action, reason } = (req.body ?? {}) as {
+      projectId?: string;
+      sceneId?: string;
+      shotId?: string | null;
+      assetId?: string;
+      action?: 'approved_timeline' | 'approved_layer' | 'rejected';
+      reason?: string | null;
+    };
+    if (!projectId || !sceneId || !assetId || !action) {
+      res.status(400).json({ error: 'projectId, sceneId, assetId, dan action wajib diisi.' });
+      return;
+    }
+    const outcome = await recordVisualApprovalDecision({
+      projectId,
+      sceneId,
+      shotId,
+      assetId,
+      action,
+      reason,
+    });
+    res.json(outcome);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Gagal mencatat persetujuan bukti visual.',
+    });
+  }
+});
+
+app.post('/api/research/jobs/start', (req, res) => {
+  try {
+    const { projectId, project, sceneIds, enabledProviders, autoVisionTopK } =
+      (req.body ?? {}) as {
+        projectId?: string;
+        project?: ComicProject;
+        sceneIds?: string[];
+        enabledProviders?: VisualResearchProviderId[];
+        autoVisionTopK?: number;
+      };
+    const targetProject = project?.scenes
+      ? project
+      : projectId
+        ? getProjectById(projectId)
+        : null;
+    if (!targetProject) {
+      res.status(404).json({ error: 'Proyek tidak ditemukan.' });
+      return;
+    }
+    const job = startVisualResearchJob({
+      project: targetProject,
+      sceneIds,
+      enabledProviders,
+      autoVisionTopK: typeof autoVisionTopK === 'number' ? autoVisionTopK : 3,
+    });
+    res.status(202).json({ job });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal memulai job riset bukti.',
+    });
+  }
+});
+
+app.get('/api/research/jobs/:jobId', (req, res) => {
+  const job = getVisualResearchJob(String(req.params.jobId || ''));
+  if (!job) {
+    res.status(404).json({ error: 'Job riset bukti tidak ditemukan.' });
+    return;
+  }
+  res.json({ job });
+});
+
+app.post('/api/research/jobs/:jobId/cancel', (req, res) => {
+  const job = cancelVisualResearchJob(String(req.params.jobId || ''));
+  if (!job) {
+    res.status(404).json({ error: 'Job riset bukti tidak ditemukan.' });
     return;
   }
   res.json({ job });

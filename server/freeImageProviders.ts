@@ -65,6 +65,9 @@ export function extractCleanSearchQueries(keywords?: string, query?: string): st
 
   const rankTokens = (arr: string[]) =>
     [...arr].sort((a, b) => {
+      const aSpecific = GENERIC_CATEGORY_TERMS.has(a.toLowerCase()) ? 0 : 1;
+      const bSpecific = GENERIC_CATEGORY_TERMS.has(b.toLowerCase()) ? 0 : 1;
+      if (aSpecific !== bSpecific) return bSpecific - aSpecific;
       const aProper = /^[A-Z0-9]/.test(a) ? 1 : 0;
       const bProper = /^[A-Z0-9]/.test(b) ? 1 : 0;
       if (aProper !== bProper) return bProper - aProper;
@@ -109,6 +112,7 @@ function isBadImageUrl(url: string, queryText: string): boolean {
   const lower = url.toLowerCase();
   if (!lower.startsWith('http')) return true;
   if (/\.(svg|djvu|tiff?|pdf|ogv|webm|mp4)(\?|$)/i.test(lower)) return true;
+  if (/\.(pdf|djvu)\//i.test(lower)) return true;
   if (/logo|icon|emblem|coat_of_arms|flag_of_|nuvola|commons-logo|wiki-logo|ambox|padlock|placeholder|avatar|sprite/i.test(lower)) {
     return true;
   }
@@ -117,17 +121,74 @@ function isBadImageUrl(url: string, queryText: string): boolean {
   return false;
 }
 
-function countQueryMatches(candidateText: string, queryText: string): number {
-  const qTokens = cleanTokenList(queryText).filter((t) => t.length >= 3);
-  if (qTokens.length === 0) return 0;
+const GENERIC_CATEGORY_TERMS = new Set([
+  'gunung', 'mount', 'mountain', 'mountains', 'kota', 'city', 'pulau', 'island',
+  'sungai', 'river', 'laut', 'sea', 'danau', 'lake', 'benteng', 'fort', 'fortress',
+  'perang', 'war', 'pertempuran', 'battle', 'perjanjian', 'treaty', 'agreement',
+  'presiden', 'president', 'raja', 'king', 'ratu', 'queen', 'museum', 'masjid',
+  'mosque', 'candi', 'temple', 'gedung', 'building', 'berita', 'news', 'indonesia',
+  'dunia', 'world', 'sejarah', 'history', 'letusan', 'eruption', 'meletus', 'daftar',
+  'list', 'foto', 'photo', 'gambar', 'image', 'tahun', 'year', 'hari', 'day',
+]);
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesWholeToken(hay: string, token: string): boolean {
+  const lowTok = token.toLowerCase();
+  if (!lowTok) return false;
+  if (lowTok.length <= 3) {
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(lowTok)}([^\\p{L}\\p{N}]|$)`, 'iu').test(hay);
+  }
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(lowTok)}`, 'iu').test(hay);
+}
+
+export function evaluateQueryMatch(
+  candidateText: string,
+  queryText: string
+): {
+  totalMatches: number;
+  specificMatches: number;
+  tokenCount: number;
+  specificTokenCount: number;
+  isRelevant: boolean;
+} {
+  const qTokens = cleanTokenList(queryText).filter((t) => t.length >= 2);
+  if (qTokens.length === 0) {
+    return { totalMatches: 0, specificMatches: 0, tokenCount: 0, specificTokenCount: 0, isRelevant: true };
+  }
   const hay = candidateText.toLowerCase();
-  let matched = 0;
+  const specificTokens = qTokens.filter((t) => !GENERIC_CATEGORY_TERMS.has(t.toLowerCase()));
+  let totalMatches = 0;
+  let specificMatches = 0;
   for (const tok of qTokens) {
-    if (hay.includes(tok.toLowerCase())) {
-      matched += 1;
+    if (matchesWholeToken(hay, tok)) {
+      totalMatches += 1;
+      if (!GENERIC_CATEGORY_TERMS.has(tok.toLowerCase())) {
+        specificMatches += 1;
+      }
     }
   }
-  return matched;
+  let isRelevant = true;
+  if (specificTokens.length >= 1 && specificMatches === 0) {
+    isRelevant = false;
+  } else if (qTokens.length >= 2 && totalMatches === 0) {
+    isRelevant = false;
+  } else if (qTokens.length === 1 && totalMatches === 0) {
+    isRelevant = false;
+  }
+  return {
+    totalMatches,
+    specificMatches,
+    tokenCount: qTokens.length,
+    specificTokenCount: specificTokens.length,
+    isRelevant,
+  };
+}
+
+function countQueryMatches(candidateText: string, queryText: string): number {
+  return evaluateQueryMatch(candidateText, queryText).totalMatches;
 }
 
 function scoreImageCandidate(
@@ -141,9 +202,9 @@ function scoreImageCandidate(
 ): number {
   let score = baseBoost;
   if (queryTokenCount > 0) {
-    if (relevanceMatches >= 2) score += 32 + Math.min(24, (relevanceMatches - 2) * 10);
+    if (relevanceMatches >= 2) score += 34 + Math.min(24, (relevanceMatches - 2) * 10);
     else if (relevanceMatches === 1) score += 16;
-    else score -= 24;
+    else score -= 35;
   }
   if (/\.(jpe?g|webp)(\?|$)/i.test(url)) score += 10;
   else if (/\.png(\?|$)/i.test(url)) score += 5;
@@ -173,7 +234,6 @@ async function searchWikipediaImages(
   if (json?.error) return [];
   const pages = Object.values(json?.query?.pages || {}) as any[];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const p of pages) {
     const thumb = p?.thumbnail;
     const orig = p?.original;
@@ -187,7 +247,8 @@ async function searchWikipediaImages(
     if (isBadImageUrl(chosen.url, q) || isUnsafeOrNsfwImage(chosen.url, pageTitle, orig?.source)) continue;
     if (chosen.w > 0 && chosen.w < 320) continue;
     if (chosen.h > 0 && chosen.h < 220) continue;
-    const matches = countQueryMatches(`${pageTitle} ${chosen.url}`, q);
+    const rel = evaluateQueryMatch(`${pageTitle} ${chosen.url}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: chosen.url,
       thumbUrl: String(thumb?.source || chosen.url),
@@ -197,7 +258,7 @@ async function searchWikipediaImages(
       width: chosen.w,
       height: chosen.h,
       license: 'Wikimedia / Wikipedia',
-      score: scoreImageCandidate(chosen.url, chosen.w, chosen.h, 30, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(chosen.url, chosen.w, chosen.h, 30, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -216,7 +277,6 @@ async function searchWikimediaCommonsImages(
   if (json?.error) return [];
   const pages = Object.values(json?.query?.pages || {}) as any[];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const p of pages) {
     const info = p?.imageinfo?.[0];
     if (!info) continue;
@@ -230,9 +290,8 @@ async function searchWikimediaCommonsImages(
     const h = Number(info?.thumbheight || info?.height || 0);
     if (w > 0 && w < 320) continue;
     if (h > 0 && h < 220) continue;
-    const matches = countQueryMatches(`${title} ${rawUrl}`, q);
-    // Wikimedia Commons sering mengembalikan berkas tak relevan jika query punya >=2 kata namun 0 kata cocok
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${rawUrl}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: rawUrl,
       thumbUrl: rawUrl,
@@ -242,7 +301,7 @@ async function searchWikimediaCommonsImages(
       width: w,
       height: h,
       license: 'Wikimedia Commons',
-      score: scoreImageCandidate(rawUrl, w, h, 22, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(rawUrl, w, h, 24, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -258,7 +317,6 @@ async function searchOpenverseImages(
   const json = (await r.json()) as any;
   const results = Array.isArray(json?.results) ? json.results : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of results) {
     if (item?.mature === true) continue;
     const u = String(item?.url || '');
@@ -272,8 +330,8 @@ async function searchOpenverseImages(
     const h = Number(item?.height || 0);
     if (w > 0 && w < 320) continue;
     if (h > 0 && h < 220) continue;
-    const matches = countQueryMatches(`${title} ${tagsStr} ${u}`, q);
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${tagsStr} ${u}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: u,
       thumbUrl: String(item?.thumbnail || u),
@@ -284,7 +342,7 @@ async function searchOpenverseImages(
       height: h,
       author,
       license: item?.license ? String(item.license).toUpperCase() : 'CC',
-      score: scoreImageCandidate(u, w, h, 26, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(u, w, h, 26, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -300,7 +358,6 @@ async function searchNasaImages(
   const json = (await r.json()) as any;
   const items = Array.isArray(json?.collection?.items) ? json.collection.items : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items) {
     const data = item?.data?.[0] ?? {};
     const links: any[] = Array.isArray(item?.links) ? item.links : [];
@@ -317,8 +374,8 @@ async function searchNasaImages(
     const fullUrl = rawUrl.replace(/~thumb\.(jpe?g|png)$/i, '~medium.$1');
     const w = Number(altLink?.width || thumbLink?.width || 0);
     const h = Number(altLink?.height || thumbLink?.height || 0);
-    const matches = countQueryMatches(`${title} ${data?.description || ''} ${fullUrl}`, q);
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${data?.description || ''} ${fullUrl}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: fullUrl,
       thumbUrl: String(thumbLink?.href || fullUrl),
@@ -329,7 +386,7 @@ async function searchNasaImages(
       height: h,
       author: data?.center ? `NASA ${data.center}` : 'NASA',
       license: 'Public Domain (NASA)',
-      score: scoreImageCandidate(fullUrl, w, h, 24, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(fullUrl, w, h, 24, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -348,7 +405,6 @@ async function searchArticImages(
   const iiif = String(json?.config?.iiif_url || 'https://www.artic.edu/iiif/2').replace(/\/+$/, '');
   const items = Array.isArray(json?.data) ? json.data : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items) {
     if (!item?.image_id) continue;
     const fullUrl = `${iiif}/${item.image_id}/full/1200,/0/default.jpg`;
@@ -356,8 +412,8 @@ async function searchArticImages(
     const title = String(item?.title || q);
     const author = item?.artist_display ? String(item.artist_display).split('\n')[0] : undefined;
     if (isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
-    const matches = countQueryMatches(`${title} ${author || ''}`, q);
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${author || ''}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: fullUrl,
       thumbUrl,
@@ -368,7 +424,7 @@ async function searchArticImages(
       height: 900,
       author,
       license: 'CC0 Public Domain',
-      score: scoreImageCandidate(fullUrl, 1200, 900, 21, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(fullUrl, 1200, 900, 21, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -386,7 +442,6 @@ async function searchClevelandImages(
   const json = (await r.json()) as any;
   const items = Array.isArray(json?.data) ? json.data : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items) {
     const web = item?.images?.web;
     const print = item?.images?.print;
@@ -396,8 +451,8 @@ async function searchClevelandImages(
     if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
     const w = Number(web?.width || print?.width || 0);
     const h = Number(web?.height || print?.height || 0);
-    const matches = countQueryMatches(`${title} ${author || ''}`, q);
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${author || ''}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: fullUrl,
       thumbUrl: String(web?.url || fullUrl),
@@ -408,7 +463,7 @@ async function searchClevelandImages(
       height: h,
       author,
       license: String(item?.share_license_status || 'CC0'),
-      score: scoreImageCandidate(fullUrl, w, h, 21, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(fullUrl, w, h, 21, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -426,7 +481,6 @@ async function searchVamImages(
   const json = (await r.json()) as any;
   const records = Array.isArray(json?.records) ? json.records : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const rec of records) {
     const base = String(rec?._images?._iiif_image_base_url || '').replace(/\/+$/, '');
     const thumb = String(rec?._images?._primary_thumbnail || '');
@@ -434,8 +488,8 @@ async function searchVamImages(
     const title = String(rec?._primaryTitle || rec?.objectType || q);
     const author = rec?._primaryMaker?.name ? String(rec._primaryMaker.name) : undefined;
     if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
-    const matches = countQueryMatches(`${title} ${author || ''}`, q);
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${author || ''}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: fullUrl,
       thumbUrl: thumb || fullUrl,
@@ -446,7 +500,7 @@ async function searchVamImages(
       height: 1200,
       author,
       license: 'V&A Open Access',
-      score: scoreImageCandidate(fullUrl, 1200, 1200, 20, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(fullUrl, 1200, 1200, 20, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -465,7 +519,6 @@ async function searchInternetArchiveImages(
   const json = (await r.json()) as any;
   const docs = Array.isArray(json?.response?.docs) ? json.response.docs : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const doc of docs) {
     const id = String(doc?.identifier || '').trim();
     if (!id) continue;
@@ -473,8 +526,8 @@ async function searchInternetArchiveImages(
     const title = Array.isArray(doc?.title) ? String(doc.title[0] || id) : String(doc?.title || id);
     const author = Array.isArray(doc?.creator) ? String(doc.creator[0]) : doc?.creator ? String(doc.creator) : undefined;
     if (isUnsafeOrNsfwImage(imgUrl, title, `${id} ${author || ''}`)) continue;
-    const matches = countQueryMatches(`${title} ${id}`, q);
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${id}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: imgUrl,
       thumbUrl: imgUrl,
@@ -485,7 +538,7 @@ async function searchInternetArchiveImages(
       height: 600,
       author,
       license: 'Archive.org',
-      score: scoreImageCandidate(imgUrl, 800, 600, 18, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(imgUrl, 800, 600, 18, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -503,7 +556,6 @@ async function searchINaturalistImages(
   const json = (await r.json()) as any;
   const results = Array.isArray(json?.results) ? json.results : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const obs of results) {
     const photo = obs?.photos?.[0];
     const sqUrl = String(photo?.url || '');
@@ -516,8 +568,8 @@ async function searchINaturalistImages(
     if (isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title)) continue;
     const w = Number(photo?.original_dimensions?.width || 1024);
     const h = Number(photo?.original_dimensions?.height || 768);
-    const matches = countQueryMatches(`${title} ${obs?.place_guess || ''}`, q);
-    if (qTokenCount >= 2 && matches === 0) continue;
+    const rel = evaluateQueryMatch(`${title} ${obs?.place_guess || ''}`, q);
+    if (!rel.isRelevant) continue;
     out.push({
       url: fullUrl,
       thumbUrl,
@@ -528,7 +580,7 @@ async function searchINaturalistImages(
       height: h,
       author: obs?.user?.name || obs?.user?.login || undefined,
       license: photo?.license_code ? String(photo.license_code).toUpperCase() : 'CC',
-      score: scoreImageCandidate(fullUrl, w, h, 20, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(fullUrl, w, h, 20, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   }
   return out;
@@ -544,12 +596,12 @@ async function searchWallhavenImages(
   const json = (await r.json()) as any;
   const items = Array.isArray(json?.data) ? json.data : [];
   const out: FreeImageCandidate[] = [];
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   for (const item of items.slice(0, 12)) {
     if (item?.purity && item.purity !== 'sfw') continue;
     const fullUrl = String(item?.path || '');
-    const title = `${q} (${item?.resolution || 'HD'})`;
-    if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, String(item?.category || ''))) continue;
+    const category = item?.category ? String(item.category) : 'general';
+    const title = `Wallpaper (${category} · ${item?.resolution || 'HD'})`;
+    if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, category)) continue;
     const w = Number(item?.dimension_x || 0);
     const h = Number(item?.dimension_y || 0);
     const thumbUrl = String(item?.thumbs?.large || item?.thumbs?.original || fullUrl);
@@ -562,7 +614,7 @@ async function searchWallhavenImages(
       width: w,
       height: h,
       license: 'Wallhaven',
-      score: scoreImageCandidate(fullUrl, w, h, 20, aspectRatio, qTokenCount > 0 ? 1 : 0, qTokenCount),
+      score: scoreImageCandidate(fullUrl, w, h, 10, aspectRatio, 0, 0),
     });
   }
   return out;
@@ -594,17 +646,20 @@ async function searchPexelsImages(
         if (!fullUrl) return null;
         const w = Number(p?.width || 0);
         const h = Number(p?.height || 0);
+        const alt = String(p?.alt || '');
+        const rel = evaluateQueryMatch(`${alt} ${String(p?.url || '')}`, q);
+        if (alt && !rel.isRelevant) return null;
         return {
           url: fullUrl,
           thumbUrl,
-          title: String(p?.alt || q),
+          title: alt || q,
           source: 'pexels' as const,
           sourceLabel: 'Pexels',
           width: w,
           height: h,
           author: p?.photographer ? String(p.photographer) : undefined,
           license: 'Pexels Free',
-          score: scoreImageCandidate(fullUrl, w, h, 36, aspectRatio),
+          score: scoreImageCandidate(fullUrl, w, h, 34, aspectRatio, rel.totalMatches, rel.tokenCount),
         };
       })
       .filter(Boolean) as FreeImageCandidate[];
@@ -637,17 +692,21 @@ async function searchUnsplashImages(
         if (!fullUrl) return null;
         const w = Number(p?.width || 0);
         const h = Number(p?.height || 0);
+        const desc = String(p?.alt_description || p?.description || '');
+        const tagsStr = Array.isArray(p?.tags) ? p.tags.map((t: any) => String(t?.title || '')).join(' ') : '';
+        const rel = evaluateQueryMatch(`${desc} ${tagsStr}`, q);
+        if ((desc || tagsStr) && !rel.isRelevant) return null;
         return {
           url: fullUrl,
           thumbUrl,
-          title: String(p?.alt_description || p?.description || q),
+          title: desc || q,
           source: 'unsplash' as const,
           sourceLabel: 'Unsplash',
           width: w,
           height: h,
           author: p?.user?.name ? String(p.user.name) : undefined,
           license: 'Unsplash License',
-          score: scoreImageCandidate(fullUrl, w, h, 36, aspectRatio),
+          score: scoreImageCandidate(fullUrl, w, h, 34, aspectRatio, rel.totalMatches, rel.tokenCount),
         };
       })
       .filter(Boolean) as FreeImageCandidate[];
@@ -679,17 +738,20 @@ async function searchPixabayImages(
         if (!fullUrl) return null;
         const w = Number(p?.imageWidth || p?.webformatWidth || 0);
         const h = Number(p?.imageHeight || p?.webformatHeight || 0);
+        const tags = String(p?.tags || '');
+        const rel = evaluateQueryMatch(tags, q);
+        if (tags && !rel.isRelevant) return null;
         return {
           url: fullUrl,
           thumbUrl,
-          title: String(p?.tags || q),
+          title: tags || q,
           source: 'pixabay' as const,
           sourceLabel: 'Pixabay',
           width: w,
           height: h,
           author: p?.user ? String(p.user) : undefined,
           license: 'Pixabay Free',
-          score: scoreImageCandidate(fullUrl, w, h, 35, aspectRatio),
+          score: scoreImageCandidate(fullUrl, w, h, 33, aspectRatio, rel.totalMatches, rel.tokenCount),
         };
       })
       .filter(Boolean) as FreeImageCandidate[];
@@ -718,17 +780,20 @@ async function searchSmithsonianImages(
       const media = row?.content?.descriptiveNonRepeating?.online_media?.media;
       const first = Array.isArray(media) ? media.find((m: any) => m?.content || m?.thumbnail) : null;
       const fullUrl = String(first?.content || first?.thumbnail || '');
-      if (!fullUrl || isBadImageUrl(fullUrl, q)) continue;
+      const title = String(row?.title || q);
+      if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title)) continue;
+      const rel = evaluateQueryMatch(`${title} ${fullUrl}`, q);
+      if (!rel.isRelevant) continue;
       out.push({
         url: fullUrl,
         thumbUrl: String(first?.thumbnail || fullUrl),
-        title: String(row?.title || q),
+        title,
         source: 'smithsonian',
         sourceLabel: 'Smithsonian',
         width: 1000,
         height: 800,
         license: 'Smithsonian CC0',
-        score: scoreImageCandidate(fullUrl, 1000, 800, 25, aspectRatio),
+        score: scoreImageCandidate(fullUrl, 1000, 800, 25, aspectRatio, rel.totalMatches, rel.tokenCount),
       });
     }
     return out;
@@ -755,20 +820,24 @@ async function searchHarvardImages(
     const out: FreeImageCandidate[] = [];
     for (const rec of records) {
       const fullUrl = String(rec?.primaryimageurl || rec?.images?.[0]?.baseimageurl || '');
-      if (!fullUrl || isBadImageUrl(fullUrl, q)) continue;
+      const title = String(rec?.title || q);
+      const author = rec?.people?.[0]?.name ? String(rec.people[0].name) : undefined;
+      if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
       const w = Number(rec?.images?.[0]?.width || 1000);
       const h = Number(rec?.images?.[0]?.height || 800);
+      const rel = evaluateQueryMatch(`${title} ${author || ''}`, q);
+      if (!rel.isRelevant) continue;
       out.push({
         url: fullUrl,
         thumbUrl: fullUrl,
-        title: String(rec?.title || q),
+        title,
         source: 'harvard',
         sourceLabel: 'Harvard Art',
         width: w,
         height: h,
-        author: rec?.people?.[0]?.name ? String(rec.people[0].name) : undefined,
+        author,
         license: 'Harvard Open Access',
-        score: scoreImageCandidate(fullUrl, w, h, 24, aspectRatio),
+        score: scoreImageCandidate(fullUrl, w, h, 24, aspectRatio, rel.totalMatches, rel.tokenCount),
       });
     }
     return out;
@@ -796,18 +865,23 @@ async function searchEuropeanaImages(
     for (const item of items) {
       const fullUrl = String(item?.edmIsShownBy?.[0] || item?.edmPreview?.[0] || '');
       const thumbUrl = String(item?.edmPreview?.[0] || fullUrl);
-      if (!fullUrl || isBadImageUrl(fullUrl, q)) continue;
+      const title = String(item?.title?.[0] || q);
+      const desc = item?.dcDescription?.[0] ? String(item.dcDescription[0]) : '';
+      const author = item?.dcCreator?.[0] ? String(item.dcCreator[0]) : undefined;
+      if (!fullUrl || isBadImageUrl(fullUrl, q) || isUnsafeOrNsfwImage(fullUrl, title, author)) continue;
+      const rel = evaluateQueryMatch(`${title} ${desc} ${author || ''}`, q);
+      if (!rel.isRelevant) continue;
       out.push({
         url: fullUrl,
         thumbUrl,
-        title: String(item?.title?.[0] || q),
+        title,
         source: 'europeana',
         sourceLabel: 'Europeana',
         width: 900,
         height: 700,
-        author: item?.dcCreator?.[0] ? String(item.dcCreator[0]) : undefined,
+        author,
         license: item?.rights?.[0] ? String(item.rights[0]) : 'Europeana',
-        score: scoreImageCandidate(fullUrl, 900, 700, 23, aspectRatio),
+        score: scoreImageCandidate(fullUrl, 900, 700, 23, aspectRatio, rel.totalMatches, rel.tokenCount),
       });
     }
     return out;
@@ -821,7 +895,6 @@ async function searchNewsPhotoCandidates(
 ): Promise<FreeImageCandidate[]> {
   const sourceId: Exclude<FreeImageProviderId, 'auto'> =
     region === 'id' ? 'news-id' : region === 'global' ? 'news-global' : 'news-auto';
-  const qTokenCount = cleanTokenList(q).filter((t) => t.length >= 3).length;
   const articles = await searchNewsArticles({
     query: q,
     region,
@@ -837,8 +910,8 @@ async function searchNewsPhotoCandidates(
     const clean = String(imgUrl || '').trim();
     if (!clean || seen.has(clean)) return;
     if (isBadImageUrl(clean, q) || isUnsafeOrNsfwImage(clean, artTitle, artSummary)) return;
-    const matches = countQueryMatches(`${artTitle} ${artSummary || ''} ${clean}`, q);
-    if (qTokenCount >= 2 && matches === 0) return;
+    const rel = evaluateQueryMatch(`${artTitle} ${artSummary || ''} ${clean}`, q);
+    if (!rel.isRelevant) return;
     seen.add(clean);
     out.push({
       url: clean,
@@ -849,7 +922,7 @@ async function searchNewsPhotoCandidates(
       width: 1200,
       height: 675,
       license: `Berita (${srcLabel})`,
-      score: scoreImageCandidate(clean, 1200, 675, 34, aspectRatio, matches, qTokenCount),
+      score: scoreImageCandidate(clean, 1200, 675, 34, aspectRatio, rel.totalMatches, rel.tokenCount),
     });
   };
 
@@ -863,7 +936,7 @@ async function searchNewsPhotoCandidates(
   // Jika artikel cocok ditemukan namun foto artikel masih < 4, ekstrak galeri foto dari 3 artikel teratas
   if (out.length < 4 && articles.length > 0) {
     const topRelevant = articles
-      .filter((a) => countQueryMatches(`${a.title} ${a.summary || ''}`, q) > 0 || qTokenCount <= 1)
+      .filter((a) => evaluateQueryMatch(`${a.title} ${a.summary || ''}`, q).isRelevant)
       .slice(0, 3);
     const extractedLists = await Promise.allSettled(
       topRelevant.map(async (art) => ({
@@ -1199,7 +1272,6 @@ export async function searchFreeImages(params: {
           'cleveland',
           'vam',
           'inaturalist',
-          'wallhaven',
         ]
       : [provider];
 
@@ -1219,15 +1291,22 @@ export async function searchFreeImages(params: {
         }
       }
     }
-    const relevantCount = Array.from(collected.values()).filter((c) => c.score >= 25).length;
-    if (provider === 'auto' ? relevantCount >= 6 || collected.size >= 10 : relevantCount >= 4 || collected.size >= 6) {
+    const relevantCount = Array.from(collected.values()).filter((c) => c.score >= 48).length;
+    if (provider === 'auto' ? relevantCount >= 6 : relevantCount >= 4) {
       break;
     }
   }
 
+  const isConciseUserQuery = Boolean(rawExact && rawExact.split(/\s+/).length <= 5);
   const maxLimit = Math.max(1, Math.min(36, params.limit ?? 20));
   return Array.from(collected.values())
-    .filter((c) => !isUnsafeOrNsfwImage(c.url, c.title, c.author))
+    .filter((c) => {
+      if (isUnsafeOrNsfwImage(c.url, c.title, c.author)) return false;
+      if (isConciseUserQuery && c.title !== rawExact) {
+        return evaluateQueryMatch(`${c.title} ${c.url}`, rawExact).isRelevant;
+      }
+      return true;
+    })
     .sort((a, b) => b.score - a.score)
     .slice(0, maxLimit);
 }

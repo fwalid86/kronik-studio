@@ -7,6 +7,7 @@ import type {
   NarrationStyleId,
   NewsKronikMode,
   NewsStoryboardSource,
+  NewsTrendRadar,
 } from '../src/shared/comicTypes.ts';
 import { getNarrationStyle } from '../src/shared/narrationStyles.ts';
 import { getProjectMediaDir } from './storage.ts';
@@ -1750,6 +1751,8 @@ export async function generateStoryboardFromTopic(params: {
   aspectRatio?: AspectRatioMode;
   newsSources?: NewsStoryboardSource[];
   newsMode?: NewsKronikMode;
+  newsTrendRadar?: NewsTrendRadar;
+  newsIncludeTrendCard?: boolean;
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;
@@ -1809,6 +1812,34 @@ export async function generateStoryboardFromTopic(params: {
           ? `- MODE RANGKUMAN BERITA HARIAN: Sajikan ringkasan berita harian bergaya news anchor yang padat, objektif, dan cepat; tiap adegan membahas satu perkembangan utama lengkap dengan badge media sumber dan angka kunci di textOverlays.`
           : `- Jika terdapat lebih dari 1 sumber berita, gabungkan secara kronologis atau bandingkan sudut pandangnya dengan menyebut nama media secara natural (mis. "Dilaporkan oleh ${selectedNews[0]?.sourceLabel || 'media'}...").`;
 
+  const radarSummaryBlock = (() => {
+    const radar = params.newsTrendRadar;
+    if (!radar || radar.totalArticles === 0 || params.newsIncludeTrendCard === false) return '';
+    const outletsText = radar.topOutlets
+      .slice(0, 5)
+      .map((o) => `${o.label}: ${o.count} artikel (${o.sharePct}%)`)
+      .join(', ');
+    const keywordsText = radar.topKeywords
+      .slice(0, 6)
+      .map((k) => `${k.word} (${k.count}×)`)
+      .join(', ');
+    const timelineText = radar.timelineBuckets
+      .slice(-7)
+      .map((t) => `${t.date}: ${t.count}`)
+      .join(' | ');
+    const sent = radar.sentimentCounts;
+    const spanText =
+      radar.dateSpan.earliest && radar.dateSpan.latest
+        ? `${radar.dateSpan.earliest} s/d ${radar.dateSpan.latest}`
+        : 'terkini';
+    return `\nRADAR TREN & STATISTIK LIPUTAN MEDIA (${radar.totalArticles} ARTIKEL DARI ${radar.uniqueOutlets} MEDIA · PERIODE ${spanText}):
+- Media Teraktif: ${outletsText || '-'}
+- Kata Kunci Dominan: ${keywordsText || '-'}
+- Sebaran Kronologi: ${timelineText || '-'}
+- Nada Liputan: ${sent.positive} positif · ${sent.neutral} netral · ${sent.negative} kritis/peringatan
+WAJIB: Buat minimal 1 kartu data/radar tren pada adegan pembuka atau adegan analisis menggunakan textOverlays (fontFamily: "mono", kicker: "RADAR MEDIA", teks ringkas bermuatan angka nyata dari statistik di atas seperti jumlah media, rentang tanggal, atau topik dominan) serta bila cocok sertakan visualType "data_infographic" pada salah satu shot!`;
+  })();
+
   const newsDossierBlock =
     selectedNews.length > 0
       ? `\nSUMBER BERITA NYATA TERVERIFIKASI (${selectedNews.length} ARTIKEL — WAJIB DIJADIKAN DASAR FAKTA & KRONOLOGI):
@@ -1822,7 +1853,7 @@ Judul: ${art.title}
 Isi Berita:
 ${body}`;
   })
-  .join('\n\n')}
+  .join('\n\n')}${radarSummaryBlock}
 
 ATURAN KHUSUS KRONIK BERBASIS BERITA:
 - Susun naskah berdasar fakta, angka, tanggal, lokasi, nama tokoh, dan kutipan langsung dari SUMBER BERITA di atas (JANGAN mengarang data di luar sumber).

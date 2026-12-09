@@ -495,7 +495,7 @@ export default function App() {
     sceneId: string;
     layerId?: string;
     shotId?: string;
-    defaultTab: 'search' | 'news' | 'generate';
+    defaultTab: 'search' | 'news' | 'generate' | 'evidence';
     pickerMode?: 'visual' | 'news-kronik';
     initialQuery?: string;
     initialPrompt?: string;
@@ -7347,6 +7347,7 @@ export default function App() {
           newsDateFrom: config.newsDateFrom,
           newsDateTo: config.newsDateTo,
           newsMode: config.newsMode,
+          newsIncludeTrendCard: config.newsIncludeTrendCard,
         });
       } finally {
         if (narrationTicker !== null) {
@@ -12750,6 +12751,7 @@ export default function App() {
             onClose={() => setVisualSearchGenModal(null)}
             projectId={activeProject.id}
             sceneId={modalScene.id}
+            shotId={visualSearchGenModal.shotId}
             sceneTitle={modalScene.title}
             narrationText={modalScene.narrationText}
             stylePrompt={activeProject.comicStylePrompt}

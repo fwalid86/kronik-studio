@@ -11,6 +11,7 @@ import {
   CircleDashed,
   Copy,
   FileAudio,
+  FileSearch,
   FileText,
   Film,
   FolderOpen,
@@ -27,6 +28,7 @@ import {
   RefreshCw,
   Scissors,
   Search,
+  ShieldCheck,
   Sparkles,
   Subtitles,
   Trash2,
@@ -64,6 +66,17 @@ import {
   splitSubtitleCueInHalf,
   type SubtitleCueItem,
 } from '../../utils/subtitleWorkspaceHelpers';
+import type {
+  ProjectVisualResearchStore,
+  VisualGapRecord,
+  VisualResearchJob,
+} from '../../shared/visualResearchTypes';
+import {
+  cancelVisualResearchJobOnServer,
+  fetchProjectVisualResearch,
+  pollVisualResearchJob,
+  startVisualResearchJobOnServer,
+} from '../../utils/visualResearchApi';
 
 type FilterMode =
   | 'all'
@@ -152,7 +165,7 @@ interface Props {
     sceneId: string;
     layerId?: string;
     shotId?: string;
-    defaultTab?: 'search' | 'news' | 'generate';
+    defaultTab?: 'search' | 'news' | 'generate' | 'evidence';
     initialQuery?: string;
     initialPrompt?: string;
     targetLabel?: string;
@@ -274,10 +287,153 @@ export function PrepWorkspacePane({
   const [playingAudioSceneId, setPlayingAudioSceneId] = useState<string | null>(null);
   const [brokenMediaUrls, setBrokenMediaUrls] = useState<Record<string, boolean>>({});
   const [wordsPerCueSplit, setWordsPerCueSplit] = useState<number>(6);
+  const [researchStore, setResearchStore] = useState<ProjectVisualResearchStore | null>(null);
+  const [researchJob, setResearchJob] = useState<VisualResearchJob | null>(null);
+  const [startingResearchJob, setStartingResearchJob] = useState(false);
+  const [researchError, setResearchError] = useState<string | null>(null);
+  const [showGapReport, setShowGapReport] = useState(false);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const cueStopCheckRef = useRef<number | null>(null);
 
   const summary = useMemo(() => auditProjectPrep(project), [project]);
+
+  const reloadResearchStore = async () => {
+    try {
+      const store = await fetchProjectVisualResearch(project.id);
+      setResearchStore(store);
+    } catch {
+      // Abaikan jika proyek belum punya histori riset bukti
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchProjectVisualResearch(project.id)
+      .then((store) => {
+        if (!cancelled) setResearchStore(store);
+      })
+      .catch(() => {
+        if (!cancelled) setResearchStore(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, project.scenes.length]);
+
+  useEffect(() => {
+    if (!researchJob) return;
+    if (researchJob.status !== 'queued' && researchJob.status !== 'running') return;
+    const timer = window.setInterval(() => {
+      void pollVisualResearchJob(researchJob.id)
+        .then((nextJob) => {
+          setResearchJob(nextJob);
+          if (
+            nextJob.status === 'completed' ||
+            nextJob.status === 'cancelled' ||
+            nextJob.status === 'failed'
+          ) {
+            void reloadResearchStore();
+            if (nextJob.status === 'failed' && nextJob.error) {
+              setResearchError(nextJob.error);
+            }
+          }
+        })
+        .catch(() => {
+          // Abaikan kesalahan sementara saat polling
+        });
+    }, 1200);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [researchJob?.id, researchJob?.status, project.id]);
+
+  const evidenceSummaryByScene = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        hasRun: boolean;
+        primaryCount: number;
+        supportingCount: number;
+        reviewCount: number;
+        approvedCount: number;
+        gap: VisualGapRecord | null;
+      }
+    >();
+    if (!researchStore) return map;
+    for (const sc of project.scenes) {
+      const candidates = researchStore.candidatesByScene?.[sc.id] || [];
+      const eventRec = researchStore.eventsByScene?.[sc.id];
+      const gap = researchStore.gapsByScene?.[sc.id] || null;
+      const approvals = (researchStore.approvals || []).filter(
+        (a) => a.sceneId === sc.id && a.action !== 'rejected'
+      );
+      if (!eventRec && candidates.length === 0 && !gap && approvals.length === 0) {
+        continue;
+      }
+      let primaryCount = 0;
+      let supportingCount = 0;
+      let reviewCount = 0;
+      for (const c of candidates) {
+        if (c.verification.verificationStatus === 'VERIFIED_PRIMARY') primaryCount += 1;
+        else if (c.verification.verificationStatus === 'VERIFIED_SUPPORTING') supportingCount += 1;
+        else if (c.verification.verificationStatus === 'UNVERIFIED_NEEDS_REVIEW') reviewCount += 1;
+      }
+      map.set(sc.id, {
+        hasRun: true,
+        primaryCount,
+        supportingCount,
+        reviewCount,
+        approvedCount: approvals.length,
+        gap,
+      });
+    }
+    return map;
+  }, [researchStore, project.scenes]);
+
+  const projectGapList = useMemo(() => {
+    if (!researchStore) return [];
+    const list: Array<{ sceneIndex: number; gap: VisualGapRecord }> = [];
+    project.scenes.forEach((sc, idx) => {
+      const gap = researchStore.gapsByScene?.[sc.id];
+      if (gap) list.push({ sceneIndex: idx, gap });
+    });
+    return list;
+  }, [researchStore, project.scenes]);
+
+  const researchJobActive =
+    researchJob?.status === 'queued' || researchJob?.status === 'running';
+
+  const handleStartProjectResearch = async () => {
+    if (startingResearchJob || researchJobActive) return;
+    setStartingResearchJob(true);
+    setResearchError(null);
+    try {
+      const job = await startVisualResearchJobOnServer({
+        projectId: project.id,
+        project,
+        autoVisionTopK: 3,
+      });
+      setResearchJob(job);
+    } catch (err) {
+      setResearchError(
+        err instanceof Error ? err.message : 'Gagal memulai riset bukti proyek.'
+      );
+    } finally {
+      setStartingResearchJob(false);
+    }
+  };
+
+  const handleCancelProjectResearch = async () => {
+    if (!researchJob) return;
+    try {
+      const updated = await cancelVisualResearchJobOnServer(researchJob.id);
+      setResearchJob(updated);
+      void reloadResearchStore();
+    } catch (err) {
+      setResearchError(
+        err instanceof Error ? err.message : 'Gagal membatalkan riset bukti.'
+      );
+    }
+  };
 
   const clearCueStopCheck = () => {
     if (cueStopCheckRef.current !== null) {
@@ -879,30 +1035,184 @@ export function PrepWorkspacePane({
               <span>Rapikan Subtitle</span>
             </button>
 
-            {onOpenVisualSearchGen && selectedScene && (
+            <button
+              type="button"
+              disabled={isBusy || startingResearchJob || researchJobActive || project.scenes.length === 0}
+              onClick={() => void handleStartProjectResearch()}
+              title="Jalankan riset bukti visual berbasis arsip & berita faktual untuk seluruh adegan proyek"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-950/35 px-3 text-xs font-medium text-emerald-200 transition-colors hover:bg-emerald-900/45 disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              {startingResearchJob || researchJobActive ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-300" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
+              )}
+              <span>
+                {researchJobActive ? 'Riset Bukti Berjalan...' : 'Riset Bukti Proyek'}
+              </span>
+            </button>
+
+            {projectGapList.length > 0 && (
               <button
                 type="button"
-                onClick={() =>
-                  onOpenVisualSearchGen({
-                    sceneId: selectedScene.id,
-                    defaultTab: 'news',
-                    initialQuery: selectedScene.title,
-                    initialPrompt: selectedScene.narrationText,
-                    targetLabel: 'Visual & Berita Adegan',
-                  })
-                }
-                title="Cari berita terkini Indonesia & dunia beserta foto-fotonya"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-950/35 px-3 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-900/45 whitespace-nowrap shrink-0"
+                onClick={() => setShowGapReport((v) => !v)}
+                title="Lihat daftar adegan yang belum memiliki foto dokumenter utama terverifikasi"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  showGapReport
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                    : 'border-amber-500/40 bg-amber-950/30 text-amber-300 hover:bg-amber-900/40'
+                }`}
               >
-                <Newspaper className="h-3.5 w-3.5 text-indigo-300" />
-                <span>Berita &amp; Foto</span>
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Gap Bukti ({projectGapList.length})</span>
               </button>
+            )}
+
+            {onOpenVisualSearchGen && selectedScene && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenVisualSearchGen({
+                      sceneId: selectedScene.id,
+                      defaultTab: 'evidence',
+                      initialQuery: selectedScene.title,
+                      initialPrompt: selectedScene.narrationText,
+                      targetLabel: 'Riset Bukti Adegan',
+                    })
+                  }
+                  title="Buka Visual Evidence Browser untuk memeriksa bukti sejarah/berita & lisensi foto"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-950/35 px-3 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-900/45 whitespace-nowrap shrink-0"
+                >
+                  <FileSearch className="h-3.5 w-3.5 text-indigo-300" />
+                  <span>Riset Bukti</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenVisualSearchGen({
+                      sceneId: selectedScene.id,
+                      defaultTab: 'news',
+                      initialQuery: selectedScene.title,
+                      initialPrompt: selectedScene.narrationText,
+                      targetLabel: 'Visual & Berita Adegan',
+                    })
+                  }
+                  title="Cari berita terkini Indonesia & dunia beserta foto-fotonya"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#181C27] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap shrink-0"
+                >
+                  <Newspaper className="h-3.5 w-3.5 text-indigo-300" />
+                  <span>Berita &amp; Foto</span>
+                </button>
+              </>
             )}
           </div>
         </div>
 
-        {(busyMessage || errorMessage) && (
+        {(busyMessage || errorMessage || researchJobActive || researchError || (showGapReport && projectGapList.length > 0)) && (
           <div className="mt-2.5 space-y-1.5">
+            {researchJobActive && researchJob && (
+              <div className="rounded-md border border-emerald-500/40 bg-emerald-950/25 px-3 py-2 text-xs text-emerald-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-300" />
+                    <span className="truncate">
+                      Riset Bukti ({researchJob.completedScenes}/{researchJob.totalScenes} adegan):{' '}
+                      {researchJob.currentSceneTitle || researchJob.message}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="font-mono text-[11px] text-emerald-300 tabular-nums">
+                      {Math.round(researchJob.progress)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelProjectResearch()}
+                      className="rounded border border-rose-500/40 bg-rose-950/40 px-2 py-0.5 text-[11px] font-medium text-rose-200 hover:bg-rose-900/50"
+                    >
+                      Batalkan
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-emerald-950/80">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all duration-150"
+                    style={{ width: `${Math.max(4, Math.min(100, researchJob.progress))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {researchError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 text-xs text-rose-200"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>{researchError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResearchError(null)}
+                  className="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium text-rose-200 hover:bg-rose-900/50"
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
+            {showGapReport && projectGapList.length > 0 && (
+              <div className="rounded-md border border-amber-500/35 bg-amber-950/20 p-3 text-xs text-amber-100">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-amber-200">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Laporan Visual Gap — Adegan Tanpa Foto Utama Terverifikasi ({projectGapList.length})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowGapReport(false)}
+                    className="text-[11px] text-amber-300 hover:text-white"
+                  >
+                    Tutup
+                  </button>
+                </div>
+                <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                  {projectGapList.map(({ sceneIndex, gap }) => (
+                    <div
+                      key={gap.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/20 bg-[#0D1017] px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-slate-200">
+                          Adegan {String(sceneIndex + 1).padStart(2, '0')}: {gap.sceneTitle}
+                          <span className="ml-2 font-mono text-[10px] text-amber-300">
+                            [{gap.gapType}]
+                          </span>
+                        </p>
+                        <p className="truncate text-[11px] text-slate-400">{gap.reason}</p>
+                      </div>
+                      {onOpenVisualSearchGen && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectScene(sceneIndex);
+                            onOpenVisualSearchGen({
+                              sceneId: gap.sceneId,
+                              defaultTab: 'evidence',
+                              initialQuery: gap.recommendedQueries[0] || gap.sceneTitle,
+                              targetLabel: `Riset Bukti · Adegan ${sceneIndex + 1}`,
+                            });
+                          }}
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-indigo-500/40 bg-indigo-950/40 px-2.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-900/50"
+                        >
+                          <FileSearch className="h-3 w-3" />
+                          <span>Periksa Bukti</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {busyMessage && (
               <div className="rounded-md border border-[#6366F1]/40 bg-[#6366F1]/10 px-3 py-2 text-xs text-indigo-200">
                 <div className="flex items-center justify-between gap-2">
@@ -1109,6 +1419,27 @@ export function PrepWorkspacePane({
                         <MiniCheckItem status={audit.narration.status} shortLabel="Narasi" />
                         <MiniCheckItem status={audit.voiceover.status} shortLabel="VO" />
                         <MiniCheckItem status={audit.subtitle.status} shortLabel="Sub" />
+                        {(() => {
+                          const ev = evidenceSummaryByScene.get(scene.id);
+                          if (!ev || !ev.hasRun) return null;
+                          if (ev.primaryCount > 0 || ev.approvedCount > 0) {
+                            return (
+                              <MiniCheckItem
+                                status="ready"
+                                shortLabel={`Bukti (${ev.primaryCount > 0 ? `${ev.primaryCount}P` : `${ev.approvedCount}✓`})`}
+                              />
+                            );
+                          }
+                          if (ev.supportingCount > 0 || ev.reviewCount > 0) {
+                            return (
+                              <MiniCheckItem
+                                status="warning"
+                                shortLabel={`Pendukung (${ev.supportingCount + ev.reviewCount})`}
+                              />
+                            );
+                          }
+                          return <MiniCheckItem status="warning" shortLabel="Gap Bukti" />;
+                        })()}
                       </div>
                     </button>
                   );
@@ -1596,30 +1927,56 @@ export function PrepWorkspacePane({
                                 </button>
 
                                 {onOpenVisualSearchGen && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onOpenVisualSearchGen({
-                                        sceneId: selectedScene.id,
-                                        layerId: targetLayerId,
-                                        shotId: shotItem.shot.id,
-                                        defaultTab: 'search',
-                                        initialQuery:
-                                          shotItem.shot.searchKeywords ||
-                                          shotItem.shot.visualDescription ||
-                                          selectedScene.title,
-                                        initialPrompt:
-                                          shotItem.shot.visualDescription ||
-                                          shotItem.shot.narration ||
-                                          selectedScene.narrationText,
-                                        targetLabel: `Shot ${shotItem.shot.label}`,
-                                      })
-                                    }
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-950/30 px-3 text-xs font-medium text-indigo-200 hover:bg-indigo-900/40 whitespace-nowrap shrink-0"
-                                  >
-                                    <Search className="h-3.5 w-3.5" />
-                                    <span>Jelajah / Pilih</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenVisualSearchGen({
+                                          sceneId: selectedScene.id,
+                                          layerId: targetLayerId,
+                                          shotId: shotItem.shot.id,
+                                          defaultTab: 'evidence',
+                                          initialQuery:
+                                            shotItem.shot.searchKeywords ||
+                                            shotItem.shot.visualDescription ||
+                                            selectedScene.title,
+                                          initialPrompt:
+                                            shotItem.shot.visualDescription ||
+                                            shotItem.shot.narration ||
+                                            selectedScene.narrationText,
+                                          targetLabel: `Riset Bukti · Shot ${shotItem.shot.label}`,
+                                        })
+                                      }
+                                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-950/30 px-3 text-xs font-medium text-emerald-200 hover:bg-emerald-900/40 whitespace-nowrap shrink-0"
+                                    >
+                                      <FileSearch className="h-3.5 w-3.5" />
+                                      <span>Riset Bukti</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenVisualSearchGen({
+                                          sceneId: selectedScene.id,
+                                          layerId: targetLayerId,
+                                          shotId: shotItem.shot.id,
+                                          defaultTab: 'search',
+                                          initialQuery:
+                                            shotItem.shot.searchKeywords ||
+                                            shotItem.shot.visualDescription ||
+                                            selectedScene.title,
+                                          initialPrompt:
+                                            shotItem.shot.visualDescription ||
+                                            shotItem.shot.narration ||
+                                            selectedScene.narrationText,
+                                          targetLabel: `Shot ${shotItem.shot.label}`,
+                                        })
+                                      }
+                                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-950/30 px-3 text-xs font-medium text-indigo-200 hover:bg-indigo-900/40 whitespace-nowrap shrink-0"
+                                    >
+                                      <Search className="h-3.5 w-3.5" />
+                                      <span>Jelajah / Pilih</span>
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -1721,6 +2078,22 @@ export function PrepWorkspacePane({
                           </button>
                           {onOpenVisualSearchGen && (
                             <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenVisualSearchGen({
+                                    sceneId: selectedScene.id,
+                                    defaultTab: 'evidence',
+                                    initialQuery: selectedScene.title,
+                                    initialPrompt: selectedScene.narrationText,
+                                    targetLabel: 'Riset Bukti Adegan',
+                                  })
+                                }
+                                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-950/30 px-3 text-xs font-medium text-emerald-200 hover:bg-emerald-900/40 whitespace-nowrap shrink-0"
+                              >
+                                <FileSearch className="h-3.5 w-3.5" />
+                                <span>Riset Bukti</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>

@@ -506,6 +506,11 @@ export type NewsProviderId =
   | 'suara'
   | 'merdeka'
   | 'mediaindonesia'
+  | 'rri'
+  | 'tvri'
+  | 'beritasatu'
+  | 'idntimes'
+  | 'jakartapost'
   | 'voi'
   | 'alinea'
   | 'mojok'
@@ -549,6 +554,72 @@ export interface NewsArticleItem {
   publishedAt: string | null;
   category?: string;
   author?: string | null;
+  /** ID klaster peristiwa yang sama lintas media (hasil deduplikasi peristiwa). */
+  clusterId?: string;
+  /** Jumlah media berbeda yang melaporkan peristiwa yang sama dalam klaster ini. */
+  clusterSize?: number;
+  /** Daftar media yang melaporkan peristiwa yang sama. */
+  clusterOutlets?: string[];
+}
+
+export interface NewsProviderHealthItem {
+  id: Exclude<NewsProviderId, 'auto'>;
+  label: string;
+  region: 'auto' | 'id' | 'global';
+  status: 'ok' | 'slow' | 'empty' | 'error' | 'unconfigured';
+  latencyMs: number;
+  sampleCount: number;
+  error?: string;
+  checkedAt: string;
+}
+
+export interface NewsProviderHealthReport {
+  checkedAt: string;
+  totalChecked: number;
+  healthyCount: number;
+  slowCount: number;
+  emptyCount: number;
+  errorCount: number;
+  items: NewsProviderHealthItem[];
+}
+
+export interface NewsEventCluster {
+  id: string;
+  title: string;
+  dateYmd: string | null;
+  outlets: string[];
+  articleCount: number;
+  articleUrls: string[];
+  leadUrl: string;
+  keywords: string[];
+}
+
+export interface NewsTrendRadar {
+  totalArticles: number;
+  uniqueOutlets: number;
+  dateSpan: {
+    earliest: string | null;
+    latest: string | null;
+  };
+  topOutlets: Array<{
+    label: string;
+    count: number;
+    sharePct: number;
+  }>;
+  timelineBuckets: Array<{
+    date: string;
+    count: number;
+  }>;
+  topKeywords: Array<{
+    word: string;
+    count: number;
+  }>;
+  sentimentCounts: {
+    positive: number;
+    neutral: number;
+    negative: number;
+  };
+  eventClusters: NewsEventCluster[];
 }
 
 export interface NewsFullArticle {

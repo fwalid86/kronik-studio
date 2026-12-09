@@ -3,10 +3,14 @@ import type {
   NewsArticleItem,
   NewsCategory,
   NewsFullArticle,
+  NewsProviderHealthItem,
+  NewsProviderHealthReport,
   NewsProviderId,
   NewsRegion,
+  NewsTrendRadar,
   ProviderStatus,
 } from '../src/shared/comicTypes.ts';
+import { buildNewsTrendRadar } from '../src/shared/newsAnalytics.ts';
 import { getApiKeys, withKeyRotation } from './apiKeyPool.ts';
 import { isSafePublicHttpUrl, isUnsafeOrNsfwImage, sanitizePublicHttpUrl } from './urlSafety.ts';
 
@@ -1560,6 +1564,11 @@ const CHANNEL_ARCHIVE_DOMAINS: Partial<
   suara: { domain: 'suara.com', region: 'id', language: 'id', label: 'Suara.com' },
   merdeka: { domain: 'merdeka.com', region: 'id', language: 'id', label: 'Merdeka.com' },
   mediaindonesia: { domain: 'mediaindonesia.com', region: 'id', language: 'id', label: 'Media Indonesia' },
+  rri: { domain: 'rri.co.id', region: 'id', language: 'id', label: 'RRI.co.id' },
+  tvri: { domain: 'tvrinews.com', region: 'id', language: 'id', label: 'TVRI News' },
+  beritasatu: { domain: 'beritasatu.com', region: 'id', language: 'id', label: 'BeritaSatu' },
+  idntimes: { domain: 'idntimes.com', region: 'id', language: 'id', label: 'IDN Times' },
+  jakartapost: { domain: 'thejakartapost.com', region: 'id', language: 'en', label: 'The Jakarta Post' },
   voi: { domain: 'voi.id', region: 'id', language: 'id', label: 'VOI.id' },
   alinea: { domain: 'alinea.id', region: 'id', language: 'id', label: 'Alinea.id' },
   mojok: { domain: 'mojok.co', region: 'id', language: 'id', label: 'Mojok.co' },
@@ -2004,6 +2013,68 @@ async function runSingleNewsProvider(
       return searchSingleChannelArchive('merdeka', query, category, dateRange);
     case 'mediaindonesia':
       return searchSingleChannelArchive('mediaindonesia', query, category, dateRange);
+    case 'rri': {
+      const [rssItems, archive] = await Promise.all([
+        fetchRssSource(['https://www.rri.co.id/rss', 'https://rri.co.id/rss/berita-nasional'], {
+          source: 'rri',
+          sourceLabel: 'RRI.co.id',
+          region: 'id',
+          language: 'id',
+          category,
+        }),
+        query.trim() || dateRange?.dateFrom || dateRange?.dateTo
+          ? searchSingleChannelArchive('rri', query, category, dateRange)
+          : Promise.resolve([]),
+      ]);
+      return [...archive, ...rssItems];
+    }
+    case 'tvri': {
+      const [rssItems, archive] = await Promise.all([
+        fetchRssSource(['https://tvrinews.com/rss', 'https://www.tvrinews.com/feed'], {
+          source: 'tvri',
+          sourceLabel: 'TVRI News',
+          region: 'id',
+          language: 'id',
+          category,
+        }),
+        query.trim() || dateRange?.dateFrom || dateRange?.dateTo
+          ? searchSingleChannelArchive('tvri', query, category, dateRange)
+          : Promise.resolve([]),
+      ]);
+      return [...archive, ...rssItems];
+    }
+    case 'beritasatu': {
+      const [rssItems, archive] = await Promise.all([
+        fetchRssSource(['https://www.beritasatu.com/rss/news.xml', 'https://www.beritasatu.com/rss'], {
+          source: 'beritasatu',
+          sourceLabel: 'BeritaSatu',
+          region: 'id',
+          language: 'id',
+          category,
+        }),
+        query.trim() || dateRange?.dateFrom || dateRange?.dateTo
+          ? searchSingleChannelArchive('beritasatu', query, category, dateRange)
+          : Promise.resolve([]),
+      ]);
+      return [...archive, ...rssItems];
+    }
+    case 'idntimes': {
+      const [rssItems, archive] = await Promise.all([
+        fetchRssSource(['https://www.idntimes.com/rss'], {
+          source: 'idntimes',
+          sourceLabel: 'IDN Times',
+          region: 'id',
+          language: 'id',
+          category,
+        }),
+        query.trim() || dateRange?.dateFrom || dateRange?.dateTo
+          ? searchSingleChannelArchive('idntimes', query, category, dateRange)
+          : Promise.resolve([]),
+      ]);
+      return [...archive, ...rssItems];
+    }
+    case 'jakartapost':
+      return searchSingleChannelArchive('jakartapost', query, category, dateRange);
     case 'apnews':
       return searchSingleChannelArchive('apnews', query, category, dateRange);
     case 'cna': {
@@ -2082,7 +2153,7 @@ function cleanArticleParagraphs(rawParagraphs: string[]): string[] {
     const t = stripHtmlClean(p);
     if (t.length < 30) continue;
     if (
-      /^(baca juga|lihat juga|simak juga|simak video|iklan|advertisement|subscribe|ikuti kami|gabung whatsapp|download aplikasi|scroll to continue|halaman selanjutnya|artikel ini telah tayang)/i.test(
+      /^(baca juga|lihat juga|simak juga|simak video|iklan|advertisement|subscribe|ikuti kami|gabung whatsapp|download aplikasi|scroll to continue|halaman selanjutnya|artikel ini telah tayang|sumber:|editor:|pewarta:|reporter:|tags:|bagikan artikel|dapatkan update|copyright)/i.test(
         t
       )
     ) {
@@ -2231,7 +2302,7 @@ export async function extractFullNewsArticle(articleUrl: string): Promise<NewsFu
 
   // 4. Ekstraksi gambar isi artikel + paragraf bersih dari kontainer konten utama (selector portal berita Indonesia & global ala news-watch)
   const bodyCandidateMatch =
-    html.match(/<div\b[^>]*class=["'][^"']*(?:detail__body-text|read__content|article-content-body__item-content|detail-konten|detail-in|content-text-editor|post-content|entry-content|article-content|story-body|td-post-content|RichTextStoryBody|wysiwyg--all-content|article__body)[^"']*["'][^>]*>[\s\S]*?(?=<div\b[^>]*class=["'][^"']*(?:detail__body-tag|related|comment|footer|sidebar|baca-juga))/i) ||
+    html.match(/<div\b[^>]*class=["'][^"']*(?:detail__body-text|read__content|article-content-body__item-content|detail-konten|detail-in|detail-text|read-article|news-content|isi-berita|text-detail|content-text-editor|post-content|entry-content|entry-content-inner|article-content|article-body|story-body|td-post-content|RichTextStoryBody|wysiwyg--all-content|article__body)[^"']*["'][^>]*>[\s\S]*?(?=<div\b[^>]*class=["'][^"']*(?:detail__body-tag|related|comment|footer|sidebar|baca-juga|share|tags))/i) ||
     html.match(/<article\b[\s\S]*?<\/article>/i) ||
     html.match(/<main\b[\s\S]*?<\/main>/i);
   const contentZone = bodyCandidateMatch?.[0] || html;
@@ -2319,10 +2390,119 @@ export async function extractPhotosFromNewsArticle(articleUrl: string): Promise<
   }
 }
 
-function matchesQueryTokens(item: NewsArticleItem, tokens: string[]): boolean {
-  if (tokens.length === 0) return true;
-  const hay = `${item.title} ${item.summary} ${item.sourceLabel}`.toLowerCase();
-  return tokens.some((tok) => hay.includes(tok));
+const NEWS_QUERY_STOPWORDS = new Set([
+  'di', 'ke', 'dari', 'dan', 'atau', 'yang', 'pada', 'untuk', 'dengan', 'dalam',
+  'oleh', 'karena', 'sebagai', 'akan', 'telah', 'sudah', 'saat', 'ketika', 'atas',
+  'ini', 'itu', 'tentang', 'secara', 'antara', 'agar', 'hingga', 'sampai',
+  'the', 'and', 'or', 'for', 'from', 'with', 'in', 'on', 'at', 'of', 'to', 'by', 'as', 'is', 'are', 'was', 'were',
+]);
+
+const NEWS_GENERIC_TOKENS = new Set([
+  'indonesia', 'dunia', 'berita', 'news', 'terkini', 'terbaru', 'hari', 'tahun',
+  'gunung', 'kota', 'provinsi', 'negara', 'pemerintah', 'masyarakat', 'warga',
+]);
+
+function escapeNewsRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function newsHayMatchesToken(hay: string, tok: string): boolean {
+  if (!tok) return false;
+  if (tok.length <= 3) {
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeNewsRegex(tok)}([^\\p{L}\\p{N}]|$)`, 'iu').test(hay);
+  }
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeNewsRegex(tok)}`, 'iu').test(hay);
+}
+
+export function extractNewsQueryTokens(query: string): string[] {
+  const rawTokens = query
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((t) => t.length >= 2);
+  const meaningful = rawTokens.filter((t) => !NEWS_QUERY_STOPWORDS.has(t));
+  return Array.from(new Set(meaningful.length > 0 ? meaningful : rawTokens));
+}
+
+export function evaluateNewsQueryRelevance(
+  item: Pick<NewsArticleItem, 'title' | 'summary'>,
+  rawQuery: string,
+  tokens: string[]
+): {
+  matched: boolean;
+  totalMatched: number;
+  titleMatched: number;
+  specificMatched: number;
+  allMatched: boolean;
+  exactPhrase: boolean;
+  tier: number;
+  score: number;
+} {
+  if (tokens.length === 0) {
+    return {
+      matched: true,
+      totalMatched: 0,
+      titleMatched: 0,
+      specificMatched: 0,
+      allMatched: true,
+      exactPhrase: false,
+      tier: 0,
+      score: 0,
+    };
+  }
+  const titleLow = (item.title || '').toLowerCase();
+  const summaryLow = (item.summary || '').toLowerCase();
+  const hay = `${titleLow} ${summaryLow}`.trim();
+  const specificTokens = tokens.filter((t) => !NEWS_GENERIC_TOKENS.has(t));
+
+  let totalMatched = 0;
+  let titleMatched = 0;
+  let specificMatched = 0;
+
+  for (const tok of tokens) {
+    const inTitle = newsHayMatchesToken(titleLow, tok);
+    const inHay = inTitle || newsHayMatchesToken(summaryLow, tok);
+    if (inHay) {
+      totalMatched += 1;
+      if (!NEWS_GENERIC_TOKENS.has(tok)) specificMatched += 1;
+    }
+    if (inTitle) {
+      titleMatched += 1;
+    }
+  }
+
+  const phraseNorm = rawQuery.toLowerCase().replace(/\s+/g, ' ').trim();
+  const exactInTitle = phraseNorm.length >= 4 && titleLow.includes(phraseNorm);
+  const exactInHay = exactInTitle || (phraseNorm.length >= 4 && hay.includes(phraseNorm));
+  const allMatched = totalMatched === tokens.length;
+
+  // Reject if no meaningful tokens matched in title/summary, or if query had specific terms and none matched
+  const matched =
+    totalMatched > 0 && (specificTokens.length === 0 || specificMatched > 0);
+
+  let tier = 0;
+  if (exactInTitle) tier = 4;
+  else if (allMatched && titleMatched === tokens.length) tier = 3;
+  else if (allMatched || exactInHay) tier = 2;
+  else if (totalMatched >= Math.min(2, tokens.length)) tier = 1;
+
+  const score =
+    (exactInTitle ? 500 : exactInHay ? 280 : 0) +
+    (allMatched ? 180 : 0) +
+    titleMatched * 45 +
+    totalMatched * 20 +
+    specificMatched * 30;
+
+  return {
+    matched,
+    totalMatched,
+    titleMatched,
+    specificMatched,
+    allMatched,
+    exactPhrase: exactInHay,
+    tier,
+    score,
+  };
 }
 
 export function getNewsProviderCatalog(): NonNullable<ProviderStatus['news']> {
@@ -2622,6 +2802,56 @@ export function getNewsProviderCatalog(): NonNullable<ProviderStatus['news']> {
       configured: true,
       requiresKey: false,
       quotaLabel: 'Gratis · Tanpa Key · Foto Artikel',
+    },
+    {
+      id: 'rri',
+      label: 'RRI.co.id (Radio Republik Indonesia · Nasional & Daerah)',
+      region: 'id',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key · Media Publik',
+    },
+    {
+      id: 'tvri',
+      label: 'TVRI News (Televisi Publik Nasional & Daerah)',
+      region: 'id',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key · Media Publik',
+    },
+    {
+      id: 'beritasatu',
+      label: 'BeritaSatu (Nasional, Ekonomi & Politik Indonesia)',
+      region: 'id',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key · Foto Artikel',
+    },
+    {
+      id: 'idntimes',
+      label: 'IDN Times (Berita Terkini, Sains & Milenial Indonesia)',
+      region: 'id',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key · Foto Artikel',
+    },
+    {
+      id: 'jakartapost',
+      label: 'The Jakarta Post (Indonesia Affairs in English)',
+      region: 'id',
+      category: 'gratis',
+      free: true,
+      configured: true,
+      requiresKey: false,
+      quotaLabel: 'Gratis · Tanpa Key · Bahasa Inggris',
     },
     {
       id: 'voi',
@@ -2985,6 +3215,11 @@ export async function searchNewsArticles(params: {
       'suara',
       'merdeka',
       'mediaindonesia',
+      'rri',
+      'tvri',
+      'beritasatu',
+      'idntimes',
+      'jakartapost',
       'voi',
       'alinea',
       'mojok',
@@ -3046,43 +3281,36 @@ export async function searchNewsArticles(params: {
     }
   }
 
-  const tokens = query
-    .toLowerCase()
-    .split(/\s+/)
-    .map((t) => t.replace(/[^a-z0-9\u00C0-\u024F-]/g, ''))
-    .filter((t) => t.length >= 2);
+  const tokens = extractNewsQueryTokens(query);
 
-  // Deduplikasi berdasarkan URL / judul mirip + terapkan filter kata kunci & rentang tanggal
-  const dedup = new Map<string, NewsArticleItem>();
+  // Deduplikasi berdasarkan URL + terapkan filter kata kunci & rentang tanggal pada SEMUA sumber
+  const dedup = new Map<string, { art: NewsArticleItem; rel: ReturnType<typeof evaluateNewsQueryRelevance> }>();
   for (const art of rawArticles) {
     if (region !== 'all' && provider === 'auto' && art.region !== region) continue;
     if (hasDateRange && !isWithinDateRange(art.publishedAt, dateRange)) continue;
-    // Filter query pada RSS feed statis; API pencarian & hasil site-search arsip channel sudah relevan
-    const isFeedOnly =
-      !SITE_SEARCH_EXEMPT_ITEMS.has(art) &&
-      art.source !== 'gdelt' &&
-      art.source !== 'guardian' &&
-      art.source !== 'spaceflight' &&
-      art.source !== 'bing-news-id' &&
-      art.source !== 'bing-news-global' &&
-      art.source !== 'gnews-rss-id' &&
-      art.source !== 'gnews-rss-global' &&
-      art.source !== 'gnews-api' &&
-      art.source !== 'newsdata' &&
-      art.source !== 'thenewsapi' &&
-      art.source !== 'newsapi';
-    if (tokens.length > 0 && isFeedOnly && !matchesQueryTokens(art, tokens)) {
+
+    const rel = evaluateNewsQueryRelevance(art, query, tokens);
+    if (tokens.length > 0 && !rel.matched) {
       continue;
     }
 
     const key = art.url.split('?')[0].toLowerCase();
     const prev = dedup.get(key);
-    if (!prev || (!prev.imageUrl && art.imageUrl)) {
-      dedup.set(key, art);
+    if (!prev || (!prev.art.imageUrl && art.imageUrl) || rel.score > prev.rel.score) {
+      dedup.set(key, { art, rel });
     }
   }
 
-  const sorted = Array.from(dedup.values()).sort((a, b) => {
+  let matchedEntries = Array.from(dedup.values());
+  if (tokens.length >= 2) {
+    const minStrongTokens = Math.min(tokens.length, Math.max(2, Math.ceil(tokens.length * 0.6)));
+    const strongMatches = matchedEntries.filter((e) => e.rel.totalMatched >= minStrongTokens);
+    if (strongMatches.length >= 3) {
+      matchedEntries = strongMatches;
+    }
+  }
+
+  const compareByDateAndImage = (a: NewsArticleItem, b: NewsArticleItem) => {
     const imgDiff = Number(Boolean(b.imageUrl)) - Number(Boolean(a.imageUrl));
     const ta = a.publishedAt ? Date.parse(a.publishedAt) : 0;
     const tb = b.publishedAt ? Date.parse(b.publishedAt) : 0;
@@ -3096,35 +3324,49 @@ export async function searchNewsArticles(params: {
     }
     if (tb !== ta) return tb - ta;
     return imgDiff;
+  };
+
+  const sortedEntries = matchedEntries.sort((a, b) => {
+    if (tokens.length > 0) {
+      if (b.rel.tier !== a.rel.tier) return b.rel.tier - a.rel.tier;
+      if (Math.abs(b.rel.score - a.rel.score) >= 35) return b.rel.score - a.rel.score;
+    }
+    return compareByDateAndImage(a.art, b.art);
   });
 
-  // Saat mode Auto, seimbangkan distribusi antar channel secara round-robin agar tidak ada channel yang terdesak menjadi 1 berita saja
+  // Saat mode Auto, seimbangkan distribusi antar channel secara round-robin di dalam tier relevansi yang sama
   let sliced: NewsArticleItem[];
   if (provider === 'auto') {
-    const bySource = new Map<string, NewsArticleItem[]>();
-    for (const art of sorted) {
-      const arr = bySource.get(art.source) || [];
-      arr.push(art);
-      bySource.set(art.source, arr);
-    }
-    const queues = Array.from(bySource.values());
     const balanced: NewsArticleItem[] = [];
-    let round = 0;
-    while (balanced.length < limit) {
-      let addedInRound = false;
-      for (const q of queues) {
-        if (round < q.length) {
-          balanced.push(q[round]);
-          addedInRound = true;
-          if (balanced.length >= limit) break;
-        }
+    const tierOrder = tokens.length > 0 ? [4, 3, 2, 1, 0] : [0];
+    for (const tier of tierOrder) {
+      if (balanced.length >= limit) break;
+      const tierItems = sortedEntries.filter((e) => e.rel.tier === tier).map((e) => e.art);
+      if (tierItems.length === 0) continue;
+      const bySource = new Map<string, NewsArticleItem[]>();
+      for (const art of tierItems) {
+        const arr = bySource.get(art.source) || [];
+        arr.push(art);
+        bySource.set(art.source, arr);
       }
-      if (!addedInRound) break;
-      round += 1;
+      const queues = Array.from(bySource.values());
+      let round = 0;
+      while (balanced.length < limit) {
+        let addedInRound = false;
+        for (const q of queues) {
+          if (round < q.length) {
+            balanced.push(q[round]);
+            addedInRound = true;
+            if (balanced.length >= limit) break;
+          }
+        }
+        if (!addedInRound) break;
+        round += 1;
+      }
     }
     sliced = balanced;
   } else {
-    sliced = sorted.slice(0, limit);
+    sliced = sortedEntries.slice(0, limit).map((e) => e.art);
   }
 
   // Perkaya foto berita (og:image) untuk hingga 12 artikel pertama yang belum memiliki thumbnail
@@ -3162,3 +3404,130 @@ export async function searchNewsArticles(params: {
 
   return sliced;
 }
+
+export async function searchNewsWithAnalytics(params: {
+  query?: string;
+  region?: NewsRegion;
+  category?: NewsCategory;
+  provider?: NewsProviderId;
+  dateFrom?: string;
+  dateTo?: string;
+  limit?: number;
+  enrichImages?: boolean;
+  sortOrder?: 'latest' | 'oldest';
+}): Promise<{ articles: NewsArticleItem[]; radar: NewsTrendRadar }> {
+  const articles = await searchNewsArticles(params);
+  const { annotatedArticles, radar } = buildNewsTrendRadar(articles);
+  return { articles: annotatedArticles, radar };
+}
+
+const healthReportCache = new Map<string, { expiresAt: number; report: NewsProviderHealthReport }>();
+
+export async function checkNewsProvidersHealth(options?: {
+  region?: NewsRegion;
+  refresh?: boolean;
+}): Promise<NewsProviderHealthReport> {
+  const region: NewsRegion =
+    options?.region === 'id' || options?.region === 'global' ? options.region : 'all';
+  const cacheKey = region;
+  const now = Date.now();
+  if (!options?.refresh) {
+    const cached = healthReportCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.report;
+    }
+  }
+
+  const catalog = getNewsProviderCatalog().filter((p) => {
+    if (p.id === 'auto') return false;
+    if (region === 'id') return p.region === 'id' || p.region === 'auto';
+    if (region === 'global') return p.region === 'global' || p.region === 'auto';
+    return true;
+  });
+
+  const checkedAt = new Date().toISOString();
+  const items: NewsProviderHealthItem[] = await Promise.all(
+    catalog.map(async (entry): Promise<NewsProviderHealthItem> => {
+      const provId = entry.id as Exclude<NewsProviderId, 'auto'>;
+      if (entry.requiresKey && !entry.configured) {
+        return {
+          id: provId,
+          label: entry.label,
+          region: entry.region,
+          status: 'unconfigured',
+          latencyMs: 0,
+          sampleCount: 0,
+          error: `Membutuhkan ${entry.envVar}`,
+          checkedAt,
+        };
+      }
+
+      const started = Date.now();
+      const sampleQuery = entry.region === 'global' ? 'world' : 'indonesia';
+      try {
+        const result = await Promise.race([
+          runSingleNewsProvider(provId, sampleQuery, region, 'all', false),
+          new Promise<never>((_resolve, reject) => {
+            setTimeout(() => reject(new Error('Timeout (>5 dtk)')), 5000);
+          }),
+        ]);
+        const latencyMs = Date.now() - started;
+        const count = Array.isArray(result) ? result.length : 0;
+        const status: NewsProviderHealthItem['status'] =
+          count === 0 ? 'empty' : latencyMs > 2400 ? 'slow' : 'ok';
+        return {
+          id: provId,
+          label: entry.label,
+          region: entry.region,
+          status,
+          latencyMs,
+          sampleCount: count,
+          checkedAt,
+        };
+      } catch (err) {
+        const latencyMs = Date.now() - started;
+        return {
+          id: provId,
+          label: entry.label,
+          region: entry.region,
+          status: 'error',
+          latencyMs,
+          sampleCount: 0,
+          error: err instanceof Error ? err.message : 'Gagal terhubung',
+          checkedAt,
+        };
+      }
+    })
+  );
+
+  const orderRank: Record<NewsProviderHealthItem['status'], number> = {
+    ok: 0,
+    slow: 1,
+    empty: 2,
+    error: 3,
+    unconfigured: 4,
+  };
+  items.sort((a, b) => {
+    const r = orderRank[a.status] - orderRank[b.status];
+    if (r !== 0) return r;
+    return a.latencyMs - b.latencyMs;
+  });
+
+  const report: NewsProviderHealthReport = {
+    checkedAt,
+    totalChecked: items.length,
+    healthyCount: items.filter((i) => i.status === 'ok').length,
+    slowCount: items.filter((i) => i.status === 'slow').length,
+    emptyCount: items.filter((i) => i.status === 'empty').length,
+    errorCount: items.filter((i) => i.status === 'error').length,
+    items,
+  };
+
+  healthReportCache.set(cacheKey, {
+    expiresAt: now + 60_000,
+    report,
+  });
+
+  return report;
+}
+

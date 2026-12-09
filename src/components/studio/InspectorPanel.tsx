@@ -319,7 +319,7 @@ interface InspectorPanelProps {
     sceneId?: string;
     layerId?: string;
     shotId?: string;
-    defaultTab?: 'search' | 'news' | 'generate';
+    defaultTab?: 'search' | 'news' | 'generate' | 'evidence';
     initialQuery?: string;
     initialPrompt?: string;
     targetLabel?: string;
@@ -1243,6 +1243,21 @@ export function InspectorPanel({
                         >
                           <Newspaper className="h-3.5 w-3.5 text-indigo-300" />
                           <span>Berita</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenVisualSearchGen({
+                              sceneId: scene.id,
+                              defaultTab: 'evidence',
+                              initialQuery: customAiPrompt.trim() || scene.title,
+                              initialPrompt: customAiPrompt.trim() || scene.narrationText,
+                              targetLabel: 'Riset Bukti Adegan',
+                            })
+                          }
+                          className="flex min-h-[34px] items-center justify-center gap-1.5 rounded border border-indigo-500/40 bg-indigo-950/35 px-2.5 py-1.5 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-900/45 whitespace-nowrap"
+                        >
+                          <span>Riset Bukti</span>
                         </button>
                       </>
                     )}

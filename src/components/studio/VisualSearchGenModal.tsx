@@ -1,20 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
+  BarChart3,
   BookOpen,
   Calendar,
   Camera,
   Check,
   Clapperboard,
+  Download,
   ExternalLink,
+  FileSearch,
   FileText,
   Globe,
   Image as ImageIcon,
   Layers,
   Loader2,
   Newspaper,
+  RefreshCw,
   Search,
   Sparkles,
+  TrendingUp,
   Wand2,
   X,
 } from 'lucide-react';
@@ -26,28 +32,37 @@ import type {
   NewsCategory,
   NewsFullArticle,
   NewsKronikMode,
+  NewsProviderHealthReport,
   NewsProviderId,
   NewsRegion,
   NewsStoryboardSource,
+  NewsTrendRadar,
   ProviderStatus,
 } from '../../shared/comicTypes';
 import {
   downloadFreeImageOnServer,
   extractNewsPhotosOnServer,
   fetchFullNewsArticleOnServer,
+  fetchNewsHealthReport,
   generateComicImageOnServer,
   searchFreeImageOnServer,
   searchNewsOnServer,
   type FreeImageCandidateInfo,
 } from '../../utils/studioApi';
+import {
+  exportNewsResearchAsCsv,
+  exportNewsResearchAsJson,
+} from '../../utils/newsExport';
+import { VisualEvidenceBrowser } from './VisualEvidenceBrowser';
 
-export type VisualStudioTab = 'search' | 'news' | 'generate';
+export type VisualStudioTab = 'search' | 'news' | 'generate' | 'evidence';
 
 interface VisualSearchGenModalProps {
   open: boolean;
   onClose: () => void;
   projectId: string;
   sceneId: string;
+  shotId?: string;
   sceneTitle: string;
   narrationText: string;
   stylePrompt: string;
@@ -119,6 +134,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   onClose,
   projectId,
   sceneId,
+  shotId,
   sceneTitle,
   narrationText,
   stylePrompt,
@@ -160,6 +176,13 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState<string | null>(null);
   const [newsArticles, setNewsArticles] = useState<NewsArticleItem[]>([]);
+  const [newsRadar, setNewsRadar] = useState<NewsTrendRadar | null>(null);
+  const [dedupByEvent, setDedupByEvent] = useState(false);
+  const [showRadarPanel, setShowRadarPanel] = useState(true);
+  const [showHealthPanel, setShowHealthPanel] = useState(false);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [healthReport, setHealthReport] = useState<NewsProviderHealthReport | null>(null);
   const [extractingArticleId, setExtractingArticleId] = useState<string | null>(null);
   const [expandedPhotosId, setExpandedPhotosId] = useState<string | null>(null);
 
@@ -177,6 +200,22 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
   const [genError, setGenError] = useState<string | null>(null);
   const [generatedPreviewUrl, setGeneratedPreviewUrl] = useState<string | null>(null);
   const [generatedProviderLabel, setGeneratedProviderLabel] = useState<string>('');
+
+  const loadHealthReport = useCallback(
+    async (refresh = false) => {
+      setHealthLoading(true);
+      setHealthError(null);
+      try {
+        const res = await fetchNewsHealthReport({ region: newsRegion, refresh });
+        setHealthReport(res.report);
+      } catch (err) {
+        setHealthError(err instanceof Error ? err.message : 'Gagal memeriksa kesehatan sumber.');
+      } finally {
+        setHealthLoading(false);
+      }
+    },
+    [newsRegion]
+  );
 
   const runNewsSearch = useCallback(
     async (opts?: {
@@ -210,11 +249,13 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
           sortOrder: sOrder,
         });
         setNewsArticles(res.articles || []);
+        setNewsRadar(res.radar || null);
         if (!res.articles || res.articles.length === 0) {
           setNewsError('Belum ada berita yang cocok untuk filter, rentang tanggal, atau kata kunci ini.');
         }
       } catch (err) {
         setNewsArticles([]);
+        setNewsRadar(null);
         setNewsError(err instanceof Error ? err.message : 'Gagal memuat berita terkini.');
       } finally {
         setNewsLoading(false);
@@ -230,6 +271,9 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     setAiProvider(initialAiProvider || 'pollinations-flux');
     setSearchQuery(initialQuery || '');
     setAiPrompt(initialPrompt || narrationText || '');
+    setResults([]);
+    setExpandedPhotosId(null);
+    setApplyingUrl(null);
     setSearchError(null);
     setGenError(null);
     setNewsError(null);
@@ -247,13 +291,16 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
     if (defaultTab === 'news' || pickerMode === 'news-kronik') {
       if (cleanedInitNewsQ) {
         setNewsQuery(cleanedInitNewsQ);
+        setNewsArticles([]);
         void runNewsSearch({ q: cleanedInitNewsQ });
-      } else if (newsArticles.length === 0) {
+      } else if (newsQuery.trim() || newsArticles.length === 0) {
+        setNewsQuery('');
+        setNewsArticles([]);
         void runNewsSearch({ q: '' });
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultTab, pickerMode, initialQuery, initialPrompt, narrationText, initialFreeProvider, initialAiProvider]);
+  }, [open, defaultTab, pickerMode, sceneId, initialQuery, initialPrompt, narrationText, initialFreeProvider, initialAiProvider]);
 
   if (!open) return null;
 
@@ -630,6 +677,18 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
             >
               <Newspaper className="h-3.5 w-3.5" />
               <span>Berita &amp; Foto Terkini ({newsCatalog.length || 28})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('evidence')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'evidence'
+                  ? 'bg-[#6366F1] text-white'
+                  : 'border border-indigo-500/40 bg-indigo-950/35 text-indigo-200 hover:text-white'
+              }`}
+            >
+              <FileSearch className="h-3.5 w-3.5" />
+              <span>Riset Bukti</span>
             </button>
             <button
               type="button"
@@ -1169,7 +1228,10 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                       Sumber aktif: <strong className="text-white">{selectedNewsMeta.label}</strong>
                     </span>
                     {!newsLoading && newsArticles.length > 0 && (
-                      <span className="text-indigo-300">· {newsArticles.length} berita</span>
+                      <span className="text-indigo-300">
+                        · {newsArticles.length} berita
+                        {newsRadar ? ` (${newsRadar.uniqueOutlets} media)` : ''}
+                      </span>
                     )}
                     {newsQuery.trim() && (
                       <button
@@ -1184,7 +1246,7 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
                       <input
                         type="checkbox"
@@ -1192,14 +1254,329 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                         onChange={(e) => setNewsPhotosOnly(e.target.checked)}
                         className="rounded border-slate-600 bg-slate-900 text-indigo-500"
                       />
-                      <span>Hanya yang berfoto</span>
+                      <span>Hanya berfoto</span>
                     </label>
-                    <span className="text-slate-400">
-                      {selectedNewsMeta.quotaLabel || 'Gratis'}
-                      {selectedNewsMeta.requiresKey && !selectedNewsMeta.configured && selectedNewsMeta.envVar
-                        ? ` · Atur ${selectedNewsMeta.envVar} di Settings > Secrets`
-                        : ''}
-                    </span>
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300"
+                      title="Gabungkan berita dengan peristiwa yang sama dari berbagai media"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={dedupByEvent}
+                        onChange={(e) => setDedupByEvent(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-900 text-indigo-500"
+                      />
+                      <span>Kelompokkan peristiwa sama</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !showHealthPanel;
+                        setShowHealthPanel(next);
+                        if (next && !healthReport && !healthLoading) {
+                          void loadHealthReport(false);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        showHealthPanel
+                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                          : 'border-[#242938] bg-[#141824] text-slate-300 hover:border-[#6366F1] hover:text-white'
+                      }`}
+                    >
+                      <Activity className="h-3 w-3" />
+                      <span>Kesehatan Sumber</span>
+                    </button>
+                    {newsArticles.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowRadarPanel((v) => !v)}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                            showRadarPanel
+                              ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
+                              : 'border-[#242938] bg-[#141824] text-slate-300 hover:border-[#6366F1] hover:text-white'
+                          }`}
+                        >
+                          <BarChart3 className="h-3 w-3" />
+                          <span>Radar Tren</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportNewsResearchAsJson(newsArticles, newsRadar, newsQuery)
+                          }
+                          title="Unduh hasil riset berita terstruktur dalam format JSON"
+                          className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-[#6366F1] hover:text-white"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>JSON</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => exportNewsResearchAsCsv(newsArticles, newsQuery)}
+                          title="Unduh hasil riset berita dalam format CSV (Excel)"
+                          className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:border-[#6366F1] hover:text-white"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>CSV</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Dashboard Kesehatan Sumber Berita (--health-report) */}
+              {showHealthPanel && (
+                <div className="space-y-3 rounded-xl border border-[#242938] bg-[#0D1017] p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-emerald-400" />
+                      <div>
+                        <p className="font-semibold text-white">
+                          Laporan Kesehatan Sumber Berita
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          Klik media yang aktif untuk langsung memfilter pencarian berita.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {healthReport && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300">
+                            {healthReport.healthyCount} Sehat
+                          </span>
+                          {healthReport.slowCount > 0 && (
+                            <span className="rounded bg-amber-500/15 px-2 py-0.5 font-medium text-amber-300">
+                              {healthReport.slowCount} Lambat
+                            </span>
+                          )}
+                          {(healthReport.emptyCount + healthReport.errorCount) > 0 && (
+                            <span className="rounded bg-rose-500/15 px-2 py-0.5 font-medium text-rose-300">
+                              {healthReport.emptyCount + healthReport.errorCount} Gangguan/Kosong
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        disabled={healthLoading}
+                        onClick={() => void loadHealthReport(true)}
+                        className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-[#6366F1] disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${healthLoading ? 'animate-spin' : ''}`} />
+                        <span>{healthLoading ? 'Memeriksa...' : 'Cek Ulang'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {healthError && (
+                    <div className="rounded border border-rose-500/30 bg-rose-950/30 px-2.5 py-1.5 text-[11px] text-rose-300">
+                      {healthError}
+                    </div>
+                  )}
+
+                  {healthLoading && !healthReport ? (
+                    <div className="flex items-center justify-center gap-2 py-6 text-[11px] text-slate-400">
+                      <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                      <span>Menguji respons seluruh sumber media secara paralel...</span>
+                    </div>
+                  ) : healthReport ? (
+                    <div className="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                      {healthReport.items.map((item) => {
+                        const badgeCls =
+                          item.status === 'ok'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : item.status === 'slow'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : item.status === 'unconfigured'
+                                ? 'bg-slate-700/30 text-slate-400 border-slate-600/30'
+                                : 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+                        const statusText =
+                          item.status === 'ok'
+                            ? 'Sehat'
+                            : item.status === 'slow'
+                              ? 'Lambat'
+                              : item.status === 'empty'
+                                ? 'Kosong'
+                                : item.status === 'unconfigured'
+                                  ? 'Perlu Key'
+                                  : 'Error';
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setNewsProvider(item.id);
+                              setShowHealthPanel(false);
+                              void runNewsSearch({ provider: item.id });
+                            }}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[#242938] bg-[#141824] px-2.5 py-1.5 text-left transition-colors hover:border-[#6366F1]/60"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[11px] font-medium text-slate-100">
+                                {item.label.split(' (')[0]}
+                              </p>
+                              <p className="truncate font-mono text-[10px] text-slate-400">
+                                {item.status === 'unconfigured'
+                                  ? item.error
+                                  : `${item.latencyMs}ms · ${item.sampleCount} berita`}
+                              </p>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${badgeCls}`}
+                            >
+                              {statusText}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {/* Panel Radar Tren & Statistik Topik */}
+              {showRadarPanel && newsRadar && newsRadar.totalArticles >= 2 && (
+                <div className="space-y-3 rounded-xl border border-[#242938] bg-[#0D1017] p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className="h-4 w-4 text-indigo-400" />
+                      <span className="font-semibold text-white">
+                        Radar Tren &amp; Sebaran Liputan ({newsRadar.totalArticles} artikel · {newsRadar.uniqueOutlets} media)
+                      </span>
+                      {newsRadar.dateSpan.earliest && newsRadar.dateSpan.latest && (
+                        <span className="rounded bg-[#181C27] px-2 py-0.5 font-mono text-[10px] text-slate-300">
+                          {newsRadar.dateSpan.earliest === newsRadar.dateSpan.latest
+                            ? newsRadar.dateSpan.latest
+                            : `${newsRadar.dateSpan.earliest} → ${newsRadar.dateSpan.latest}`}
+                        </span>
+                      )}
+                    </div>
+
+                    {onCreateKronikFromNews && (
+                      <button
+                        type="button"
+                        disabled={creatingKronik}
+                        onClick={() => {
+                          const diverse: NewsArticleItem[] = [];
+                          const usedCluster = new Set<string>();
+                          const usedOutlet = new Set<string>();
+                          for (const art of newsArticles) {
+                            const cKey = art.clusterId || art.url;
+                            if (!usedCluster.has(cKey) && !usedOutlet.has(art.sourceLabel)) {
+                              usedCluster.add(cKey);
+                              usedOutlet.add(art.sourceLabel);
+                              diverse.push(art);
+                              if (diverse.length >= 6) break;
+                            }
+                          }
+                          for (const art of newsArticles) {
+                            if (diverse.length >= 6) break;
+                            if (!diverse.some((d) => d.url === art.url)) diverse.push(art);
+                          }
+                          void handleCreateKronikFromItems(diverse);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#6366F1] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-50"
+                      >
+                        <Clapperboard className="h-3 w-3" />
+                        <span>Buat Video Kronik + Kartu Tren</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    {/* Media Teraktif */}
+                    <div className="rounded-lg border border-[#242938] bg-[#141824] p-2.5">
+                      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Media Teraktif
+                      </p>
+                      <div className="space-y-1">
+                        {newsRadar.topOutlets.slice(0, 4).map((o) => (
+                          <div key={o.label} className="space-y-0.5">
+                            <div className="flex items-center justify-between text-[10px]">
+                              <span className="truncate text-slate-200">{o.label}</span>
+                              <span className="font-mono text-indigo-300">
+                                {o.count} ({o.sharePct}%)
+                              </span>
+                            </div>
+                            <div className="h-1 w-full overflow-hidden rounded-full bg-[#090B10]">
+                              <div
+                                className="h-full rounded-full bg-[#6366F1]"
+                                style={{ width: `${Math.max(8, o.sharePct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Kata Kunci & Klaster Peristiwa */}
+                    <div className="rounded-lg border border-[#242938] bg-[#141824] p-2.5">
+                      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Kata Kunci Dominan (klik untuk filter)
+                      </p>
+                      <div className="flex flex-wrap gap-1">
+                        {newsRadar.topKeywords.slice(0, 8).map((kw) => (
+                          <button
+                            key={kw.word}
+                            type="button"
+                            onClick={() => {
+                              setNewsQuery(kw.word);
+                              void runNewsSearch({ q: kw.word });
+                            }}
+                            className="rounded border border-[#242938] bg-[#0D1017] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#6366F1] hover:text-indigo-200"
+                          >
+                            {kw.word}{' '}
+                            <span className="font-mono text-indigo-300">×{kw.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {newsRadar.eventClusters.some((c) => c.articleCount > 1) && (
+                        <p className="mt-2 text-[10px] text-emerald-300">
+                          {newsRadar.eventClusters.filter((c) => c.articleCount > 1).length} peristiwa diliput multi-media
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Sebaran Tanggal & Nada Liputan */}
+                    <div className="rounded-lg border border-[#242938] bg-[#141824] p-2.5">
+                      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Nada Liputan &amp; Sebaran Tanggal
+                      </p>
+                      <div className="mb-2 flex items-center gap-1.5 text-[10px]">
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
+                          +{newsRadar.sentimentCounts.positive} Positif
+                        </span>
+                        <span className="rounded bg-slate-600/25 px-1.5 py-0.5 text-slate-300">
+                          {newsRadar.sentimentCounts.neutral} Netral
+                        </span>
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                          !{newsRadar.sentimentCounts.negative} Kritis
+                        </span>
+                      </div>
+                      {newsRadar.timelineBuckets.length > 0 && (
+                        <div className="flex h-8 items-end gap-1 pt-1">
+                          {(() => {
+                            const maxC = Math.max(
+                              1,
+                              ...newsRadar.timelineBuckets.map((b) => b.count)
+                            );
+                            return newsRadar.timelineBuckets.map((b) => (
+                              <div
+                                key={b.date}
+                                title={`${b.date}: ${b.count} berita`}
+                                className="flex-1 rounded-t bg-indigo-500/60 hover:bg-indigo-400"
+                                style={{
+                                  height: `${Math.max(18, Math.round((b.count / maxC) * 100))}%`,
+                                }}
+                              />
+                            ));
+                          })()}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -1276,11 +1653,22 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
               )}
 
               {(() => {
-                const visibleNewsArticles = newsPhotosOnly
+                const photoFiltered = newsPhotosOnly
                   ? newsArticles.filter(
                       (a) => isHttpUrl(a.imageUrl) || (a.images || []).some(isHttpUrl)
                     )
                   : newsArticles;
+                const visibleNewsArticles = dedupByEvent
+                  ? (() => {
+                      const seenClusters = new Set<string>();
+                      return photoFiltered.filter((a) => {
+                        const cKey = a.clusterId || a.url;
+                        if (seenClusters.has(cKey)) return false;
+                        seenClusters.add(cKey);
+                        return true;
+                      });
+                    })()
+                  : photoFiltered;
                 if (newsArticles.length > 0 && visibleNewsArticles.length === 0) {
                   return (
                     <div className="rounded-xl border border-dashed border-[#242938] bg-[#090B10]/60 px-6 py-8 text-center text-xs text-slate-400">
@@ -1344,6 +1732,12 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
                             <h3 className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-white">
                               {art.title}
                             </h3>
+                            {art.clusterOutlets && art.clusterOutlets.length > 1 && (
+                              <p className="mt-1 truncate text-[10px] text-emerald-300/90">
+                                Diliput {art.clusterOutlets.length} media: {art.clusterOutlets.slice(0, 3).join(', ')}
+                                {art.clusterOutlets.length > 3 ? ` +${art.clusterOutlets.length - 3}` : ''}
+                              </p>
+                            )}
                             {art.summary && (
                               <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-400">
                                 {art.summary}
@@ -1539,6 +1933,29 @@ export const VisualSearchGenModal: React.FC<VisualSearchGenModalProps> = ({
               })()}
             </div>
             )
+          ) : activeTab === 'evidence' ? (
+            <VisualEvidenceBrowser
+              projectId={projectId}
+              sceneId={sceneId}
+              sceneTitle={sceneTitle}
+              narrationText={narrationText}
+              shotId={shotId}
+              initialQuery={initialQuery}
+              targetLabel={targetLabel}
+              onApplyImage={(imageUrl, meta) => {
+                onApplyImage(imageUrl, meta);
+                onClose();
+              }}
+              onApplyImageAsNewLayer={
+                onApplyImageAsNewLayer
+                  ? (imageUrl, meta) => {
+                      onApplyImageAsNewLayer(imageUrl, meta);
+                      onClose();
+                    }
+                  : undefined
+              }
+              onClose={onClose}
+            />
           ) : (
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

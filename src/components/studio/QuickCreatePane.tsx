@@ -68,6 +68,7 @@ export interface QuickCreateConfig {
   newsDateFrom?: string;
   newsDateTo?: string;
   newsMode?: NewsKronikMode;
+  newsIncludeTrendCard?: boolean;
   newsArticles?: NewsStoryboardSource[];
 }
 
@@ -257,6 +258,7 @@ export function QuickCreatePane({
   const [newsDateFrom, setNewsDateFrom] = useState('');
   const [newsDateTo, setNewsDateTo] = useState('');
   const [newsMode, setNewsMode] = useState<NewsKronikMode>('auto');
+  const [newsIncludeTrendCard, setNewsIncludeTrendCard] = useState(true);
   const [showOptions, setShowOptions] = useState(false);
 
   const [renderFormat, setRenderFormat] = useState<'mp4' | 'webm'>('mp4');
@@ -310,6 +312,7 @@ export function QuickCreatePane({
       newsDateFrom: newsDateFrom.trim() || undefined,
       newsDateTo: newsDateTo.trim() || undefined,
       newsMode: usingNewsResearch ? newsMode : undefined,
+      newsIncludeTrendCard: usingNewsResearch ? newsIncludeTrendCard : undefined,
       newsArticles: attachedNewsSources.length > 0 ? attachedNewsSources : undefined,
     });
   };

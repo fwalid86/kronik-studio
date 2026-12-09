@@ -8,9 +8,11 @@ import type {
   NewsCategory,
   NewsFullArticle,
   NewsKronikMode,
+  NewsProviderHealthReport,
   NewsProviderId,
   NewsRegion,
   NewsStoryboardSource,
+  NewsTrendRadar,
   ProviderStatus,
   TtsProviderId,
 } from '../shared/comicTypes';
@@ -316,12 +318,23 @@ export async function searchNewsOnServer(params: {
   limit?: number;
   enrichImages?: boolean;
   sortOrder?: 'latest' | 'oldest';
-}): Promise<{ articles: NewsArticleItem[]; total: number }> {
+}): Promise<{ articles: NewsArticleItem[]; total: number; radar?: NewsTrendRadar }> {
   return apiJson('/api/news/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
+}
+
+export async function fetchNewsHealthReport(params?: {
+  region?: NewsRegion;
+  refresh?: boolean;
+}): Promise<{ report: NewsProviderHealthReport }> {
+  const qs = new URLSearchParams();
+  if (params?.region) qs.set('region', params.region);
+  if (params?.refresh) qs.set('refresh', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiJson(`/api/news/health${suffix}`);
 }
 
 export async function fetchFullNewsArticleOnServer(
@@ -371,11 +384,13 @@ export async function generateStoryboardOnServer(params: {
   newsDateFrom?: string;
   newsDateTo?: string;
   newsMode?: NewsKronikMode;
+  newsIncludeTrendCard?: boolean;
 }): Promise<{
   projectTitle: string;
   stylePreset?: string;
   comicStylePrompt?: string;
   sourceNewsArticles?: NewsStoryboardSource[];
+  newsTrendRadar?: NewsTrendRadar;
   subtitleStyle?: {
     bgStyle?: 'box' | 'line';
     bgColor?: string;
