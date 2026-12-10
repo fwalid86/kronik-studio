@@ -169,6 +169,84 @@ export function applyAiShotAndInsertPlanToScene(opts: {
     if (normalizedShots.length > 0 && normalizedShots[normalizedShots.length - 1].endCueIndex < cueCount - 1) {
       normalizedShots[normalizedShots.length - 1].endCueIndex = cueCount - 1;
     }
+
+    // Jaga ritme shot agar tidak balapan (<1.35s) maupun terlalu lambat (>7.5s) sambil tetap 100% di batas cue
+    const rangeStartSec = (idx: number, sCue: number) => (idx === 0 ? 0 : cues[sCue].start);
+    const rangeEndSec = (idx: number, eCue: number, total: number) =>
+      idx === total - 1 ? dur : cues[eCue].end;
+
+    // 1a) Pecah shot tunggal yang terlalu panjang (>7.5 detik & >=4 cue) pada batas cue tengah
+    for (let si = 0; si < normalizedShots.length; si++) {
+      const cur = normalizedShots[si];
+      const cueSpan = cur.endCueIndex - cur.startCueIndex + 1;
+      const spanStart = rangeStartSec(si, cur.startCueIndex);
+      const spanEnd = rangeEndSec(si, cur.endCueIndex, normalizedShots.length);
+      if (spanEnd - spanStart > 7.5 && cueSpan >= 4) {
+        const midTime = (spanStart + spanEnd) / 2;
+        let bestSplit = -1;
+        let bestScore = Infinity;
+        for (let k = cur.startCueIndex + 1; k < cur.endCueIndex - 1; k++) {
+          const leftDur = cues[k].end - spanStart;
+          const rightDur = spanEnd - cues[k + 1].start;
+          if (leftDur < 2.0 || rightDur < 2.0) continue;
+          const punctBonus = /[.,;!?]$/.test(cues[k].text.trim()) ? -0.4 : 0;
+          const score = Math.abs(cues[k].end - midTime) + punctBonus;
+          if (score < bestScore) {
+            bestScore = score;
+            bestSplit = k;
+          }
+        }
+        if (bestSplit >= cur.startCueIndex) {
+          const rightText = cues.slice(bestSplit + 1, cur.endCueIndex + 1).map((c) => c.text).join(' ');
+          const secondHalf: NormalizedCueRange = {
+            startCueIndex: bestSplit + 1,
+            endCueIndex: cur.endCueIndex,
+            raw: {
+              ...cur.raw,
+              startCueIndex: bestSplit + 1,
+              endCueIndex: cur.endCueIndex,
+              visualPrompt: rightText ? `${cur.raw.visualPrompt} (${rightText})` : cur.raw.visualPrompt,
+            },
+          };
+          cur.endCueIndex = bestSplit;
+          normalizedShots.splice(si + 1, 0, secondHalf);
+        }
+      }
+    }
+
+    // 1b) Gabungkan shot yang terlalu cepat (<1.35 detik) ke tetangga yang paling sesuai jika tetap <= 6.5 detik
+    let mergedShort = true;
+    while (mergedShort && normalizedShots.length > 1) {
+      mergedShort = false;
+      for (let si = 0; si < normalizedShots.length; si++) {
+        const cur = normalizedShots[si];
+        const spanStart = rangeStartSec(si, cur.startCueIndex);
+        const spanEnd = rangeEndSec(si, cur.endCueIndex, normalizedShots.length);
+        if (spanEnd - spanStart >= 1.35) continue;
+
+        const prev = si > 0 ? normalizedShots[si - 1] : null;
+        const next = si + 1 < normalizedShots.length ? normalizedShots[si + 1] : null;
+        const prevMergedDur = prev
+          ? spanEnd - rangeStartSec(si - 1, prev.startCueIndex)
+          : Infinity;
+        const nextMergedDur = next
+          ? rangeEndSec(si + 1, next.endCueIndex, normalizedShots.length) - spanStart
+          : Infinity;
+
+        if (next && nextMergedDur <= 6.5 && nextMergedDur <= prevMergedDur) {
+          next.startCueIndex = cur.startCueIndex;
+          normalizedShots.splice(si, 1);
+          mergedShort = true;
+          break;
+        }
+        if (prev && prevMergedDur <= 6.5) {
+          prev.endCueIndex = cur.endCueIndex;
+          normalizedShots.splice(si, 1);
+          mergedShort = true;
+          break;
+        }
+      }
+    }
   } else if (cueCount > 0) {
     // Fallback otomatis berbasis cue apabila AI tidak mengirim daftar shot
     const shotGroupSize = cueCount >= 4 ? 2 : 1;

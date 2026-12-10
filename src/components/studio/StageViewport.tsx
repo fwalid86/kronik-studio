@@ -33,6 +33,12 @@ import {
   resolveObjectBorder,
 } from '../../shared/objectBorder';
 import { measureTextBrowser } from '../../utils/canvasTextMeasure';
+import {
+  clampStageZoom,
+  computeLayerHalfSizePct,
+  snapResizeBounds,
+  type StageZoomValue,
+} from '../../shared/canvasSnapAndAlign';
 import { AtmosphereCanvas } from '../AtmosphereCanvas';
 
 /** Ubah warna hex (#rgb / #rrggbb) menjadi rgba dengan opasitas 0..1. */
@@ -127,7 +133,11 @@ interface StageViewportProps {
   ) => void;
   onDragSubtitlePosition: (xPct: number, yPct: number) => void;
   onDragTitlePosition: (xPct: number, yPct: number) => void;
-  stageZoom?: 'fit' | 0.5 | 0.75 | 1 | 1.25;
+  stageZoom?: StageZoomValue;
+  onChangeStageZoom?: (zoom: StageZoomValue) => void;
+  snapEnabled?: boolean;
+  panMode?: boolean;
+  onMediaAspectsChange?: (aspects: Record<string, number>) => void;
   showGuides?: boolean;
   showSafeZones?: boolean;
   /** Mode fokus subtitle: hanya kotak subtitle & handle-nya yang interaktif di kanvas. */
@@ -188,6 +198,10 @@ export function StageViewport({
   onDragSubtitlePosition,
   onDragTitlePosition,
   stageZoom = 'fit',
+  onChangeStageZoom,
+  snapEnabled = true,
+  panMode = false,
+  onMediaAspectsChange,
   showGuides = false,
   showSafeZones = false,
   subtitleFocus = false,
@@ -198,6 +212,20 @@ export function StageViewport({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cameraOverlayRef = useRef<HTMLDivElement | null>(null);
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const panDragRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
+  const zoomAnchorRef = useRef<{
+    ratioX: number;
+    ratioY: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
   const layerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const textRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const shapeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -280,6 +308,11 @@ export function StageViewport({
   const [mediaAspectById, setMediaAspectById] = useState<Record<string, number>>({});
   const mediaAspectByIdRef = useRef(mediaAspectById);
   mediaAspectByIdRef.current = mediaAspectById;
+  const onMediaAspectsChangeRef = useRef(onMediaAspectsChange);
+  onMediaAspectsChangeRef.current = onMediaAspectsChange;
+  useEffect(() => {
+    onMediaAspectsChangeRef.current?.(mediaAspectById);
+  }, [mediaAspectById]);
   // Preload gambar adegan aktif dan adegan sebelumnya agar resolusi penuh tersedia
   // sebelum render & transisi tidak pernah berkedip gambar kosong.
   useEffect(() => {
@@ -390,6 +423,9 @@ export function StageViewport({
         id: string;
         baseW: number;
         baseX: number;
+        baseY: number;
+        baseHalfW: number;
+        baseHalfH: number;
         baseScale: number;
         baseScaleX: number;
         baseRotation: number;
@@ -514,7 +550,8 @@ export function StageViewport({
           transitionIn: layer.transitionIn,
           transitionOut: layer.transitionOut,
         });
-        const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
+        const hasBorderFrame = resolveObjectBorder(layer, 1).hasFrameEffect;
+        const overscan = layer.fitMode === 'cover' && !hasBorderFrame ? 1.3 : 1;
         const posK = layer.fitMode === 'cover' ? 1 : 100 / 78;
         const xPct = tr.xPct + objTr.offsetXPct;
         const yPct = tr.yPct + objTr.offsetYPct;
@@ -795,19 +832,23 @@ export function StageViewport({
     const el = frameWrapRef.current;
     if (!el) return;
     const ratio = isPortrait ? 9 / 16 : 16 / 9;
-    // Hanya di layar besar kolom editor punya tinggi tetap; di mobile bingkai
-    // memakai ukuran CSS bawaan agar tidak mengecil mengikuti dirinya sendiri.
     const desktopQuery = window.matchMedia('(min-width: 1024px)');
     const update = () => {
+      const pad = window.innerWidth >= 640 ? 48 : 32;
       if (!desktopQuery.matches) {
-        setFrameBox({ width: 0, height: 0 });
+        if (stageZoom === 'fit') {
+          setFrameBox({ width: 0, height: 0 });
+          return;
+        }
+        const availWidth = Math.max(160, el.clientWidth - pad);
+        const maxMobileH = isPortrait ? 520 : 360;
+        const fitWidth = Math.floor(Math.min(availWidth, maxMobileH * ratio));
+        const width = Math.max(120, Math.floor(fitWidth * stageZoom));
+        setFrameBox({ width, height: Math.floor(width / ratio) });
         return;
       }
-      const cs = window.getComputedStyle(el);
-      const availWidth =
-        el.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0');
-      const availHeight =
-        el.clientHeight - parseFloat(cs.paddingTop || '0') - parseFloat(cs.paddingBottom || '0');
+      const availWidth = Math.max(0, el.clientWidth - pad);
+      const availHeight = Math.max(0, el.clientHeight - pad);
       if (availWidth <= 0 || availHeight <= 0) {
         setFrameBox({ width: 0, height: 0 });
         return;
@@ -826,6 +867,91 @@ export function StageViewport({
       desktopQuery.removeEventListener('change', update);
     };
   }, [isPortrait, stageZoom, compactPreview]);
+
+  // Pertahankan posisi titik kursor saat zoom dengan Ctrl/Cmd + Scroll, dan reset saat Fit.
+  useLayoutEffect(() => {
+    const vp = scrollViewportRef.current;
+    const stageEl = containerRef.current;
+    if (!vp || !stageEl) return;
+    const anchor = zoomAnchorRef.current;
+    if (anchor) {
+      zoomAnchorRef.current = null;
+      const vpRect = vp.getBoundingClientRect();
+      const stageRect = stageEl.getBoundingClientRect();
+      const targetStageX = anchor.ratioX * stageRect.width;
+      const targetStageY = anchor.ratioY * stageRect.height;
+      const stageLeftInContent = stageRect.left - vpRect.left + vp.scrollLeft;
+      const stageTopInContent = stageRect.top - vpRect.top + vp.scrollTop;
+      const nextScrollLeft = stageLeftInContent + targetStageX - (anchor.clientX - vpRect.left);
+      const nextScrollTop = stageTopInContent + targetStageY - (anchor.clientY - vpRect.top);
+      vp.scrollLeft = Math.max(0, nextScrollLeft);
+      vp.scrollTop = Math.max(0, nextScrollTop);
+      return;
+    }
+    if (stageZoom === 'fit') {
+      vp.scrollLeft = 0;
+      vp.scrollTop = 0;
+    }
+  }, [frameBox.width, frameBox.height, stageZoom]);
+
+  // Ctrl/Cmd + Scroll (dan pinch trackpad) untuk zoom in/out langsung di area kanvas.
+  const stageZoomRef = useRef(stageZoom);
+  stageZoomRef.current = stageZoom;
+  const onChangeStageZoomRef = useRef(onChangeStageZoom);
+  onChangeStageZoomRef.current = onChangeStageZoom;
+  useEffect(() => {
+    const vp = scrollViewportRef.current;
+    if (!vp || compactPreview) return;
+    const onWheel = (e: WheelEvent) => {
+      if (cameraEditMode) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const setter = onChangeStageZoomRef.current;
+      if (!setter) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const stageEl = containerRef.current;
+      if (stageEl) {
+        const rect = stageEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          zoomAnchorRef.current = {
+            ratioX: (e.clientX - rect.left) / rect.width,
+            ratioY: (e.clientY - rect.top) / rect.height,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          };
+        }
+      }
+      const cur = stageZoomRef.current === 'fit' ? 1 : stageZoomRef.current;
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setter(clampStageZoom(cur * factor));
+    };
+    vp.addEventListener('wheel', onWheel, { passive: false });
+    return () => vp.removeEventListener('wheel', onWheel);
+  }, [cameraEditMode, compactPreview]);
+
+  // Geser (pan) kanvas yang di-zoom dengan tombol tengah mouse atau mode Pan aktif.
+  useEffect(() => {
+    if (!isPanning) return;
+    const onMove = (e: PointerEvent) => {
+      const pan = panDragRef.current;
+      const vp = scrollViewportRef.current;
+      if (!pan || !vp) return;
+      vp.scrollLeft = pan.scrollLeft - (e.clientX - pan.startX);
+      vp.scrollTop = pan.scrollTop - (e.clientY - pan.startY);
+    };
+    const onEnd = () => {
+      panDragRef.current = null;
+      setIsPanning(false);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+  }, [isPanning]);
 
   // Measure the stage in CSS pixels so the subtitle can use the same
   // proportional layout as the video renderer.
@@ -915,31 +1041,19 @@ export function StageViewport({
     scale: number,
     ratioX = 1,
     ratioY = 1
-  ) => {
-    const boxAspect = isPortrait ? 9 / 16 : 16 / 9;
-    const mediaAspect = mediaAspectById[layer.id];
-    const base = layer.fitMode === 'cover' ? 100 : 78;
-    let w = base;
-    let h = base;
-    if (mediaAspect) {
-      if (layer.fitMode === 'cover') {
-        // Cover: media utuh lalu diperbesar transform scale sampai menutupi
-        // frame, jadi sisi objek = kotak cover (bukan kotak 100% layer).
-        if (mediaAspect >= boxAspect) w = base * (mediaAspect / boxAspect);
-        else h = base * (boxAspect / mediaAspect);
-      } else if (mediaAspect >= boxAspect) {
-        h = base * (boxAspect / mediaAspect);
-      } else {
-        w = base * (mediaAspect / boxAspect);
-      }
-    }
-    const s = Math.max(0.001, scale);
-    return { halfW: (w * s * ratioX) / 2, halfH: (h * s * ratioY) / 2 };
-  };
+  ) =>
+    computeLayerHalfSizePct({
+      fitMode: layer.fitMode,
+      boxAspect: isPortrait ? 9 / 16 : 16 / 9,
+      mediaAspect: mediaAspectById[layer.id],
+      scale,
+      scaleX: ratioX,
+      scaleY: ratioY,
+    });
 
   /**
-   * Garis snap: tengah & sepertiga viewport, ditambah pusat/tepi semua objek
-   * lain yang sedang tampil di adegan.
+   * Garis snap: tengah & sepertiga viewport, zona aman (jika aktif), ditambah
+   * pusat/tepi semua objek lain yang sedang tampil di adegan.
    */
   const collectSnapLines = (
     excludeType: 'layer' | 'text' | 'shape' | 'subtitle' | 'title',
@@ -948,6 +1062,15 @@ export function StageViewport({
     const third = 100 / 3;
     const linesX = [0, third, 50, 100 - third, 100];
     const linesY = [0, third, 50, 100 - third, 100];
+    if (showSafeZones) {
+      if (isPortrait) {
+        linesX.push(6, 86);
+        linesY.push(12, 82);
+      } else {
+        linesX.push(5, 95);
+        linesY.push(6, 92);
+      }
+    }
     const pushBox = (cx: number, cy: number, halfW: number, halfH: number) => {
       linesX.push(cx, cx - halfW, cx + halfW);
       linesY.push(cy, cy - halfH, cy + halfH);
@@ -962,7 +1085,8 @@ export function StageViewport({
       const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
       if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
       const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
-      const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
+      const hasBorderFrame = resolveObjectBorder(layer, 1).hasFrameEffect;
+      const overscan = layer.fitMode === 'cover' && !hasBorderFrame ? 1.3 : 1;
       const { halfW, halfH } = layerHalfSizePct(layer, tr.scale * overscan);
       pushBox(tr.xPct, tr.yPct, halfW, halfH);
     }
@@ -1332,6 +1456,14 @@ export function StageViewport({
     };
 
     if (resizeTarget) {
+      const snap = snapDataRef.current;
+      const canSnap = Boolean(snap && snapEnabled);
+      const thresholdX = (SNAP_THRESHOLD_PX / rect.width) * 100;
+      const thresholdY = (SNAP_THRESHOLD_PX / rect.height) * 100;
+      const stageAspect = rect.width / Math.max(1, rect.height);
+      let resizeGuideX: number | null = null;
+      let resizeGuideY: number | null = null;
+
       if (resizeTarget.type === 'layer') {
         const axis = resizeTarget.axis ?? 'both';
         const sx = resizeTarget.sx ?? 1;
@@ -1367,8 +1499,42 @@ export function StageViewport({
           ) {
             onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
           } else {
-            const nextScale = clampRatio(resizeTarget.baseScale * factor);
-            const appliedFactor = resizeTarget.baseScale > 0 ? nextScale / resizeTarget.baseScale : 1;
+            let nextScale = clampRatio(resizeTarget.baseScale * factor);
+            let appliedFactor = resizeTarget.baseScale > 0 ? nextScale / resizeTarget.baseScale : 1;
+            if (canSnap && snap && resizeTarget.baseScale > 0) {
+              const unitHalfW = resizeTarget.baseHalfW / resizeTarget.baseScale;
+              const unitHalfH = resizeTarget.baseHalfH / resizeTarget.baseScale;
+              const snapped = snapResizeBounds({
+                baseX: resizeTarget.baseX,
+                baseY: resizeTarget.baseY,
+                baseHalfW: resizeTarget.baseHalfW,
+                baseHalfH: resizeTarget.baseHalfH,
+                rawHalfW: resizeTarget.baseHalfW * appliedFactor,
+                rawHalfH: resizeTarget.baseHalfH * appliedFactor,
+                minHalfW: 0.25,
+                minHalfH: 0.25,
+                maxHalfW: unitHalfW * 10,
+                maxHalfH: unitHalfH * 10,
+                sx,
+                sy,
+                centerAnchored,
+                lockAspect: true,
+                linesX: snap.linesX,
+                linesY: snap.linesY,
+                thresholdX,
+                thresholdY,
+                rotationDeg: resizeTarget.baseRotation,
+                stageAspect,
+              });
+              if (snapped.guideX !== null || snapped.guideY !== null) {
+                const snapFactor =
+                  resizeTarget.baseHalfW > 0 ? snapped.halfW / resizeTarget.baseHalfW : appliedFactor;
+                nextScale = Math.max(0, Math.min(10, Math.round(resizeTarget.baseScale * snapFactor * 1000) / 1000));
+                appliedFactor = nextScale / resizeTarget.baseScale;
+                resizeGuideX = snapped.guideX;
+                resizeGuideY = snapped.guideY;
+              }
+            }
             const shift = centerAnchored
               ? { x: 0, y: 0 }
               : rotateLocalPctToStage(
@@ -1413,14 +1579,54 @@ export function StageViewport({
                 axis === 'x' ? 1 : factor
               );
             } else {
-              const nextRx =
+              let nextRx =
                 axis === 'x'
                   ? clampRatio(resizeTarget.baseScaleX * factor)
                   : resizeTarget.baseScaleX;
-              const nextRy =
+              let nextRy =
                 axis === 'y'
                   ? clampRatio(resizeTarget.baseScaleY * factor)
                   : resizeTarget.baseScaleY;
+              if (canSnap && snap) {
+                const rawHalfW =
+                  axis === 'x' && resizeTarget.baseScaleX > 0
+                    ? resizeTarget.baseHalfW * (nextRx / resizeTarget.baseScaleX)
+                    : resizeTarget.baseHalfW;
+                const rawHalfH =
+                  axis === 'y' && resizeTarget.baseScaleY > 0
+                    ? resizeTarget.baseHalfH * (nextRy / resizeTarget.baseScaleY)
+                    : resizeTarget.baseHalfH;
+                const snapped = snapResizeBounds({
+                  baseX: resizeTarget.baseX,
+                  baseY: resizeTarget.baseY,
+                  baseHalfW: resizeTarget.baseHalfW,
+                  baseHalfH: resizeTarget.baseHalfH,
+                  rawHalfW,
+                  rawHalfH,
+                  minHalfW: 0.25,
+                  minHalfH: 0.25,
+                  maxHalfW: axis === 'x' && resizeTarget.baseScaleX > 0 ? (resizeTarget.baseHalfW / resizeTarget.baseScaleX) * 10 : resizeTarget.baseHalfW,
+                  maxHalfH: axis === 'y' && resizeTarget.baseScaleY > 0 ? (resizeTarget.baseHalfH / resizeTarget.baseScaleY) * 10 : resizeTarget.baseHalfH,
+                  sx: axis === 'x' ? sx : 0,
+                  sy: axis === 'y' ? sy : 0,
+                  centerAnchored,
+                  lockAspect: false,
+                  linesX: snap.linesX,
+                  linesY: snap.linesY,
+                  thresholdX,
+                  thresholdY,
+                  rotationDeg: resizeTarget.baseRotation,
+                  stageAspect,
+                });
+                if (axis === 'x' && snapped.guideX !== null && resizeTarget.baseHalfW > 0) {
+                  nextRx = Math.max(0, Math.min(10, Math.round(resizeTarget.baseScaleX * (snapped.halfW / resizeTarget.baseHalfW) * 1000) / 1000));
+                  resizeGuideX = snapped.guideX;
+                }
+                if (axis === 'y' && snapped.guideY !== null && resizeTarget.baseHalfH > 0) {
+                  nextRy = Math.max(0, Math.min(10, Math.round(resizeTarget.baseScaleY * (snapped.halfH / resizeTarget.baseHalfH) * 1000) / 1000));
+                  resizeGuideY = snapped.guideY;
+                }
+              }
               const shift = centerAnchored
                 ? { x: 0, y: 0 }
                 : rotateLocalPctToStage(
@@ -1466,11 +1672,53 @@ export function StageViewport({
           1,
           150
         );
-        if (!altKey && shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0 && resizeTarget.baseH > 0) {
+        const lockRatio = !altKey && shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0 && resizeTarget.baseH > 0;
+        if (lockRatio) {
           if (Math.abs(uDx) >= Math.abs(uDy)) {
             nextH = clamp((resizeTarget.baseH * nextW) / resizeTarget.baseW, 1, 150);
           } else {
             nextW = clamp((resizeTarget.baseW * nextH) / resizeTarget.baseH, 1, 150);
+          }
+        }
+        const hasGroup = Boolean(
+          resizeTarget.groupBase &&
+            resizeTarget.groupBase.length > 0 &&
+            resizeTarget.baseW > 0
+        );
+        if (canSnap && snap && !hasGroup) {
+          const snapped = snapResizeBounds({
+            baseX: resizeTarget.baseX,
+            baseY: resizeTarget.baseY,
+            baseHalfW: (resizeTarget.baseW * scaleFactor) / 2,
+            baseHalfH: (resizeTarget.baseH * scaleFactor) / 2,
+            rawHalfW: (nextW * scaleFactor) / 2,
+            rawHalfH: (nextH * scaleFactor) / 2,
+            minHalfW: (1 * scaleFactor) / 2,
+            minHalfH: (1 * scaleFactor) / 2,
+            maxHalfW: (150 * scaleFactor) / 2,
+            maxHalfH: (150 * scaleFactor) / 2,
+            sx: resizeAxis === 'y' ? 0 : sx,
+            sy: resizeAxis === 'x' ? 0 : sy,
+            centerAnchored: altKey,
+            lockAspect: lockRatio,
+            linesX: snap.linesX,
+            linesY: snap.linesY,
+            thresholdX,
+            thresholdY,
+            rotationDeg: resizeTarget.baseRotation,
+            stageAspect,
+          });
+          if (snapped.guideX !== null) {
+            nextW = clamp((snapped.halfW * 2) / scaleFactor, 1, 150);
+            resizeGuideX = snapped.guideX;
+          }
+          if (snapped.guideY !== null) {
+            nextH = clamp((snapped.halfH * 2) / scaleFactor, 1, 150);
+            resizeGuideY = snapped.guideY;
+          }
+          if (lockRatio && (snapped.guideX !== null || snapped.guideY !== null)) {
+            nextW = clamp((snapped.halfW * 2) / scaleFactor, 1, 150);
+            nextH = clamp((snapped.halfH * 2) / scaleFactor, 1, 150);
           }
         }
         const shift = altKey
@@ -1480,11 +1728,7 @@ export function StageViewport({
               ((nextH - resizeTarget.baseH) * scaleFactor * sy) / 2,
               resizeTarget.baseRotation
             );
-        if (
-          resizeTarget.groupBase &&
-          resizeTarget.groupBase.length > 0 &&
-          resizeTarget.baseW > 0
-        ) {
+        if (hasGroup && resizeTarget.groupBase) {
           const factorX = resizeTarget.baseW > 0 ? nextW / resizeTarget.baseW : 1;
           const factorY = resizeTarget.baseH > 0 ? nextH / resizeTarget.baseH : 1;
           onResizeGroupMembers?.(resizeTarget.groupBase, factorX, factorY);
@@ -1505,11 +1749,51 @@ export function StageViewport({
         );
         const visualScaleX = Math.max(0.05, resizeTarget.baseScale * resizeTarget.baseScaleX);
         const uDx = localDx / visualScaleX;
-        const nextW = clamp(
+        let nextW = clamp(
           resizeTarget.baseW + uDx * sx * (altKey ? 2 : 1),
           2,
           100
         );
+        const hasGroup = Boolean(
+          resizeTarget.groupBase &&
+            resizeTarget.groupBase.length > 0 &&
+            resizeTarget.baseW > 0
+        );
+        if (canSnap && snap && !hasGroup) {
+          const rawHalfW = resizeTarget.baseHalfW + ((nextW - resizeTarget.baseW) * visualScaleX) / 2;
+          const minHalfW = Math.max(1, resizeTarget.baseHalfW + ((2 - resizeTarget.baseW) * visualScaleX) / 2);
+          const maxHalfW = resizeTarget.baseHalfW + ((100 - resizeTarget.baseW) * visualScaleX) / 2;
+          const snapped = snapResizeBounds({
+            baseX: resizeTarget.baseX,
+            baseY: resizeTarget.baseY,
+            baseHalfW: resizeTarget.baseHalfW,
+            baseHalfH: resizeTarget.baseHalfH,
+            rawHalfW: Math.max(minHalfW, rawHalfW),
+            rawHalfH: resizeTarget.baseHalfH,
+            minHalfW,
+            minHalfH: resizeTarget.baseHalfH,
+            maxHalfW: Math.max(minHalfW, maxHalfW),
+            maxHalfH: resizeTarget.baseHalfH,
+            sx,
+            sy: 0,
+            centerAnchored: altKey,
+            lockAspect: false,
+            linesX: snap.linesX,
+            linesY: snap.linesY,
+            thresholdX,
+            thresholdY,
+            rotationDeg: resizeTarget.baseRotation,
+            stageAspect,
+          });
+          if (snapped.guideX !== null) {
+            nextW = clamp(
+              resizeTarget.baseW + ((snapped.halfW - resizeTarget.baseHalfW) * 2) / visualScaleX,
+              2,
+              100
+            );
+            resizeGuideX = snapped.guideX;
+          }
+        }
         const shift = altKey
           ? { x: 0, y: 0 }
           : rotateLocalPctToStage(
@@ -1517,11 +1801,7 @@ export function StageViewport({
               0,
               resizeTarget.baseRotation
             );
-        if (
-          resizeTarget.groupBase &&
-          resizeTarget.groupBase.length > 0 &&
-          resizeTarget.baseW > 0
-        ) {
+        if (hasGroup && resizeTarget.groupBase) {
           onResizeGroupMembers?.(
             resizeTarget.groupBase,
             nextW / resizeTarget.baseW,
@@ -1560,8 +1840,42 @@ export function StageViewport({
           if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
             onResizeGroupMembers?.(resizeTarget.groupBase, factor, factor);
           } else {
-            const nextScale = clampRatio(resizeTarget.baseScale * factor);
-            const appliedFactor = resizeTarget.baseScale > 0 ? nextScale / resizeTarget.baseScale : 1;
+            let nextScale = clampRatio(resizeTarget.baseScale * factor);
+            let appliedFactor = resizeTarget.baseScale > 0 ? nextScale / resizeTarget.baseScale : 1;
+            if (canSnap && snap && resizeTarget.baseScale > 0) {
+              const unitHalfW = resizeTarget.baseHalfW / resizeTarget.baseScale;
+              const unitHalfH = resizeTarget.baseHalfH / resizeTarget.baseScale;
+              const snapped = snapResizeBounds({
+                baseX: resizeTarget.baseX,
+                baseY: resizeTarget.baseY,
+                baseHalfW: resizeTarget.baseHalfW,
+                baseHalfH: resizeTarget.baseHalfH,
+                rawHalfW: resizeTarget.baseHalfW * appliedFactor,
+                rawHalfH: resizeTarget.baseHalfH * appliedFactor,
+                minHalfW: 0.25,
+                minHalfH: 0.25,
+                maxHalfW: unitHalfW * 10,
+                maxHalfH: unitHalfH * 10,
+                sx,
+                sy,
+                centerAnchored: altKey,
+                lockAspect: true,
+                linesX: snap.linesX,
+                linesY: snap.linesY,
+                thresholdX,
+                thresholdY,
+                rotationDeg: resizeTarget.baseRotation,
+                stageAspect,
+              });
+              if (snapped.guideX !== null || snapped.guideY !== null) {
+                const snapFactor =
+                  resizeTarget.baseHalfW > 0 ? snapped.halfW / resizeTarget.baseHalfW : appliedFactor;
+                nextScale = Math.max(0, Math.min(10, Math.round(resizeTarget.baseScale * snapFactor * 1000) / 1000));
+                appliedFactor = nextScale / resizeTarget.baseScale;
+                resizeGuideX = snapped.guideX;
+                resizeGuideY = snapped.guideY;
+              }
+            }
             const shift = altKey
               ? { x: 0, y: 0 }
               : rotateLocalPctToStage(
@@ -1590,7 +1904,36 @@ export function StageViewport({
           if (resizeTarget.groupBase && resizeTarget.groupBase.length > 0) {
             onResizeGroupMembers?.(resizeTarget.groupBase, 1, factor);
           } else {
-            const nextRy = clampRatio(resizeTarget.baseScaleY * factor);
+            let nextRy = clampRatio(resizeTarget.baseScaleY * factor);
+            if (canSnap && snap && resizeTarget.baseScaleY > 0) {
+              const rawHalfH = resizeTarget.baseHalfH * (nextRy / resizeTarget.baseScaleY);
+              const snapped = snapResizeBounds({
+                baseX: resizeTarget.baseX,
+                baseY: resizeTarget.baseY,
+                baseHalfW: resizeTarget.baseHalfW,
+                baseHalfH: resizeTarget.baseHalfH,
+                rawHalfW: resizeTarget.baseHalfW,
+                rawHalfH,
+                minHalfW: resizeTarget.baseHalfW,
+                minHalfH: 0.25,
+                maxHalfW: resizeTarget.baseHalfW,
+                maxHalfH: (resizeTarget.baseHalfH / resizeTarget.baseScaleY) * 10,
+                sx: 0,
+                sy,
+                centerAnchored: altKey,
+                lockAspect: false,
+                linesX: snap.linesX,
+                linesY: snap.linesY,
+                thresholdX,
+                thresholdY,
+                rotationDeg: resizeTarget.baseRotation,
+                stageAspect,
+              });
+              if (snapped.guideY !== null && resizeTarget.baseHalfH > 0) {
+                nextRy = Math.max(0, Math.min(10, Math.round(resizeTarget.baseScaleY * (snapped.halfH / resizeTarget.baseHalfH) * 1000) / 1000));
+                resizeGuideY = snapped.guideY;
+              }
+            }
             const shift = altKey
               ? { x: 0, y: 0 }
               : rotateLocalPctToStage(
@@ -1624,11 +1967,46 @@ export function StageViewport({
           4,
           90
         );
-        if (!altKey && shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0 && resizeTarget.baseH > 0) {
+        const lockRatio = !altKey && shiftKey && resizeAxis === 'both' && resizeTarget.baseW > 0 && resizeTarget.baseH > 0;
+        if (lockRatio) {
           if (Math.abs(dxPct) >= Math.abs(dyPct)) {
             nextH = clamp((resizeTarget.baseH * nextW) / resizeTarget.baseW, 4, 90);
           } else {
             nextW = clamp((resizeTarget.baseW * nextH) / resizeTarget.baseH, 5, 96);
+          }
+        }
+        if (canSnap && snap) {
+          const snapped = snapResizeBounds({
+            baseX: resizeTarget.baseX,
+            baseY: resizeTarget.baseY,
+            baseHalfW: resizeTarget.baseW / 2,
+            baseHalfH: resizeTarget.baseH / 2,
+            rawHalfW: nextW / 2,
+            rawHalfH: nextH / 2,
+            minHalfW: 2.5,
+            minHalfH: 2,
+            maxHalfW: 48,
+            maxHalfH: 45,
+            sx: resizeAxis === 'y' ? 0 : sx,
+            sy: resizeAxis === 'x' ? 0 : sy,
+            centerAnchored: altKey,
+            lockAspect: lockRatio,
+            linesX: snap.linesX,
+            linesY: snap.linesY,
+            thresholdX,
+            thresholdY,
+          });
+          if (snapped.guideX !== null) {
+            nextW = clamp(snapped.halfW * 2, 5, 96);
+            resizeGuideX = snapped.guideX;
+          }
+          if (snapped.guideY !== null) {
+            nextH = clamp(snapped.halfH * 2, 4, 90);
+            resizeGuideY = snapped.guideY;
+          }
+          if (lockRatio && (snapped.guideX !== null || snapped.guideY !== null)) {
+            nextW = clamp(snapped.halfW * 2, 5, 96);
+            nextH = clamp(snapped.halfH * 2, 4, 90);
           }
         }
         const nextX = altKey
@@ -1644,6 +2022,11 @@ export function StageViewport({
           yPct: nextY,
         });
       }
+      setSnapGuides((prev) =>
+        prev.x === resizeGuideX && prev.y === resizeGuideY
+          ? prev
+          : { x: resizeGuideX, y: resizeGuideY }
+      );
       return;
     }
 
@@ -1657,7 +2040,7 @@ export function StageViewport({
       let guideX: number | null = null;
       let guideY: number | null = null;
       const snap = snapDataRef.current;
-      if (snap && !altKey) {
+      if (snap && snapEnabled && !altKey) {
         const sx = snapAxis(
           nextX,
           snap.halfW,
@@ -2004,12 +2387,18 @@ export function StageViewport({
           className={`pointer-events-none flex w-full flex-col ${alignClass}`}
           style={{
             padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
+            minHeight:
+              title.minHeightPct && title.minHeightPct > 0 && stageSize.height > 0
+                ? `${((title.minHeightPct / 100) * stageSize.height).toFixed(2)}px`
+                : undefined,
+            justifyContent:
+              title.minHeightPct && title.minHeightPct > 0 ? 'center' : undefined,
             boxSizing: 'border-box',
             backgroundColor:
               (title.bgOpacity ?? 0) > 0.01 ? layout.bgColorCss : undefined,
             border:
               layout.borderPx > 0
-                ? `${layout.borderPx}px solid ${layout.borderColorCss}`
+                ? formatCssBorder(layout.borderPx, layout.borderStyle, layout.borderColorCss)
                 : undefined,
             borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
             ...(titleShadowFilter ? { filter: titleShadowFilter } : {}),
@@ -2695,7 +3084,8 @@ export function StageViewport({
             transitionIn: layer.transitionIn,
             transitionOut: layer.transitionOut,
           });
-          const layerOverscan = layer.fitMode === 'cover' ? 1.3 : 1;
+          const layerBorder = resolveObjectBorder(layer, borderScaleUnit);
+          const layerOverscan = layer.fitMode === 'cover' && !layerBorder.hasFrameEffect ? 1.3 : 1;
           const layerSizePct = (layer.fitMode === 'cover' ? 100 : 78).toFixed(2);
           const layerPosK = layer.fitMode === 'cover' ? 1 : 100 / 78;
           const layerX = tr.xPct + objTr.offsetXPct;
@@ -2742,7 +3132,6 @@ export function StageViewport({
           const objectShadowFilter = formatCssDropShadow(layer.shadow, shadowScaleUnit, {
             isFloatingLayer: isFloatingObject,
           });
-          const layerBorder = resolveObjectBorder(layer, borderScaleUnit);
           const layerFrameBorder = formatCssBorder(
             layerBorder.widthPx,
             layerBorder.style,
@@ -2960,13 +3349,49 @@ export function StageViewport({
       className={
         compactPreview
           ? 'flex h-full w-full items-center justify-center overflow-hidden bg-[#0F172A]'
-          : 'flex min-h-0 w-full items-center justify-center bg-[#020617] p-4 sm:p-6 lg:h-full'
+          : 'relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#020617] lg:h-full'
       }
     >
       <div
+        ref={scrollViewportRef}
+        data-testid="stage-scroll-viewport"
+        onPointerDownCapture={(e) => {
+          if (compactPreview || cameraEditMode) return;
+          if (panMode || e.button === 1) {
+            const vp = scrollViewportRef.current;
+            if (!vp) return;
+            e.preventDefault();
+            e.stopPropagation();
+            panDragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              scrollLeft: vp.scrollLeft,
+              scrollTop: vp.scrollTop,
+            };
+            setIsPanning(true);
+          }
+        }}
+        className={
+          compactPreview
+            ? 'flex h-full w-full items-center justify-center overflow-hidden'
+            : `studio-scroll flex-1 min-h-0 w-full overflow-auto ${
+                panMode ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''
+              }`
+        }
+      >
+        <div
+          className={
+            compactPreview
+              ? 'flex h-full w-full items-center justify-center'
+              : 'flex min-h-full min-w-full p-4 sm:p-6'
+          }
+        >
+      <div
         ref={containerRef}
+        data-testid="stage-canvas"
+        data-zoom={stageZoom}
         onPointerDown={() => {
-          if (!subtitleFocus) onClearSelection?.();
+          if (!subtitleFocus && !panMode) onClearSelection?.();
         }}
         onPointerUp={handlePointerUp}
         style={
@@ -2977,7 +3402,7 @@ export function StageViewport({
         className={
           compactPreview
             ? 'relative h-full w-full bg-[#0F172A] select-none'
-            : `relative border border-slate-700 bg-[#0F172A] shadow-2xl select-none ${
+            : `relative m-auto shrink-0 border border-slate-700 bg-[#0F172A] shadow-2xl select-none ${
                 frameBox.width > 0
                   ? ''
                   : isPortrait
@@ -3167,7 +3592,8 @@ export function StageViewport({
             const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
             if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
             const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
-            const overscan = layer.fitMode === 'cover' ? 1.3 : 1;
+            const hasBorderFrame = resolveObjectBorder(layer, 1).hasFrameEffect;
+            const overscan = layer.fitMode === 'cover' && !hasBorderFrame ? 1.3 : 1;
             const half = layerHalfSizePct(
               layer,
               tr.scale * overscan,
@@ -3185,6 +3611,7 @@ export function StageViewport({
                 color: 'cyan',
                 titleForAxis: () => 'Tarik untuk mengubah skala layer (Alt = dari tengah)',
                 onStart: (e, axis, sx, sy) => {
+                  beginSnap('layer', layer.id, half.halfW, half.halfH);
                   const { cx, cy, oppX, oppY } = computeOppositePx(
                     tr.xPct,
                     tr.yPct,
@@ -3261,7 +3688,8 @@ export function StageViewport({
                 rotationDeg: shapeRotation,
                 color: 'indigo',
                 titleForAxis: () => 'Tarik untuk mengatur lebar & tinggi (Shift = kunci rasio, Alt = dari tengah)',
-                onStart: (e, axis, sx, sy) =>
+                onStart: (e, axis, sx, sy) => {
+                  beginSnap('shape', shape.id, halfW, halfH);
                   setResizeTarget({
                     type: 'shape',
                     id: shape.id,
@@ -3277,7 +3705,8 @@ export function StageViewport({
                     sx,
                     sy,
                     groupBase: shape.groupId ? collectGroupMembers(shape.groupId) : undefined,
-                  }),
+                  });
+                },
               })
             );
           }
@@ -3328,12 +3757,16 @@ export function StageViewport({
                         ? 'Tarik untuk mengatur skala tinggi teks'
                         : 'Tarik sudut untuk mengatur skala teks proporsional (Alt = dari tengah)',
                   onStart: (e, axis, sx, sy) => {
+                    beginSnap('text', textObj.id, halfW, halfH);
                     if (axis === 'x') {
                       setResizeTarget({
                         type: 'text',
                         id: textObj.id,
                         baseW: textObj.widthPct ?? 86,
                         baseX: cxPct,
+                        baseY: cyPct,
+                        baseHalfW: halfW,
+                        baseHalfH: halfH,
                         baseScale: scale,
                         baseScaleX: scaleXRatio,
                         baseRotation: rotation,
@@ -3410,7 +3843,8 @@ export function StageViewport({
                   rotationDeg: 0,
                   color: 'indigo',
                   titleForAxis: () => 'Tarik untuk mengatur lebar & tinggi kotak subtitle (Shift = kunci rasio)',
-                  onStart: (e, axis, sx, sy) =>
+                  onStart: (e, axis, sx, sy) => {
+                    beginSnap('subtitle', undefined, actualW / 2, actualH / 2);
                     setResizeTarget({
                       type: 'subtitle',
                       baseW: actualW,
@@ -3422,7 +3856,8 @@ export function StageViewport({
                       axis,
                       sx,
                       sy,
-                    }),
+                    });
+                  },
                 })
               );
             }
@@ -3431,9 +3866,15 @@ export function StageViewport({
           return nodes.length > 0 ? <>{nodes}</> : null;
         })()}
 
-        {/* Garis bantu snap saat objek digeser (Alt = nonaktifkan snap) */}
-        {dragTarget && (snapGuides.x !== null || snapGuides.y !== null) && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30">
+        {/* Garis bantu snap saat objek digeser atau diubah ukurannya (Alt = nonaktifkan snap drag) */}
+        {(dragTarget || resizeTarget) && (snapGuides.x !== null || snapGuides.y !== null) && (
+          <div
+            aria-hidden="true"
+            data-testid="snap-guides"
+            data-snap-x={snapGuides.x !== null ? String(snapGuides.x) : ''}
+            data-snap-y={snapGuides.y !== null ? String(snapGuides.y) : ''}
+            className="pointer-events-none absolute inset-0 z-30"
+          >
             {snapGuides.x !== null && (
               <div
                 className="absolute bottom-0 top-0 w-px bg-cyan-300 shadow-[0_0_4px_rgba(103,232,249,0.9)]"
@@ -3529,6 +3970,8 @@ export function StageViewport({
             </div>
           </div>
         )}
+      </div>
+        </div>
       </div>
     </div>
   );

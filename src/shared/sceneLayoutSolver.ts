@@ -10,6 +10,7 @@ import type {
   SceneTextOverlay,
 } from './comicTypes.ts';
 import { evaluateLayerAtTime } from './motionEngine.ts';
+import { resolveObjectBorder } from './objectBorder.ts';
 import { evaluateObjectTransitionAtTime } from './sceneTransitions.ts';
 
 export interface LayoutBoxPct {
@@ -1230,19 +1231,31 @@ export function resolveSceneLayoutCollisions(
 
   const applyUnitShift = (unit: LayoutUnit, dx: number, dy: number, scaleMul = 1) => {
     if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01 && scaleMul === 1) return;
+    const pivotX = unit.box.cx;
+    const pivotY = unit.box.cy;
+    const isMultiTextCluster = unit.textIndices.length > 1;
     for (const li of unit.layerIndices) {
       const layer = layers[li];
       layer.keyframes = shiftKeyframes(layer.keyframes, dx, dy, scaleMul) || [];
     }
     for (const ti of unit.textIndices) {
       const tx = texts[ti];
-      tx.xPct = round2(clamp(tx.xPct + dx, band.safeLeft + 4, band.safeRight - 4));
-      tx.yPct = round2(clamp(tx.yPct + dy, band.safeTop + 2, band.safeBottom - 2));
+      const oldX = tx.xPct;
+      const oldY = tx.yPct;
+      const relX = isMultiTextCluster && scaleMul !== 1 ? pivotX + (oldX - pivotX) * scaleMul : oldX;
+      const relY = isMultiTextCluster && scaleMul !== 1 ? pivotY + (oldY - pivotY) * scaleMul : oldY;
+      const nextX = round2(clamp(relX + dx, band.safeLeft + 4, band.safeRight - 4));
+      const nextY = round2(clamp(relY + dy, band.safeTop + 2, band.safeBottom - 2));
+      tx.xPct = nextX;
+      tx.yPct = nextY;
       if (scaleMul !== 1) {
         tx.fontSize = Math.max(11, Math.round(tx.fontSize * scaleMul));
-        tx.widthPct = round2(clamp(tx.widthPct * scaleMul, 26, 86));
+        tx.widthPct = round2(clamp(tx.widthPct * scaleMul, isMultiTextCluster ? 18 : 26, 86));
+        if (typeof tx.minHeightPct === 'number' && tx.minHeightPct > 0) {
+          tx.minHeightPct = round2(Math.max(4, tx.minHeightPct * scaleMul));
+        }
       }
-      tx.keyframes = shiftKeyframes(tx.keyframes, dx, dy) || [];
+      tx.keyframes = shiftKeyframes(tx.keyframes, nextX - oldX, nextY - oldY) || [];
     }
     for (const si of unit.shapeIndices) {
       const sh = shapes[si];
@@ -1315,13 +1328,43 @@ export function resolveSceneLayoutCollisions(
     });
   });
 
+  // Satukan klaster sisipan teks berkotak yang tampil bersamaan (baris/grid/tumpukan)
+  // agar resolver tabrakan memindahkannya secara utuh tanpa merusak kesejajaran atau tinggi seragam.
+  const ungroupedBoxedItems = texts
+    .map((tx, ti) => ({ tx, ti, win: getTimeWindow(tx, dur) }))
+    .filter(({ tx }) => !tx.groupId && isBoxedTextInsertOverlay(tx));
+  const boxedClusterByTextIdx = new Map<number, string>();
+  const boxedVisited = new Set<number>();
+  for (let i = 0; i < ungroupedBoxedItems.length; i++) {
+    if (boxedVisited.has(i)) continue;
+    const queue = [i];
+    boxedVisited.add(i);
+    const members: number[] = [];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      members.push(ungroupedBoxedItems[cur].ti);
+      for (let j = 0; j < ungroupedBoxedItems.length; j++) {
+        if (boxedVisited.has(j)) continue;
+        if (windowsOverlap(ungroupedBoxedItems[cur].win, ungroupedBoxedItems[j].win)) {
+          boxedVisited.add(j);
+          queue.push(j);
+        }
+      }
+    }
+    if (members.length >= 2) {
+      const clusterKey = `__boxed_cluster_${members.join('_')}`;
+      members.forEach((ti) => boxedClusterByTextIdx.set(ti, clusterKey));
+    }
+  }
+
   texts.forEach((tx, ti) => {
     if (tx.enabled === false) return;
     const box = estimateTextOverlayBox(tx, aspectRatio);
     const win = getTimeWindow(tx, dur);
     const isTitle = tx.id === '__title_card__';
-    if (tx.groupId) {
-      const existing = unitsByGroup.get(tx.groupId);
+    const clusterKey = tx.groupId || boxedClusterByTextIdx.get(ti);
+    if (clusterKey) {
+      const existing = unitsByGroup.get(clusterKey);
       if (existing) {
         existing.textIndices.push(ti);
         existing.box = unionBoxes([existing.box, box]);
@@ -1332,8 +1375,8 @@ export function resolveSceneLayoutCollisions(
         };
         return;
       }
-      unitsByGroup.set(tx.groupId, {
-        id: `grp-${tx.groupId}`,
+      unitsByGroup.set(clusterKey, {
+        id: `grp-${clusterKey}`,
         priority: isTitle ? 1 : 3,
         kind: isTitle ? 'title' : 'text',
         timeWindow: win,
@@ -1667,7 +1710,10 @@ export function resolveLinkedShapeFrame(opts: {
   // Padding seragam secara piksel di keempat sisi
   const padW = isPortrait ? 2.4 : 1.4;
   const padH = isPortrait ? padW * (9 / 16) : padW * (16 / 9);
-  const overscan = linkedLayer.fitMode === 'cover' ? 1.3 : 1;
+  const overscan =
+    linkedLayer.fitMode === 'cover' && !resolveObjectBorder(linkedLayer, 1).hasFrameEffect
+      ? 1.3
+      : 1;
   const settledScale = Math.max(0.05, settledLayer.scale * overscan);
   const liveScale = Math.max(0, tr.scale * overscan);
   const baseWidthPct = Math.max(1, (wAt1 + padW) * settledScale);

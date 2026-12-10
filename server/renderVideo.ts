@@ -742,16 +742,23 @@ async function executeRenderJob(
       const imgRatio = img.width / img.height;
       let baseW = width;
       let baseH = height;
+      const borderUnit = getBorderScaleUnit(width, height);
+      const border = resolveObjectBorder(layer, borderUnit);
       if (layer.fitMode === 'cover') {
-        if (imgRatio > canvasRatio) {
-          baseH = height;
-          baseW = height * imgRatio;
-        } else {
+        if (border.hasFrameEffect) {
           baseW = width;
-          baseH = width / imgRatio;
+          baseH = height;
+        } else {
+          if (imgRatio > canvasRatio) {
+            baseH = height;
+            baseW = height * imgRatio;
+          } else {
+            baseW = width;
+            baseH = width / imgRatio;
+          }
+          baseW = baseW * 1.3 + 2;
+          baseH = baseH * 1.3 + 2;
         }
-        baseW = baseW * 1.3 + 2;
-        baseH = baseH * 1.3 + 2;
       } else {
         if (imgRatio > canvasRatio) {
           baseW = width * 0.78;
@@ -777,8 +784,6 @@ async function executeRenderJob(
       const shadowKey = serializeObjectShadowKey(layer.shadow, {
         isFloatingLayer: isFloatingObject,
       });
-      const borderUnit = getBorderScaleUnit(width, height);
-      const border = resolveObjectBorder(layer, borderUnit);
       const borderKey = serializeObjectBorderKey(layer);
       const key = `${layer.imageSrc}|${layer.fitMode}|${Math.round(baseW)}x${Math.round(baseH)}|${scaleMult.toFixed(2)}|${filterStr || 'none'}|${pad}|${shadowKey}|${borderKey}`;
 
@@ -810,7 +815,23 @@ async function executeRenderJob(
         const innerH = Math.max(2, baseH - padY * 2);
         compCtx.imageSmoothingEnabled = true;
         compCtx.imageSmoothingQuality = 'high';
-        compCtx.drawImage(img, padX, padY, innerW, innerH);
+        if (layer.fitMode === 'cover') {
+          const targetRatio = innerW / Math.max(1, innerH);
+          let sx = 0;
+          let sy = 0;
+          let sw = img.width;
+          let sh = img.height;
+          if (imgRatio > targetRatio) {
+            sw = img.height * targetRatio;
+            sx = (img.width - sw) / 2;
+          } else if (imgRatio < targetRatio) {
+            sh = img.width / targetRatio;
+            sy = (img.height - sh) / 2;
+          }
+          compCtx.drawImage(img, sx, sy, sw, sh, padX, padY, innerW, innerH);
+        } else {
+          compCtx.drawImage(img, padX, padY, innerW, innerH);
+        }
         compCtx.restore();
         if (border.widthPx > 0) {
           drawCanvasObjectBorder(compCtx, 0, 0, baseW, baseH, border.radiusPx, {
@@ -1112,16 +1133,22 @@ async function executeRenderJob(
         } else if (videoImg) {
           const imgRatio = videoImg.width / videoImg.height;
           layerAspectById.set(layer.id, imgRatio);
+          const drawBorderCheck = resolveObjectBorder(layer, borderUnit);
           if (layer.fitMode === 'cover') {
-            if (imgRatio > canvasRatio) {
-              drawH = height;
-              drawW = height * imgRatio;
-            } else {
+            if (drawBorderCheck.hasFrameEffect) {
               drawW = width;
-              drawH = width / imgRatio;
+              drawH = height;
+            } else {
+              if (imgRatio > canvasRatio) {
+                drawH = height;
+                drawW = height * imgRatio;
+              } else {
+                drawW = width;
+                drawH = width / imgRatio;
+              }
+              drawW = drawW * 1.3 + 2;
+              drawH = drawH * 1.3 + 2;
             }
-            drawW = drawW * 1.3 + 2;
-            drawH = drawH * 1.3 + 2;
           } else {
             if (imgRatio > canvasRatio) {
               drawW = width * 0.78;

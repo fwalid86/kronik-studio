@@ -825,6 +825,7 @@ export interface AssistantAction {
   fillOpacity?: number;
   strokeColor?: string;
   strokeWidth?: number;
+  strokeStyle?: 'solid' | 'dashed' | 'dotted' | 'double';
   strokeOpacity?: number;
   borderRadius?: number;
   fontFamily?: 'sans' | 'serif' | 'mono';
@@ -835,8 +836,15 @@ export interface AssistantAction {
   accentColor?: string;
   bgColor?: string;
   bgOpacity?: number;
+  borderEnabled?: boolean;
+  borderStyle?: 'solid' | 'dashed' | 'dotted' | 'double';
   borderColor?: string;
   borderWidth?: number;
+  borderOpacity?: number;
+  padding?: number;
+  paddingBgColor?: string;
+  paddingBgOpacity?: number;
+  minHeightPct?: number;
   onlyMissing?: boolean;
   visualMode?: 'auto' | 'ai' | 'free-stock';
   keyframes?: Array<{

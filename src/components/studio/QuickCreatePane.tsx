@@ -388,7 +388,7 @@ export function QuickCreatePane({
                 Satu Topik, Siap Dipreview.
               </h1>
               <p className="text-sm leading-relaxed text-slate-400">
-                Masukkan topik cerita atau investigasi. Sistem akan menulis narasi, membuat voiceover, menyinkronkan subtitle, mengisi visual dan animasi, lalu memasang musik latar agar Anda bisa memutar preview dulu sebelum memutuskan render.
+                Masukkan topik cerita atau investigasi. Sistem akan menulis narasi, membuat voiceover lebih dulu, memecah narasi menjadi subtitle akurat, merancang pergantian shot dan objek sisipan kontekstual dengan AI mengikuti pecahan subtitle, mengisi visual serta animasi, lalu memasang musik latar agar Anda bisa memutar preview dulu sebelum memutuskan render.
               </p>
             </div>
 

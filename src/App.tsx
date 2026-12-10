@@ -5,19 +5,31 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceBetween,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceBetween,
   Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Crosshair,
   Diamond,
   Film,
   Flag,
   FolderOpen,
   Frame,
   Grid3X3,
+  Hand,
   HelpCircle,
   Loader2,
+  Magnet,
+  Maximize,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -40,6 +52,8 @@ import {
   Upload,
   Download,
   FileText,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
   AiImageProviderId,
@@ -121,7 +135,26 @@ import {
   evaluateLayerAtTime,
   getEffectiveSceneDuration,
 } from './shared/motionEngine';
-import { resolveSceneTransition } from './shared/sceneTransitions';
+import { BOOK_PAGE_TURN_PRESET, resolveSceneTransition } from './shared/sceneTransitions';
+import { normalizeObjectBorderStyle, resolveObjectBorder } from './shared/objectBorder';
+import { layoutTitleCard } from './shared/titleLayout';
+import {
+  getSubtitleDisplayDurationSec,
+  layoutSubtitle,
+  resolveVoiceoverStartSec,
+} from './shared/subtitleLayout';
+import { measureTextBrowser } from './utils/canvasTextMeasure';
+import {
+  computeLayerHalfSizePct,
+  computeObjectAlignPatches,
+  formatStageZoomLabel,
+  STAGE_ZOOM_PRESETS,
+  stepStageZoom,
+  type AlignBoxItem,
+  type AlignMode,
+  type AlignScope,
+  type StageZoomValue,
+} from './shared/canvasSnapAndAlign';
 import { buildSrt, buildVtt, parseSubtitleFile, srtFileName, vttFileName } from './utils/subtitleExport';
 import { buildProjectTimeline, gaplessAudio } from './utils/gaplessAudioScheduler';
 import {
@@ -197,7 +230,7 @@ type WorkspacePresetId =
   | 'subtitle'
   | 'audio'
   | 'export';
-type StageZoomOption = 'fit' | 0.5 | 0.75 | 1 | 1.25;
+type StageZoomOption = StageZoomValue;
 
 function createInitialQuickStages(): QuickPipelineStageState[] {
   return [
@@ -530,6 +563,10 @@ export default function App() {
   const [attachedNewsMode, setAttachedNewsMode] = useState<NewsKronikMode>('auto');
   const [attachedNewsPresetId, setAttachedNewsPresetId] = useState(0);
   const [stageZoom, setStageZoom] = useState<StageZoomOption>('fit');
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [panMode, setPanMode] = useState(false);
+  const [alignScope, setAlignScope] = useState<AlignScope>('selection');
+  const [stageMediaAspects, setStageMediaAspects] = useState<Record<string, number>>({});
   const [showGuides, setShowGuides] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
 
@@ -1392,12 +1429,29 @@ export default function App() {
   const updateActiveScene = useCallback(
     (patch: Partial<ComicScene>) => {
       if (!activeScene) return;
-      updateActiveProject((proj) => ({
-        ...proj,
-        scenes: proj.scenes.map((sc) =>
+      updateActiveProject((proj) => {
+        const target = proj.scenes.find((sc) => sc.id === activeScene.id);
+        let nextScenes = proj.scenes.map((sc) =>
           sc.id === activeScene.id ? { ...sc, ...patch } : sc
-        ),
-      }));
+        );
+        if (patch.subtitle && target) {
+          const prevSub = target.subtitle;
+          const nextStyleAll = extractSubtitleStyleProps(patch.subtitle);
+          const changedStyle: Partial<SubtitleConfig> = {};
+          for (const [k, v] of Object.entries(nextStyleAll) as Array<[keyof SubtitleConfig, unknown]>) {
+            if (prevSub?.[k] !== v) {
+              (changedStyle as Record<string, unknown>)[k] = v;
+            }
+          }
+          if (Object.keys(changedStyle).length > 0) {
+            nextScenes = syncSubtitleStyleAcrossScenes(nextScenes, changedStyle);
+          }
+        }
+        return {
+          ...proj,
+          scenes: nextScenes,
+        };
+      });
     },
     [activeScene, updateActiveProject]
   );
@@ -4428,6 +4482,356 @@ export default function App() {
     shortcutHelpOpen,
   ]);
 
+  const alignableItems = useMemo((): AlignBoxItem[] => {
+    if (!activeScene) return [];
+    const isPortrait = activeProject.aspectRatio === '9:16';
+    const refStage = isPortrait ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 };
+    const boxAspect = isPortrait ? 9 / 16 : 16 / 9;
+    const dur =
+      activeSpan?.durationSec ??
+      getEffectiveSceneDuration(activeScene, activeProject.audioSettings.autoFitSceneDuration);
+
+    const buildLayerItem = (layer: SceneLayer): AlignBoxItem => {
+      const tr = evaluateLayerAtTime(layer, activeScene, localTimeSec, dur);
+      const hasBorderFrame = resolveObjectBorder(layer, 1).hasFrameEffect;
+      const overscan = layer.fitMode === 'cover' && !hasBorderFrame ? 1.3 : 1;
+      const { halfW, halfH } = computeLayerHalfSizePct({
+        fitMode: layer.fitMode,
+        boxAspect,
+        mediaAspect: stageMediaAspects[layer.id],
+        scale: tr.scale * overscan,
+        scaleX: tr.scaleX,
+        scaleY: tr.scaleY,
+      });
+      return { kind: 'layer', id: layer.id, cx: tr.xPct, cy: tr.yPct, halfW, halfH };
+    };
+
+    const buildTextItem = (t: SceneTextOverlay): AlignBoxItem => {
+      const kf =
+        t.keyframes && t.keyframes.length > 0
+          ? evaluateKeyframesAtTime(t.keyframes, localTimeSec)
+          : null;
+      const effective = kf ? ({ ...t, xPct: kf.xPct, yPct: kf.yPct } as typeof t) : t;
+      const layout = layoutTitleCard(effective, refStage, measureTextBrowser);
+      const scale = kf?.scale ?? 1;
+      const scaleX = kf?.scaleX ?? 1;
+      const scaleY = kf?.scaleY ?? 1;
+      const halfW = layout
+        ? ((layout.boxWidth / 2 / refStage.width) * 100) * scale * scaleX
+        : ((t.widthPct ?? 86) / 2) * scale * scaleX;
+      const halfH = layout
+        ? ((layout.boxHeight / 2 / refStage.height) * 100) * scale * scaleY
+        : 6 * scale * scaleY;
+      return {
+        kind: 'text',
+        id: t.id,
+        cx: kf?.xPct ?? t.xPct ?? 50,
+        cy: kf?.yPct ?? t.yPct ?? 50,
+        halfW,
+        halfH,
+      };
+    };
+
+    const buildShapeItem = (s: SceneShapeOverlay): AlignBoxItem => {
+      const kfs = s.keyframes || [];
+      const kf = kfs.length > 0 ? evaluateKeyframesAtTime(kfs, localTimeSec) : null;
+      const sc = (s.scale ?? 1) * (kf?.scale ?? 1);
+      const sx = kf?.scaleX ?? 1;
+      const sy = kf?.scaleY ?? 1;
+      return {
+        kind: 'shape',
+        id: s.id,
+        cx: kf?.xPct ?? s.xPct,
+        cy: kf?.yPct ?? s.yPct,
+        halfW: (s.widthPct * sc * sx) / 2,
+        halfH: (s.heightPct * sc * sy) / 2,
+      };
+    };
+
+    const isLinkedShape = (s: SceneShapeOverlay) =>
+      Boolean(s.linkedLayerId && activeScene.layers.some((l) => l.id === s.linkedLayerId));
+
+    if (multiSelection.length > 0) {
+      const items: AlignBoxItem[] = [];
+      for (const m of multiSelection) {
+        if (m.type === 'layer') {
+          const l = activeScene.layers.find((x) => x.id === m.id);
+          if (l) items.push(buildLayerItem(l));
+        } else if (m.type === 'text') {
+          const t = (activeScene.textOverlays || []).find((x) => x.id === m.id);
+          if (t) items.push(buildTextItem(t));
+        } else {
+          const s = (activeScene.shapes || []).find((x) => x.id === m.id);
+          if (s && !isLinkedShape(s)) items.push(buildShapeItem(s));
+        }
+      }
+      return items;
+    }
+
+    if (activeTab === 'group' && selectedGroupId) {
+      const items: AlignBoxItem[] = [];
+      for (const l of activeScene.layers) {
+        if (l.groupId === selectedGroupId) items.push(buildLayerItem(l));
+      }
+      for (const t of activeScene.textOverlays || []) {
+        if (t.groupId === selectedGroupId) items.push(buildTextItem(t));
+      }
+      for (const s of activeScene.shapes || []) {
+        if (s.groupId === selectedGroupId && !isLinkedShape(s)) items.push(buildShapeItem(s));
+      }
+      return items;
+    }
+
+    if (activeTab === 'subtitle') {
+      const layout = layoutSubtitle(
+        activeScene.subtitle,
+        refStage,
+        measureTextBrowser,
+        localTimeSec,
+        getSubtitleDisplayDurationSec(activeScene.durationSec, activeScene.audio?.durationSec),
+        activeScene.narrationText,
+        activeScene.audio?.wordTimings,
+        resolveVoiceoverStartSec(activeScene)
+      );
+      const halfW = layout
+        ? (layout.boxWidth / 2 / refStage.width) * 100
+        : activeScene.subtitle.widthPct
+          ? activeScene.subtitle.widthPct / 2
+          : 35;
+      const halfH = layout
+        ? (layout.boxHeight / 2 / refStage.height) * 100
+        : activeScene.subtitle.heightPct
+          ? activeScene.subtitle.heightPct / 2
+          : 8;
+      return [
+        {
+          kind: 'subtitle',
+          id: '__subtitle__',
+          cx: activeScene.subtitle.xPct,
+          cy: activeScene.subtitle.yPct,
+          halfW,
+          halfH,
+        },
+      ];
+    }
+
+    if (activeTab === 'audio' || activeTab === 'scene' || activeTab === 'narration') {
+      return [];
+    }
+
+    if (activeTab === 'shape' && selectedShapeId) {
+      const s = (activeScene.shapes || []).find((x) => x.id === selectedShapeId);
+      if (s && !isLinkedShape(s)) return [buildShapeItem(s)];
+    }
+
+    if (activeTab === 'text' && selectedTextId) {
+      const t = (activeScene.textOverlays || []).find((x) => x.id === selectedTextId);
+      if (t) return [buildTextItem(t)];
+    }
+
+    if (selectedLayerId) {
+      const l = activeScene.layers.find((x) => x.id === selectedLayerId);
+      if (l) return [buildLayerItem(l)];
+    }
+
+    if (selectedTextId) {
+      const t = (activeScene.textOverlays || []).find((x) => x.id === selectedTextId);
+      if (t) return [buildTextItem(t)];
+    }
+
+    if (selectedShapeId) {
+      const s = (activeScene.shapes || []).find((x) => x.id === selectedShapeId);
+      if (s && !isLinkedShape(s)) return [buildShapeItem(s)];
+    }
+
+    return [];
+  }, [
+    activeScene,
+    activeProject.aspectRatio,
+    activeProject.audioSettings.autoFitSceneDuration,
+    activeSpan,
+    localTimeSec,
+    stageMediaAspects,
+    multiSelection,
+    activeTab,
+    selectedGroupId,
+    selectedShapeId,
+    selectedTextId,
+    selectedLayerId,
+  ]);
+
+  const handleAlignObjects = useCallback(
+    (mode: AlignMode, scopeOverride?: AlignScope) => {
+      if (!activeScene || alignableItems.length === 0) return;
+      const scope: AlignScope =
+        alignableItems.length <= 1 ? 'canvas' : (scopeOverride ?? alignScope);
+      const patches = computeObjectAlignPatches(alignableItems, mode, scope);
+      if (patches.length === 0) return;
+
+      const byKey = new Map(patches.map((p) => [`${p.kind}:${p.id}`, p]));
+      const roundedT = Math.round(localTimeSec * 10) / 10;
+
+      const patchObjectKeyframes = (
+        kfs: LayerKeyframe[],
+        xPct: number,
+        yPct: number,
+        fallbackScale = 1,
+        fallbackRotation = 0
+      ): LayerKeyframe[] => {
+        const rawSel = selectedKeyframeId ? kfs.find((k) => k.id === selectedKeyframeId) : undefined;
+        const selKf = rawSel && Math.abs(rawSel.time - roundedT) < 0.15 ? rawSel : undefined;
+        if (!autoKeyframeRef.current && !selKf) {
+          if (kfs.length === 0) {
+            return [
+              {
+                id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                time: 0,
+                x: xPct,
+                y: yPct,
+                scale: fallbackScale,
+                scaleX: 1,
+                scaleY: 1,
+                rotation: fallbackRotation,
+                opacity: 1,
+                easing: 'easeInOut',
+              },
+            ];
+          }
+          return kfs.map((k) => ({ ...k, x: xPct, y: yPct }));
+        }
+        if (selKf) {
+          return kfs.map((k) => (k.id === selKf.id ? { ...k, x: xPct, y: yPct } : k));
+        }
+        const existing = kfs.find((k) => Math.abs(k.time - roundedT) < 0.03);
+        if (existing) {
+          return kfs.map((k) => (k.id === existing.id ? { ...k, x: xPct, y: yPct } : k));
+        }
+        const base = kfs.length > 0 ? evaluateKeyframesAtTime(kfs, roundedT) : null;
+        const newKf: LayerKeyframe = {
+          id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          time: roundedT,
+          x: xPct,
+          y: yPct,
+          scale: base?.scale ?? fallbackScale,
+          scaleX: base?.scaleX ?? 1,
+          scaleY: base?.scaleY ?? 1,
+          rotation: base?.rotationDeg ?? fallbackRotation,
+          opacity: base?.opacity ?? 1,
+          easing: 'easeInOut',
+        };
+        return [...kfs, newKf].sort((a, b) => a.time - b.time);
+      };
+
+      const scenePatch: Partial<ComicScene> = {};
+      let touchedLayers = false;
+      const nextLayers = activeScene.layers.map((l) => {
+        const p = byKey.get(`layer:${l.id}`);
+        if (!p) return l;
+        touchedLayers = true;
+        return { ...l, keyframes: patchObjectKeyframes(l.keyframes || [], p.xPct, p.yPct) };
+      });
+      if (touchedLayers) scenePatch.layers = nextLayers;
+
+      let touchedTexts = false;
+      const nextTexts = (activeScene.textOverlays || []).map((t) => {
+        const p = byKey.get(`text:${t.id}`);
+        if (!p) return t;
+        touchedTexts = true;
+        const kfs = t.keyframes || [];
+        const nextKfs =
+          kfs.length > 0 ? patchObjectKeyframes(kfs, p.xPct, p.yPct) : kfs;
+        return {
+          ...t,
+          ...(nextKfs.length <= 1 ? { xPct: p.xPct, yPct: p.yPct } : {}),
+          keyframes: nextKfs,
+        };
+      });
+      if (touchedTexts) scenePatch.textOverlays = nextTexts;
+
+      let touchedShapes = false;
+      const nextShapes = (activeScene.shapes || []).map((s) => {
+        const p = byKey.get(`shape:${s.id}`);
+        if (!p) return s;
+        touchedShapes = true;
+        const kfs = s.keyframes || [];
+        const nextKfs =
+          kfs.length > 0
+            ? patchObjectKeyframes(kfs, p.xPct, p.yPct, s.scale ?? 1, s.rotationDeg ?? 0)
+            : kfs;
+        return {
+          ...s,
+          ...(nextKfs.length <= 1 ? { xPct: p.xPct, yPct: p.yPct } : {}),
+          keyframes: nextKfs,
+        };
+      });
+      if (touchedShapes) scenePatch.shapes = nextShapes;
+
+      const subPatch = byKey.get('subtitle:__subtitle__');
+      if (subPatch) {
+        scenePatch.subtitle = {
+          ...activeScene.subtitle,
+          xPct: subPatch.xPct,
+          yPct: subPatch.yPct,
+        };
+      }
+
+      if (Object.keys(scenePatch).length > 0) {
+        updateActiveScene(scenePatch);
+      }
+    },
+    [
+      activeScene,
+      alignableItems,
+      alignScope,
+      localTimeSec,
+      selectedKeyframeId,
+      updateActiveScene,
+    ]
+  );
+
+  // Pintasan Zoom Kanvas: Ctrl/Cmd + =/+ (Zoom In), Ctrl/Cmd + - (Zoom Out), Ctrl/Cmd + 0 (Fit).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isInput) return;
+      if (
+        projectModalOpen ||
+        renderModalOpen ||
+        importModalOpen ||
+        assetLibraryOpen ||
+        promptModalOpen ||
+        shortcutHelpOpen
+      ) {
+        return;
+      }
+      if (event.key === '=' || event.key === '+' || event.code === 'NumpadAdd') {
+        event.preventDefault();
+        setStageZoom((prev) => stepStageZoom(prev, 1));
+      } else if (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract') {
+        event.preventDefault();
+        setStageZoom((prev) => stepStageZoom(prev, -1));
+      } else if (event.key === '0' || event.code === 'Numpad0') {
+        event.preventDefault();
+        setStageZoom('fit');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    projectModalOpen,
+    renderModalOpen,
+    importModalOpen,
+    assetLibraryOpen,
+    promptModalOpen,
+    shortcutHelpOpen,
+  ]);
+
   const handleUpdateSubtitleCues = (
     cues: Array<{ id: string; start: number; end: number; text: string }>
   ) => {
@@ -5367,10 +5771,29 @@ export default function App() {
 
   const handleUpdateSceneById = useCallback(
     (sceneId: string, patch: Partial<ComicScene>) => {
-      updateActiveProject((proj) => ({
-        ...proj,
-        scenes: proj.scenes.map((sc) => (sc.id === sceneId ? { ...sc, ...patch } : sc)),
-      }));
+      updateActiveProject((proj) => {
+        const target = proj.scenes.find((sc) => sc.id === sceneId);
+        let nextScenes = proj.scenes.map((sc) =>
+          sc.id === sceneId ? { ...sc, ...patch } : sc
+        );
+        if (patch.subtitle && target) {
+          const prevSub = target.subtitle;
+          const nextStyleAll = extractSubtitleStyleProps(patch.subtitle);
+          const changedStyle: Partial<SubtitleConfig> = {};
+          for (const [k, v] of Object.entries(nextStyleAll) as Array<[keyof SubtitleConfig, unknown]>) {
+            if (prevSub?.[k] !== v) {
+              (changedStyle as Record<string, unknown>)[k] = v;
+            }
+          }
+          if (Object.keys(changedStyle).length > 0) {
+            nextScenes = syncSubtitleStyleAcrossScenes(nextScenes, changedStyle);
+          }
+        }
+        return {
+          ...proj,
+          scenes: nextScenes,
+        };
+      });
     },
     [updateActiveProject]
   );
@@ -5749,23 +6172,24 @@ export default function App() {
             text: c.text,
           };
         });
+        const nextScenes = proj.scenes.map((sc) =>
+          sc.id === target
+            ? {
+                ...sc,
+                subtitle: {
+                  ...sc.subtitle,
+                  enabled: true,
+                  timelineMode: 'manual' as const,
+                  cues,
+                  text: cues.map((c) => c.text).join(' '),
+                },
+              }
+            : sc
+        );
         return {
           ...proj,
           globalSubtitleEnabled: true,
-          scenes: proj.scenes.map((sc) =>
-            sc.id === target
-              ? {
-                  ...sc,
-                  subtitle: {
-                    ...sc.subtitle,
-                    enabled: true,
-                    timelineMode: 'manual' as const,
-                    cues,
-                    text: cues.map((c) => c.text).join(' '),
-                  },
-                }
-              : sc
-          ),
+          scenes: syncSubtitleStyleAcrossScenes(nextScenes, { enabled: true }),
         };
       });
     } catch (err) {
@@ -6603,6 +7027,20 @@ export default function App() {
         nameOverride: cleanName,
       });
 
+      const rawBorderWidth =
+        typeof raw?.borderWidth === 'number'
+          ? Math.max(0, Math.min(48, raw.borderWidth))
+          : typeof raw?.border_width === 'number'
+            ? Math.max(0, Math.min(48, raw.border_width))
+            : undefined;
+      const rawBorderEnabled =
+        typeof raw?.borderEnabled === 'boolean'
+          ? raw.borderEnabled
+          : typeof raw?.border_enabled === 'boolean'
+            ? raw.border_enabled
+            : typeof rawBorderWidth === 'number'
+              ? rawBorderWidth > 0
+              : undefined;
       const layerResult: SceneLayer = {
         ...baseLayer,
         ...(matchedShot ? { shotId: matchedShot.id } : {}),
@@ -6612,10 +7050,37 @@ export default function App() {
         ...(typeof raw?.visualType === 'string' && raw.visualType.trim()
           ? { visualType: raw.visualType.trim() }
           : {}),
+        ...(rawBorderEnabled !== undefined ? { borderEnabled: rawBorderEnabled } : {}),
+        ...(raw?.borderStyle ?? raw?.border_style
+          ? { borderStyle: normalizeObjectBorderStyle(raw.borderStyle ?? raw.border_style, 'solid') }
+          : {}),
+        ...(typeof (raw?.borderColor ?? raw?.border_color) === 'string'
+          ? { borderColor: raw.borderColor ?? raw.border_color }
+          : {}),
+        ...(typeof rawBorderWidth === 'number'
+          ? { borderWidth: rawBorderWidth }
+          : rawBorderEnabled
+            ? { borderWidth: 4 }
+            : {}),
+        ...(typeof (raw?.borderOpacity ?? raw?.border_opacity) === 'number'
+          ? { borderOpacity: Math.max(0, Math.min(1, raw.borderOpacity ?? raw.border_opacity)) }
+          : rawBorderEnabled
+            ? { borderOpacity: 0.9 }
+            : {}),
+        ...(typeof (raw?.borderRadius ?? raw?.border_radius) === 'number'
+          ? { borderRadius: Math.max(0, Math.min(240, raw.borderRadius ?? raw.border_radius)) }
+          : {}),
+        ...(typeof raw?.padding === 'number' ? { padding: Math.max(0, Math.min(160, raw.padding)) } : {}),
+        ...(typeof (raw?.paddingBgColor ?? raw?.padding_bg_color) === 'string'
+          ? { paddingBgColor: raw.paddingBgColor ?? raw.padding_bg_color }
+          : {}),
+        ...(typeof (raw?.paddingBgOpacity ?? raw?.padding_bg_opacity) === 'number'
+          ? { paddingBgOpacity: Math.max(0, Math.min(1, raw.paddingBgOpacity ?? raw.padding_bg_opacity)) }
+          : {}),
       };
 
       const fbSpec = extractFrameBorderSpec(raw);
-      if (fbSpec && outBorderShapes) {
+      if (fbSpec && outBorderShapes && !rawBorderEnabled && typeof raw?.padding !== 'number') {
         outBorderShapes.push(
           buildSyncedBorderShapeForLayer({
             layer: layerResult,
@@ -6702,17 +7167,55 @@ export default function App() {
         ) {
           sc.subtitle.fontFamily = subStyle.fontFamily;
         }
+        if (typeof subStyle.borderEnabled === 'boolean') {
+          sc.subtitle.borderEnabled = subStyle.borderEnabled;
+        }
+        if (subStyle.borderStyle) {
+          sc.subtitle.borderStyle = normalizeObjectBorderStyle(subStyle.borderStyle, 'solid');
+        }
+        if (typeof subStyle.borderColor === 'string') {
+          sc.subtitle.borderColor = subStyle.borderColor;
+        }
+        if (typeof subStyle.borderWidth === 'number') {
+          sc.subtitle.borderWidth = Math.max(0, Math.min(48, subStyle.borderWidth));
+          if (typeof subStyle.borderEnabled !== 'boolean') {
+            sc.subtitle.borderEnabled = subStyle.borderWidth > 0;
+          }
+        } else if (subStyle.borderEnabled && !(sc.subtitle.borderWidth && sc.subtitle.borderWidth > 0)) {
+          sc.subtitle.borderWidth = 4;
+        }
+        if (typeof subStyle.borderOpacity === 'number') {
+          sc.subtitle.borderOpacity = Math.max(0, Math.min(1, subStyle.borderOpacity));
+        } else if (sc.subtitle.borderEnabled && !(sc.subtitle.borderOpacity && sc.subtitle.borderOpacity > 0)) {
+          sc.subtitle.borderOpacity = 0.85;
+        }
+        if (typeof subStyle.borderRadius === 'number') {
+          sc.subtitle.borderRadius = Math.max(0, Math.min(48, subStyle.borderRadius));
+        }
+        if (typeof subStyle.padding === 'number') {
+          sc.subtitle.padding = Math.max(0, Math.min(120, subStyle.padding));
+        }
       }
       if (typeof s.atmosphere === 'string') {
         sc.atmosphere = normalizeAtmosphere(s.atmosphere, 'none');
       }
       if (s.transition && typeof s.transition === 'object' && typeof s.transition.mode === 'string') {
+        const mode = normalizeSceneTransitionMode(s.transition.mode, 'dissolve');
         sc.transition = {
-          mode: normalizeSceneTransitionMode(s.transition.mode, 'dissolve'),
-          durationSec: typeof s.transition.durationSec === 'number' ? s.transition.durationSec : 0.6,
+          mode,
+          durationSec:
+            typeof s.transition.durationSec === 'number'
+              ? s.transition.durationSec
+              : mode === 'page-turn'
+                ? BOOK_PAGE_TURN_PRESET.durationSec
+                : 0.6,
         };
       } else if (typeof s.transition === 'string') {
-        sc.transition = { mode: normalizeSceneTransitionMode(s.transition, 'dissolve'), durationSec: 0.6 };
+        const mode = normalizeSceneTransitionMode(s.transition, 'dissolve');
+        sc.transition = {
+          mode,
+          durationSec: mode === 'page-turn' ? BOOK_PAGE_TURN_PRESET.durationSec : 0.6,
+        };
       }
       if (typeof s.cameraMotionPreset === 'string') sc.cameraMotionPreset = s.cameraMotionPreset as any;
       if (typeof s.cameraSweepX === 'number') sc.cameraSweepX = Math.max(-12, Math.min(12, s.cameraSweepX));
@@ -7065,7 +7568,15 @@ export default function App() {
             aspectRatio: safeRatio,
             text: textStr,
           });
-          const borderWidth = typeof ov?.borderWidth === 'number' ? Math.max(0, Math.min(8, ov.borderWidth)) : 1;
+          const borderWidth = typeof ov?.borderWidth === 'number' ? Math.max(0, Math.min(48, ov.borderWidth)) : 1;
+          const borderEnabled =
+            typeof ov?.borderEnabled === 'boolean' ? ov.borderEnabled : borderWidth > 0;
+          const borderOpacity =
+            typeof ov?.borderOpacity === 'number'
+              ? Math.max(0, Math.min(1, ov.borderOpacity))
+              : borderEnabled && borderWidth > 0
+                ? 0.65
+                : 0;
           const textId = `text-ai-${idx}-${oi}`;
           const normalizedKfs = normalizeAnchoredKeyframes({
             rawKfs: ov?.keyframes,
@@ -7112,9 +7623,14 @@ export default function App() {
             bgOpacity: typeof ov?.bgOpacity === 'number' ? Math.max(0, Math.min(1, ov.bgOpacity)) : 0.8,
             borderColor: typeof ov?.borderColor === 'string' ? ov.borderColor : '#F59E0B',
             borderWidth,
-            borderEnabled: borderWidth > 0,
-            borderOpacity: borderWidth > 0 ? 0.65 : 0,
+            borderEnabled,
+            borderStyle: normalizeObjectBorderStyle(ov?.borderStyle, 'solid'),
+            borderOpacity,
             borderRadius: typeof ov?.borderRadius === 'number' ? Math.max(0, Math.min(48, ov.borderRadius)) : 10,
+            ...(typeof ov?.padding === 'number' ? { padding: Math.max(0, Math.min(160, ov.padding)) } : {}),
+            ...(typeof ov?.minHeightPct === 'number' && ov.minHeightPct > 0
+              ? { minHeightPct: Math.max(1, Math.min(90, ov.minHeightPct)) }
+              : {}),
             visibleFromSec: fromSec,
             visibleToSec: toSec,
             ...(cueTarget ? { cueId: cueTarget.id } : {}),
@@ -7240,7 +7756,9 @@ export default function App() {
             fillOpacity: typeof sh?.fillOpacity === 'number' ? Math.max(0, Math.min(1, sh.fillOpacity)) : 0.16,
             strokeColor: typeof sh?.strokeColor === 'string' ? sh.strokeColor : '#EF4444',
             strokeWidth: typeof sh?.strokeWidth === 'number' ? Math.max(0, Math.min(16, sh.strokeWidth)) : 3,
+            strokeStyle: normalizeObjectBorderStyle(sh?.strokeStyle, 'solid'),
             strokeOpacity: typeof sh?.strokeOpacity === 'number' ? Math.max(0, Math.min(1, sh.strokeOpacity)) : 0.9,
+            ...(typeof sh?.padding === 'number' ? { padding: Math.max(0, Math.min(160, sh.padding)) } : {}),
             borderRadius: typeof sh?.borderRadius === 'number' ? Math.max(0, Math.min(80, sh.borderRadius)) : 10,
             visibleFromSec: fromSec,
             visibleToSec: toSec,
@@ -7258,6 +7776,12 @@ export default function App() {
 
       return resolveSceneLayoutCollisions(sc, safeRatio, pairingHints);
     });
+    if (proj.scenes.length > 0) {
+      proj.scenes = syncSubtitleStyleAcrossScenes(
+        proj.scenes,
+        extractSubtitleStyleProps(proj.scenes[0].subtitle)
+      );
+    }
     return proj;
   };
 
@@ -9183,9 +9707,13 @@ export default function App() {
                     sc.atmosphere = normalizeAtmosphere(action.patch.atmosphere, sc.atmosphere);
                   }
                   if (action.patch.transition) {
+                    const nextMode = normalizeSceneTransitionMode(action.patch.transition, 'dissolve');
                     sc.transition = {
-                      mode: normalizeSceneTransitionMode(action.patch.transition, 'dissolve'),
-                      durationSec: resolveSceneTransition(sc.transition).durationSec || 0.6,
+                      mode: nextMode,
+                      durationSec:
+                        nextMode === 'page-turn'
+                          ? BOOK_PAGE_TURN_PRESET.durationSec
+                          : resolveSceneTransition(sc.transition).durationSec || 0.6,
                     };
                   }
                   if (typeof action.patch.cameraMotionPreset === 'string') {
@@ -9256,9 +9784,13 @@ export default function App() {
                   next.atmosphere = normalizeAtmosphere(patch.atmosphere, sc.atmosphere);
                 }
                 if (patch.transition) {
+                  const nextMode = normalizeSceneTransitionMode(patch.transition, 'dissolve');
                   next.transition = {
-                    mode: normalizeSceneTransitionMode(patch.transition, 'dissolve'),
-                    durationSec: resolveSceneTransition(sc.transition).durationSec || 0.6,
+                    mode: nextMode,
+                    durationSec:
+                      nextMode === 'page-turn'
+                        ? BOOK_PAGE_TURN_PRESET.durationSec
+                        : resolveSceneTransition(sc.transition).durationSec || 0.6,
                   };
                 }
                 if (typeof patch.cameraMotionPreset === 'string') {
@@ -9524,10 +10056,43 @@ export default function App() {
                         sceneDurationSec: sceneDur,
                         style: layerRole === 'object' ? 'pop' : 'fade-scale',
                       });
+              const rawActionAny = action as any;
+              if (typeof rawActionAny.borderColor === 'string') newLayer.borderColor = rawActionAny.borderColor;
+              if (rawActionAny.borderStyle) {
+                newLayer.borderStyle = normalizeObjectBorderStyle(rawActionAny.borderStyle, 'solid');
+              }
+              if (typeof rawActionAny.borderWidth === 'number') {
+                newLayer.borderWidth = Math.max(0, Math.min(48, rawActionAny.borderWidth));
+              }
+              if (typeof rawActionAny.borderEnabled === 'boolean') {
+                newLayer.borderEnabled = rawActionAny.borderEnabled;
+                if (rawActionAny.borderEnabled && !(newLayer.borderWidth && newLayer.borderWidth > 0)) {
+                  newLayer.borderWidth = 4;
+                }
+              } else if (typeof rawActionAny.borderWidth === 'number') {
+                newLayer.borderEnabled = rawActionAny.borderWidth > 0;
+              }
+              if (typeof rawActionAny.borderOpacity === 'number') {
+                newLayer.borderOpacity = Math.max(0, Math.min(1, rawActionAny.borderOpacity));
+              } else if (newLayer.borderEnabled && newLayer.borderOpacity == null) {
+                newLayer.borderOpacity = 0.9;
+              }
+              if (typeof rawActionAny.borderRadius === 'number') {
+                newLayer.borderRadius = Math.max(0, Math.min(240, rawActionAny.borderRadius));
+              }
+              if (typeof rawActionAny.padding === 'number') {
+                newLayer.padding = Math.max(0, Math.min(160, rawActionAny.padding));
+              }
+              if (typeof rawActionAny.paddingBgColor === 'string') {
+                newLayer.paddingBgColor = rawActionAny.paddingBgColor;
+              }
+              if (typeof rawActionAny.paddingBgOpacity === 'number') {
+                newLayer.paddingBgOpacity = Math.max(0, Math.min(1, rawActionAny.paddingBgOpacity));
+              }
               sc.layers = [...sc.layers, newLayer];
               const fbSpec = layerRole === 'object' ? extractFrameBorderSpec(action) : null;
               const hints: PairingHint[] = [];
-              if (fbSpec) {
+              if (fbSpec && !newLayer.borderEnabled && typeof newLayer.padding !== 'number') {
                 const borderShape = buildSyncedBorderShapeForLayer({
                   layer: newLayer,
                   aspectRatio: safeRatio,
@@ -9566,6 +10131,35 @@ export default function App() {
               if (p.layerRole === 'background' || p.layerRole === 'object') layer.layerRole = p.layerRole;
               if (typeof p.motionPreset === 'string') layer.motionPreset = p.motionPreset as any;
               if (typeof p.motionIntensity === 'number') layer.motionIntensity = p.motionIntensity;
+              if (typeof p.borderColor === 'string') layer.borderColor = p.borderColor;
+              if (p.borderStyle) {
+                layer.borderStyle = normalizeObjectBorderStyle(p.borderStyle, 'solid');
+              }
+              if (typeof p.borderWidth === 'number') {
+                layer.borderWidth = Math.max(0, Math.min(48, p.borderWidth));
+                if (typeof p.borderEnabled !== 'boolean') layer.borderEnabled = p.borderWidth > 0;
+              }
+              if (typeof p.borderEnabled === 'boolean') {
+                layer.borderEnabled = p.borderEnabled;
+                if (p.borderEnabled && !(layer.borderWidth && layer.borderWidth > 0)) {
+                  layer.borderWidth = 4;
+                }
+              }
+              if (typeof p.borderOpacity === 'number') {
+                layer.borderOpacity = Math.max(0, Math.min(1, p.borderOpacity));
+              }
+              if (typeof p.borderRadius === 'number') {
+                layer.borderRadius = Math.max(0, Math.min(240, p.borderRadius));
+              }
+              if (typeof p.padding === 'number') {
+                layer.padding = Math.max(0, Math.min(160, p.padding));
+              }
+              if (typeof p.paddingBgColor === 'string') {
+                layer.paddingBgColor = p.paddingBgColor;
+              }
+              if (typeof p.paddingBgOpacity === 'number') {
+                layer.paddingBgOpacity = Math.max(0, Math.min(1, p.paddingBgOpacity));
+              }
               if (typeof p.visibleFromSec === 'number') layer.visibleFromSec = Math.max(0, p.visibleFromSec);
               if (p.visibleToSec !== undefined) layer.visibleToSec = p.visibleToSec;
               if (p.transitionIn && typeof p.transitionIn === 'object' && p.transitionIn.mode) {
@@ -9691,18 +10285,15 @@ export default function App() {
             const idx =
               typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
             updateActiveProject((proj) => {
-              const scenes = [...proj.scenes];
-              const sc = scenes[idx];
-              if (!sc) return proj;
-              sc.subtitle = {
-                ...sc.subtitle,
+              const posPatch = {
                 ...(typeof action.xPct === 'number' ? { xPct: action.xPct } : {}),
                 ...(typeof action.yPct === 'number' ? { yPct: action.yPct } : {}),
                 ...(typeof action.widthPct === 'number' ? { widthPct: action.widthPct } : {}),
                 ...(typeof action.heightPct === 'number' ? { heightPct: action.heightPct } : {}),
                 ...(typeof action.fontSize === 'number' ? { fontSize: action.fontSize } : {}),
               };
-              scenes[idx] = sc;
+              const scenes = syncSubtitleStyleAcrossScenes([...proj.scenes], posPatch);
+              if (!scenes[idx]) return proj;
               return { ...proj, scenes };
             });
             break;
@@ -9869,12 +10460,25 @@ export default function App() {
             const idx =
               typeof action.sceneIndex === 'number' ? action.sceneIndex : activeSceneIndex;
             updateActiveProject((proj) => {
-              const scenes = [...proj.scenes];
+              let scenes = [...proj.scenes];
               const sc = scenes[idx];
               if (!sc) return proj;
-              const p = (action.patch || {}) as Record<string, unknown>;
+              const p = { ...((action.patch || {}) as Record<string, any>) };
+              if (p.borderStyle) {
+                p.borderStyle = normalizeObjectBorderStyle(p.borderStyle, 'solid');
+              }
+              if (typeof p.borderEnabled === 'boolean' && p.borderEnabled && typeof p.borderWidth !== 'number' && !(sc.subtitle?.borderWidth && sc.subtitle.borderWidth > 0)) {
+                p.borderWidth = 4;
+              }
+              if (typeof p.borderEnabled === 'boolean' && p.borderEnabled && typeof p.borderOpacity !== 'number' && !(sc.subtitle?.borderOpacity && sc.subtitle.borderOpacity > 0)) {
+                p.borderOpacity = 0.85;
+              }
               sc.subtitle = { ...sc.subtitle, ...p } as any;
               scenes[idx] = sc;
+              const sharedPatch = extractSubtitleStyleProps(p as any);
+              if (Object.keys(sharedPatch).length > 0) {
+                scenes = syncSubtitleStyleAcrossScenes(scenes, sharedPatch);
+              }
               return { ...proj, scenes };
             });
             break;
@@ -9950,12 +10554,30 @@ export default function App() {
               if (typeof action.bgColor === 'string') ov.bgColor = action.bgColor;
               if (typeof action.bgOpacity === 'number') ov.bgOpacity = Math.max(0, Math.min(1, action.bgOpacity));
               if (typeof action.borderColor === 'string') ov.borderColor = action.borderColor;
+              if ((action as any).borderStyle) {
+                ov.borderStyle = normalizeObjectBorderStyle((action as any).borderStyle, 'solid');
+              }
               if (typeof action.borderWidth === 'number') {
-                ov.borderWidth = Math.max(0, Math.min(8, action.borderWidth));
+                ov.borderWidth = Math.max(0, Math.min(48, action.borderWidth));
                 ov.borderEnabled = action.borderWidth > 0;
                 ov.borderOpacity = action.borderWidth > 0 ? 0.65 : 0;
               }
+              if (typeof (action as any).borderEnabled === 'boolean') {
+                ov.borderEnabled = (action as any).borderEnabled;
+                if ((action as any).borderEnabled && !(ov.borderWidth && ov.borderWidth > 0)) {
+                  ov.borderWidth = 3;
+                }
+              }
+              if (typeof (action as any).borderOpacity === 'number') {
+                ov.borderOpacity = Math.max(0, Math.min(1, (action as any).borderOpacity));
+              }
               if (typeof action.borderRadius === 'number') ov.borderRadius = action.borderRadius;
+              if (typeof (action as any).padding === 'number') {
+                ov.padding = Math.max(0, Math.min(160, (action as any).padding));
+              }
+              if (typeof (action as any).minHeightPct === 'number' && (action as any).minHeightPct > 0) {
+                ov.minHeightPct = Math.max(1, Math.min(90, (action as any).minHeightPct));
+              }
               if (action.transitionIn?.mode) {
                 ov.transitionIn = {
                   mode: action.transitionIn.mode as any,
@@ -10055,9 +10677,28 @@ export default function App() {
                   next.widthPct = geom.widthPct;
                   next.fontSize = geom.fontSize;
                 }
+                if (p.borderStyle) {
+                  next.borderStyle = normalizeObjectBorderStyle(p.borderStyle, 'solid');
+                }
                 if (typeof p.borderWidth === 'number') {
-                  next.borderEnabled = p.borderWidth > 0;
-                  next.borderOpacity = p.borderWidth > 0 ? 0.65 : 0;
+                  next.borderWidth = Math.max(0, Math.min(48, p.borderWidth));
+                  if (typeof p.borderEnabled !== 'boolean') next.borderEnabled = p.borderWidth > 0;
+                  if (typeof p.borderOpacity !== 'number') next.borderOpacity = p.borderWidth > 0 ? 0.65 : 0;
+                }
+                if (typeof p.borderEnabled === 'boolean') {
+                  next.borderEnabled = p.borderEnabled;
+                  if (p.borderEnabled && !(next.borderWidth && next.borderWidth > 0)) {
+                    next.borderWidth = 3;
+                  }
+                }
+                if (typeof p.borderOpacity === 'number') {
+                  next.borderOpacity = Math.max(0, Math.min(1, p.borderOpacity));
+                }
+                if (typeof p.padding === 'number') {
+                  next.padding = Math.max(0, Math.min(160, p.padding));
+                }
+                if (typeof p.minHeightPct === 'number') {
+                  next.minHeightPct = Math.max(0, Math.min(90, p.minHeightPct));
                 }
                 const rawKfs = Array.isArray(p.keyframes) ? p.keyframes : Array.isArray(action.keyframes) ? action.keyframes : null;
                 if (rawKfs && rawKfs.length > 0) {
@@ -10209,7 +10850,11 @@ export default function App() {
                 fillOpacity: typeof action.fillOpacity === 'number' ? Math.max(0, Math.min(1, action.fillOpacity)) : 0.16,
                 strokeColor: action.strokeColor || '#EF4444',
                 strokeWidth: typeof action.strokeWidth === 'number' ? Math.max(0, Math.min(16, action.strokeWidth)) : 3,
+                strokeStyle: normalizeObjectBorderStyle((action as any).strokeStyle, 'solid'),
                 strokeOpacity: typeof action.strokeOpacity === 'number' ? Math.max(0, Math.min(1, action.strokeOpacity)) : 0.95,
+                ...(typeof (action as any).padding === 'number'
+                  ? { padding: Math.max(0, Math.min(160, (action as any).padding)) }
+                  : {}),
                 borderRadius: typeof action.borderRadius === 'number' ? action.borderRadius : 14,
                 ...(cueTarget ? { cueId: cueTarget.cueId } : {}),
                 ...(shotTarget ? { shotId: shotTarget.shotId } : {}),
@@ -10267,7 +10912,11 @@ export default function App() {
               const hints: PairingHint[] = [];
               sc.shapes = (sc.shapes || []).map((sh) => {
                 if (sh.id !== action.shapeId) return sh;
-                const next = { ...sh, ...p };
+                const next = {
+                  ...sh,
+                  ...p,
+                  ...(p.strokeStyle ? { strokeStyle: normalizeObjectBorderStyle(p.strokeStyle, 'solid') } : {}),
+                };
                 const pairWithName =
                   typeof p.pairWith === 'string'
                     ? p.pairWith.trim()
@@ -10871,37 +11520,11 @@ export default function App() {
               onUpdateProject={(patch) =>
                 updateActiveProject((proj) => {
                   if (patch.globalSubtitleEnabled === true && activeScene) {
-                    const src = activeScene.subtitle;
-                    const sharedLayout: Partial<SubtitleConfig> = {
-                      enabled: src.enabled,
-                      showTitleTag: src.showTitleTag,
-                      xPct: src.xPct,
-                      yPct: src.yPct,
-                      widthPct: src.widthPct,
-                      heightPct: src.heightPct ?? 0,
-                      fontSize: src.fontSize,
-                      fontFamily: src.fontFamily,
-                      titleFontFamily: src.titleFontFamily,
-                      wordByWord: src.wordByWord,
-                      maxWordsPerLine: src.maxWordsPerLine,
-                      activeWordColor: src.activeWordColor,
-                      textAlign: src.textAlign,
-                      textColor: src.textColor,
-                      bgColor: src.bgColor,
-                      bgOpacity: src.bgOpacity,
-                      bgStyle: src.bgStyle,
-                      borderColor: src.borderColor,
-                      borderWidth: src.borderWidth,
-                      borderOpacity: src.borderOpacity,
-                      borderRadius: src.borderRadius,
-                    };
+                    const sharedLayout = extractSubtitleStyleProps(activeScene.subtitle);
                     return {
                       ...proj,
                       ...patch,
-                      scenes: proj.scenes.map((sc) => ({
-                        ...sc,
-                        subtitle: { ...sc.subtitle, ...sharedLayout },
-                      })),
+                      scenes: syncSubtitleStyleAcrossScenes(proj.scenes, sharedLayout),
                     };
                   }
                   return { ...proj, ...patch };
@@ -10926,6 +11549,7 @@ export default function App() {
                 setCameraEditMode((v) => {
                   const next = !v;
                   if (next) {
+                    setPanMode(false);
                     setMultiSelection([]);
                     setSelectedLayerId(null);
                     setSelectedTextId(null);
@@ -11042,6 +11666,7 @@ export default function App() {
               onUpdateAudioObject={handleUpdateAudioObject}
               onDeleteAudioObject={handleDeleteAudioObject}
               onUploadMasterVo={handleUploadMasterVo}
+              onAlignObjects={handleAlignObjects}
               onCollapseSidebar={() => setRightCollapsed(true)}
             />
   );
@@ -11221,37 +11846,11 @@ export default function App() {
       onUpdateProject={(patch) =>
         updateActiveProject((proj) => {
           if (patch.globalSubtitleEnabled === true && activeScene) {
-            const src = activeScene.subtitle;
-            const sharedLayout: Partial<SubtitleConfig> = {
-              enabled: src.enabled,
-              showTitleTag: src.showTitleTag,
-              xPct: src.xPct,
-              yPct: src.yPct,
-              widthPct: src.widthPct,
-              heightPct: src.heightPct ?? 0,
-              fontSize: src.fontSize,
-              fontFamily: src.fontFamily,
-              titleFontFamily: src.titleFontFamily,
-              wordByWord: src.wordByWord,
-              maxWordsPerLine: src.maxWordsPerLine,
-              activeWordColor: src.activeWordColor,
-              textAlign: src.textAlign,
-              textColor: src.textColor,
-              bgColor: src.bgColor,
-              bgOpacity: src.bgOpacity,
-              bgStyle: src.bgStyle,
-              borderColor: src.borderColor,
-              borderWidth: src.borderWidth,
-              borderOpacity: src.borderOpacity,
-              borderRadius: src.borderRadius,
-            };
+            const sharedLayout = extractSubtitleStyleProps(activeScene.subtitle);
             return {
               ...proj,
               ...patch,
-              scenes: proj.scenes.map((sc) => ({
-                ...sc,
-                subtitle: { ...sc.subtitle, ...sharedLayout },
-              })),
+              scenes: syncSubtitleStyleAcrossScenes(proj.scenes, sharedLayout),
             };
           }
           return { ...proj, ...patch };
@@ -11351,6 +11950,7 @@ export default function App() {
                       setCameraEditMode((v) => {
                         const next = !v;
                         if (next) {
+                          setPanMode(false);
                           setMultiSelection([]);
                           setSelectedLayerId(null);
                           setSelectedTextId(null);
@@ -11375,22 +11975,6 @@ export default function App() {
                     <span className="hidden sm:inline">Kamera</span>
                   </button>
                 )}
-                <select
-                  value={String(stageZoom)}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setStageZoom(v === 'fit' ? 'fit' : (Number(v) as StageZoomOption));
-                  }}
-                  aria-label="Zoom monitor"
-                  title="Zoom tampilan monitor"
-                  className="h-6 rounded border border-[#242938] bg-[#181C27] px-1.5 font-mono text-[10px] text-slate-200 focus:border-[#6366F1] focus:outline-none"
-                >
-                  <option value="fit">Fit</option>
-                  <option value="0.5">50%</option>
-                  <option value="0.75">75%</option>
-                  <option value="1">100%</option>
-                  <option value="1.25">125%</option>
-                </select>
                 <button
                   type="button"
                   onClick={() => setCanvasFullscreen((v) => !v)}
@@ -11399,6 +11983,205 @@ export default function App() {
                 >
                   {canvasFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                 </button>
+              </div>
+            </div>
+
+            {/* Canvas Object Alignment, Snap & Zoom Editing Bar */}
+            <div
+              data-testid="canvas-edit-toolbar"
+              className="flex h-8 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-[#242938] bg-[#0D1017] px-2.5 text-[10px]"
+            >
+              <div className="flex shrink-0 items-center gap-0.5">
+                {alignableItems.length >= 2 && (
+                  <div className="mr-1 inline-flex shrink-0 overflow-hidden rounded border border-[#242938] bg-[#141824]">
+                    <button
+                      type="button"
+                      onClick={() => setAlignScope('selection')}
+                      aria-pressed={alignScope === 'selection'}
+                      title="Ratakan antar objek yang dipilih"
+                      className={`px-1.5 py-0.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                        alignScope === 'selection'
+                          ? 'bg-[#6366F1] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Seleksi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAlignScope('canvas')}
+                      aria-pressed={alignScope === 'canvas'}
+                      title="Ratakan objek terhadap tepi/pusat kanvas"
+                      className={`px-1.5 py-0.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                        alignScope === 'canvas'
+                          ? 'bg-[#6366F1] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Kanvas
+                    </button>
+                  </div>
+                )}
+
+                {(
+                  [
+                    ['left', 'Rata Kiri', AlignStartVertical],
+                    ['center-x', 'Tengah Horizontal', AlignCenterVertical],
+                    ['right', 'Rata Kanan', AlignEndVertical],
+                    ['top', 'Rata Atas', AlignStartHorizontal],
+                    ['center-y', 'Tengah Vertikal', AlignCenterHorizontal],
+                    ['bottom', 'Rata Bawah', AlignEndHorizontal],
+                    ['center-both', 'Pusat Kanvas / Seleksi', Crosshair],
+                  ] as const
+                ).map(([mode, label, Icon]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    disabled={alignableItems.length === 0}
+                    onClick={() => handleAlignObjects(mode)}
+                    aria-label={label}
+                    title={
+                      alignableItems.length === 0
+                        ? `${label} (pilih objek di kanvas terlebih dahulu)`
+                        : label
+                    }
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-transparent text-slate-300 transition-colors hover:border-[#242938] hover:bg-[#181C27] hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </button>
+                ))}
+
+                <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[#242938]" />
+
+                <button
+                  type="button"
+                  disabled={alignableItems.length < (alignScope === 'canvas' ? 2 : 3)}
+                  onClick={() => handleAlignObjects('dist-x')}
+                  aria-label="Sebar Horizontal"
+                  title={
+                    alignableItems.length < (alignScope === 'canvas' ? 2 : 3)
+                      ? 'Sebar Horizontal (pilih minimal 3 objek atau 2 objek ke kanvas)'
+                      : 'Sebar Horizontal'
+                  }
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-transparent text-slate-300 transition-colors hover:border-[#242938] hover:bg-[#181C27] hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <AlignHorizontalSpaceBetween className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={alignableItems.length < (alignScope === 'canvas' ? 2 : 3)}
+                  onClick={() => handleAlignObjects('dist-y')}
+                  aria-label="Sebar Vertikal"
+                  title={
+                    alignableItems.length < (alignScope === 'canvas' ? 2 : 3)
+                      ? 'Sebar Vertikal (pilih minimal 3 objek atau 2 objek ke kanvas)'
+                      : 'Sebar Vertikal'
+                  }
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-transparent text-slate-300 transition-colors hover:border-[#242938] hover:bg-[#181C27] hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <AlignVerticalSpaceBetween className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSnapEnabled((v) => !v)}
+                  aria-pressed={snapEnabled}
+                  aria-label="Snap Objek"
+                  title="Aktifkan / matikan snap objek saat geser & resize (tahan Alt untuk abaikan sementara)"
+                  className={`inline-flex h-6 shrink-0 items-center gap-1 rounded border px-1.5 font-medium transition-colors whitespace-nowrap ${
+                    snapEnabled
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Magnet className="h-3 w-3" />
+                  <span className="hidden md:inline">Snap</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPanMode((v) => {
+                      const next = !v;
+                      if (next) setCameraEditMode(false);
+                      return next;
+                    })
+                  }
+                  aria-pressed={panMode}
+                  aria-label="Mode Geser Kanvas"
+                  title="Mode Pan (Hand): seret kanvas yang di-zoom, atau tahan tombol tengah mouse"
+                  className={`inline-flex h-6 shrink-0 items-center gap-1 rounded border px-1.5 font-medium transition-colors whitespace-nowrap ${
+                    panMode
+                      ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-200'
+                      : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Hand className="h-3 w-3" />
+                  <span className="hidden md:inline">Pan</span>
+                </button>
+
+                <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[#242938]" />
+
+                <div className="inline-flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setStageZoom((z) => stepStageZoom(z, -1))}
+                    aria-label="Perkecil Zoom Kanvas"
+                    title="Perkecil Zoom Kanvas (Ctrl/Cmd + -)"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
+                  >
+                    <ZoomOut className="h-3 w-3" />
+                  </button>
+                  <select
+                    data-testid="stage-zoom-select"
+                    value={String(stageZoom)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setStageZoom(v === 'fit' ? 'fit' : Number(v));
+                    }}
+                    aria-label="Zoom kanvas"
+                    title="Zoom tampilan kanvas (Ctrl/Cmd + Scroll)"
+                    className="h-6 rounded border border-[#242938] bg-[#181C27] px-1.5 font-mono text-[10px] tabular-nums text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                  >
+                    <option value="fit">Fit</option>
+                    {stageZoom !== 'fit' &&
+                      !STAGE_ZOOM_PRESETS.some((z) => Math.abs(z - stageZoom) < 0.005) && (
+                        <option value={String(stageZoom)}>
+                          {formatStageZoomLabel(stageZoom)}
+                        </option>
+                      )}
+                    {STAGE_ZOOM_PRESETS.map((preset) => (
+                      <option key={preset} value={String(preset)}>
+                        {Math.round(preset * 100)}%
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setStageZoom((z) => stepStageZoom(z, 1))}
+                    aria-label="Perbesar Zoom Kanvas"
+                    title="Perbesar Zoom Kanvas (Ctrl/Cmd + +)"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
+                  >
+                    <ZoomIn className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStageZoom('fit')}
+                    aria-label="Reset Zoom ke Fit"
+                    title="Paskan kanvas ke layar (Ctrl/Cmd + 0)"
+                    className={`inline-flex h-6 shrink-0 items-center gap-1 rounded border px-1.5 font-medium transition-colors whitespace-nowrap ${
+                      stageZoom === 'fit'
+                        ? 'border-[#6366F1]/50 bg-[#6366F1]/15 text-indigo-200'
+                        : 'border-[#242938] bg-[#181C27] text-slate-300 hover:border-[#6366F1]/60 hover:text-indigo-300'
+                    }`}
+                  >
+                    <Maximize className="h-3 w-3" />
+                    <span>Fit</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -11428,6 +12211,10 @@ export default function App() {
                 selectedGroupId={selectedGroupId}
                 activeTab={activeTab}
                 stageZoom={stageZoom}
+                onChangeStageZoom={setStageZoom}
+                snapEnabled={snapEnabled}
+                panMode={panMode}
+                onMediaAspectsChange={setStageMediaAspects}
                 showGuides={showGuides}
                 showSafeZones={showSafeZones}
                 subtitleFocus={activeWorkspace === 'subtitle'}

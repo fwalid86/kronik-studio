@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceBetween,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceBetween,
   Bold,
   Camera,
   ClipboardPaste,
   Copy,
+  Crosshair,
   Globe,
   Image as ImageIcon,
   Italic,
@@ -92,6 +101,7 @@ import {
 import { InspectorSection, PropertySliderField } from './InspectorControls';
 import { BezierCurveEditor } from './BezierCurveEditor';
 import { isShotPlaceholderSrc } from '../../shared/storyBlueprint';
+import type { AlignMode, AlignScope } from '../../shared/canvasSnapAndAlign';
 
 /** Dropdown kecil untuk memasukkan objek ke grup objek adegan. */
 function GroupAssignment({
@@ -118,6 +128,98 @@ function GroupAssignment({
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/** Kontrol perataan posisi objek terhadap kanvas (atau antar anggota grup). */
+function ObjectAlignGrid({
+  onAlign,
+  isGroup = false,
+  memberCount = 1,
+}: {
+  onAlign?: (mode: AlignMode, scope?: AlignScope) => void;
+  isGroup?: boolean;
+  memberCount?: number;
+}) {
+  const [scope, setScope] = useState<AlignScope>(isGroup ? 'selection' : 'canvas');
+  if (!onAlign) return null;
+  const effectiveScope: AlignScope = isGroup && memberCount >= 2 ? scope : 'canvas';
+  return (
+    <div className="space-y-1.5 border-t border-[#242938] pt-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-medium text-slate-400">
+          {isGroup ? 'Perataan Anggota Grup' : 'Perataan terhadap Kanvas'}
+        </span>
+        {isGroup && memberCount >= 2 && (
+          <div className="inline-flex overflow-hidden rounded border border-[#242938] bg-[#090B10]">
+            <button
+              type="button"
+              onClick={() => setScope('selection')}
+              className={`px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                scope === 'selection' ? 'bg-[#6366F1] text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Grup
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('canvas')}
+              className={`px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                scope === 'canvas' ? 'bg-[#6366F1] text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Kanvas
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="grid grid-cols-7 gap-1">
+        {(
+          [
+            ['left', 'Rata Kiri', AlignStartVertical],
+            ['center-x', 'Tengah H', AlignCenterVertical],
+            ['right', 'Rata Kanan', AlignEndVertical],
+            ['top', 'Rata Atas', AlignStartHorizontal],
+            ['center-y', 'Tengah V', AlignCenterHorizontal],
+            ['bottom', 'Rata Bawah', AlignEndHorizontal],
+            ['center-both', 'Pusat', Crosshair],
+          ] as const
+        ).map(([mode, label, Icon]) => (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => onAlign(mode, effectiveScope)}
+            aria-label={label}
+            title={label}
+            className="inline-flex h-7 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300"
+          >
+            <Icon className="h-3.5 w-3.5" />
+          </button>
+        ))}
+      </div>
+      {isGroup && memberCount >= 2 && (
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            disabled={effectiveScope === 'selection' && memberCount < 3}
+            onClick={() => onAlign('dist-x', effectiveScope)}
+            className="inline-flex h-6 items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <AlignHorizontalSpaceBetween className="h-3 w-3" />
+            <span>Sebar Horizontal</span>
+          </button>
+          <button
+            type="button"
+            disabled={effectiveScope === 'selection' && memberCount < 3}
+            onClick={() => onAlign('dist-y', effectiveScope)}
+            className="inline-flex h-6 items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] text-slate-300 transition-colors hover:border-[#6366F1]/60 hover:text-indigo-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <AlignVerticalSpaceBetween className="h-3 w-3" />
+            <span>Sebar Vertikal</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -616,6 +718,7 @@ interface InspectorPanelProps {
   onRemoveSceneAudio: () => void;
   onUploadBgm: (file: File) => Promise<string>;
   onUploadMasterVo: (file: File) => void;
+  onAlignObjects?: (mode: AlignMode, scope?: AlignScope) => void;
   onCollapseSidebar?: () => void;
   focusAnimationNonce?: number;
   focusPropertiesNonce?: number;
@@ -735,6 +838,7 @@ export function InspectorPanel({
   onUpdateAudioObject,
   onDeleteAudioObject,
   onUploadBgm,
+  onAlignObjects,
   onCollapseSidebar,
   focusAnimationNonce,
   focusPropertiesNonce,
@@ -1078,44 +1182,6 @@ export function InspectorPanel({
   };
 
   const transition = resolveSceneTransition(scene.transition);
-
-  const applyLayerAlignment = (
-    mode: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'dist-x' | 'dist-y'
-  ) => {
-    const layers = scene.layers;
-    if (layers.length === 0) return;
-    layers.forEach((layer, i) => {
-      const ratio = layers.length > 1 ? i / (layers.length - 1) : 0.5;
-      let patch: Partial<LayerKeyframe> | null = null;
-      switch (mode) {
-        case 'left':
-          patch = { x: 20 };
-          break;
-        case 'center':
-          patch = { x: 50 };
-          break;
-        case 'right':
-          patch = { x: 80 };
-          break;
-        case 'top':
-          patch = { y: 20 };
-          break;
-        case 'middle':
-          patch = { y: 50 };
-          break;
-        case 'bottom':
-          patch = { y: 80 };
-          break;
-        case 'dist-x':
-          patch = { x: Math.round((20 + ratio * 60) * 10) / 10 };
-          break;
-        case 'dist-y':
-          patch = { y: Math.round((20 + ratio * 60) * 10) / 10 };
-          break;
-      }
-      if (patch) onUpsertKeyframeAtTime(layer.id, patch);
-    });
-  };
 
   const activeSubTab = contextTabs.some((t) => t.id === subTab) ? subTab : contextTabs[0].id;
   const activeSubTabLabel = contextTabs.find((t) => t.id === activeSubTab)?.label ?? '';
@@ -2544,36 +2610,7 @@ export function InspectorPanel({
                             }
                           />
 
-                          {scene.layers.length > 0 && (
-                            <div className="space-y-1.5 border-t border-[#242938] pt-2">
-                              <span className="block text-[10px] font-medium text-slate-400">
-                                Perataan Cepat (Semua Layer)
-                              </span>
-                              <div className="flex flex-wrap gap-1">
-                                {(
-                                  [
-                                    ['left', 'Kiri'],
-                                    ['center', 'Tengah X'],
-                                    ['right', 'Kanan'],
-                                    ['top', 'Atas'],
-                                    ['middle', 'Tengah Y'],
-                                    ['bottom', 'Bawah'],
-                                    ['dist-x', 'Sebar X'],
-                                    ['dist-y', 'Sebar Y'],
-                                  ] as const
-                                ).map(([mode, label]) => (
-                                  <button
-                                    key={mode}
-                                    type="button"
-                                    onClick={() => applyLayerAlignment(mode)}
-                                    className="rounded border border-[#242938] bg-[#181C27] px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-slate-600 hover:text-white"
-                                  >
-                                    {label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
+                          <ObjectAlignGrid onAlign={onAlignObjects} />
                         </InspectorSection>
                       )}
 
@@ -3162,6 +3199,7 @@ export function InspectorPanel({
                                   onUpsertKeyframeAtTime(selectedText.id, { opacity: v / 100 })
                                 }
                               />
+                              <ObjectAlignGrid onAlign={onAlignObjects} />
                             </>
                           );
                         })()}
@@ -3632,6 +3670,7 @@ export function InspectorPanel({
                                   else onUpdateShape?.(selectedShape.id, { rotationDeg: v });
                                 }}
                               />
+                              <ObjectAlignGrid onAlign={onAlignObjects} />
                             </>
                           );
                         })()}
@@ -4089,6 +4128,11 @@ export function InspectorPanel({
                           groupPrev.current.opacity = norm;
                           onSetGroupOpacity?.(selectedGroup.id, norm);
                         }}
+                      />
+                      <ObjectAlignGrid
+                        onAlign={onAlignObjects}
+                        isGroup
+                        memberCount={groupMembers.length}
                       />
                     </InspectorSection>
                   )}
@@ -4756,6 +4800,7 @@ export function InspectorPanel({
                       defaultValue={0}
                       onChange={(v) => onUpdateSubtitle({ heightPct: v })}
                     />
+                    <ObjectAlignGrid onAlign={onAlignObjects} />
                     <button
                       type="button"
                       onClick={onApplySubtitleGlobal}
@@ -5018,9 +5063,24 @@ export function InspectorPanel({
                             scene.subtitle.borderEnabled ??
                             ((scene.subtitle.borderWidth ?? 0) > 0)
                           }
-                          onChange={(e) =>
-                            onUpdateSubtitle({ borderEnabled: e.target.checked })
-                          }
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            onUpdateSubtitle({
+                              borderEnabled: checked,
+                              ...(checked
+                                ? {
+                                    borderWidth:
+                                      (scene.subtitle.borderWidth ?? 0) > 0.5
+                                        ? scene.subtitle.borderWidth
+                                        : 4,
+                                    borderOpacity:
+                                      (scene.subtitle.borderOpacity ?? 0) > 0.25
+                                        ? scene.subtitle.borderOpacity
+                                        : 0.85,
+                                  }
+                                : {}),
+                            });
+                          }}
                           className="accent-[#6366F1]"
                         />
                         <span>Aktif</span>

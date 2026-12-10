@@ -7,6 +7,7 @@ import type {
   KeyframeEasing,
   LayerKeyframe,
   LayerMotionPreset,
+  ObjectBorderStyle,
   ObjectTransitionConfig,
   ObjectTransitionMode,
   SceneLayer,
@@ -20,6 +21,8 @@ import type {
   SubtitleConfig,
 } from './comicTypes.ts';
 import { isNarrationStyleId } from './narrationStyles.ts';
+import { normalizeObjectBorderStyle } from './objectBorder.ts';
+import { BOOK_PAGE_TURN_PRESET } from './sceneTransitions.ts';
 import {
   buildSyncedBorderShapeForLayer,
   resolveSceneLayoutCollisions,
@@ -93,10 +96,19 @@ export interface BlueprintTextOverlayInput {
   bg_opacity?: number;
   borderColor?: string;
   border_color?: string;
+  borderEnabled?: boolean;
+  border_enabled?: boolean;
+  borderStyle?: ObjectBorderStyle;
+  border_style?: ObjectBorderStyle;
+  borderOpacity?: number;
+  border_opacity?: number;
   borderWidth?: number;
   border_width?: number;
   borderRadius?: number;
   border_radius?: number;
+  padding?: number;
+  minHeightPct?: number;
+  min_height_pct?: number;
   start?: string | number;
   end?: string | number;
   visible_from_sec?: number;
@@ -131,8 +143,11 @@ export interface BlueprintShapeInput {
   stroke_color?: string;
   strokeWidth?: number;
   stroke_width?: number;
+  strokeStyle?: ObjectBorderStyle;
+  stroke_style?: ObjectBorderStyle;
   strokeOpacity?: number;
   stroke_opacity?: number;
+  padding?: number;
   borderRadius?: number;
   border_radius?: number;
   start?: string | number;
@@ -167,6 +182,23 @@ export interface BlueprintOverlayLayerInput {
   scale?: number;
   rotation?: number;
   opacity?: number;
+  borderEnabled?: boolean;
+  border_enabled?: boolean;
+  borderColor?: string;
+  border_color?: string;
+  borderWidth?: number;
+  border_width?: number;
+  borderStyle?: ObjectBorderStyle;
+  border_style?: ObjectBorderStyle;
+  borderOpacity?: number;
+  border_opacity?: number;
+  borderRadius?: number;
+  border_radius?: number;
+  padding?: number;
+  paddingBgColor?: string;
+  padding_bg_color?: string;
+  paddingBgOpacity?: number;
+  padding_bg_opacity?: number;
   start?: string | number;
   end?: string | number;
   visible_from_sec?: number;
@@ -221,6 +253,8 @@ export interface BlueprintScene {
   purpose?: string;
   atmosphere?: string;
   transition?: string;
+  transition_duration?: number;
+  transitionDuration?: number;
   vignette?: number;
   color_grading?: Partial<ColorGrading>;
   camera_motion_preset?: string;
@@ -247,9 +281,12 @@ export interface BlueprintSubtitleSettings {
   active_word_color?: string;
   y_pct?: number;
   border_enabled?: boolean;
+  border_style?: ObjectBorderStyle;
   border_color?: string;
   border_width?: number;
+  border_opacity?: number;
   border_radius?: number;
+  padding?: number;
 }
 
 export interface StoryBlueprint {
@@ -387,6 +424,9 @@ export function normalizeSceneTransitionMode(
   }
   if (raw === 'whip-pan') return 'whip-pan-left';
   if (raw === 'push') return 'push-left';
+  if (raw === 'buka-halaman-buku' || raw === 'book-page-turn' || raw === 'flip-page' || raw === 'page-flip') {
+    return 'page-turn';
+  }
   return fallback;
 }
 
@@ -946,12 +986,38 @@ function buildTextOverlayFromBlueprint(
       : typeof raw.border_width === 'number'
         ? raw.border_width
         : 1;
+  const borderEnabled =
+    typeof raw.borderEnabled === 'boolean'
+      ? raw.borderEnabled
+      : typeof raw.border_enabled === 'boolean'
+        ? raw.border_enabled
+        : borderWidth > 0;
+  const borderStyle = normalizeObjectBorderStyle(raw.borderStyle ?? raw.border_style, 'solid');
+  const borderOpacityRaw =
+    typeof raw.borderOpacity === 'number'
+      ? raw.borderOpacity
+      : typeof raw.border_opacity === 'number'
+        ? raw.border_opacity
+        : undefined;
+  const borderOpacity =
+    typeof borderOpacityRaw === 'number'
+      ? clamp(borderOpacityRaw, 0, 1)
+      : borderEnabled && borderWidth > 0
+        ? 0.65
+        : 0;
   const borderRadius =
     typeof raw.borderRadius === 'number'
       ? raw.borderRadius
       : typeof raw.border_radius === 'number'
         ? raw.border_radius
         : 10;
+  const paddingRaw = typeof raw.padding === 'number' ? clamp(raw.padding, 0, 160) : undefined;
+  const minHeightRaw =
+    typeof raw.minHeightPct === 'number'
+      ? raw.minHeightPct
+      : typeof raw.min_height_pct === 'number'
+        ? raw.min_height_pct
+        : undefined;
 
   const kfs = normalizeBlueprintKeyframes(
     raw.keyframes,
@@ -987,10 +1053,15 @@ function buildTextOverlayFromBlueprint(
     bgColor,
     bgOpacity,
     borderColor,
-    borderWidth: clamp(borderWidth, 0, 16),
-    borderEnabled: borderWidth > 0,
-    borderOpacity: borderWidth > 0 ? 0.6 : 0,
+    borderWidth: clamp(borderWidth, 0, 48),
+    borderEnabled,
+    borderStyle,
+    borderOpacity,
     borderRadius: clamp(borderRadius, 0, 64),
+    ...(typeof paddingRaw === 'number' ? { padding: paddingRaw } : {}),
+    ...(typeof minHeightRaw === 'number' && minHeightRaw > 0
+      ? { minHeightPct: clamp(minHeightRaw, 1, 90) }
+      : {}),
     visibleFromSec: timing.fromSec,
     visibleToSec: timing.toSec,
     ...(timing.cueId ? { cueId: timing.cueId } : {}),
@@ -1062,6 +1133,8 @@ function buildShapeFromBlueprint(
       : typeof raw.stroke_opacity === 'number'
         ? clamp(raw.stroke_opacity, 0, 1)
         : 0.95;
+  const strokeStyle = normalizeObjectBorderStyle(raw.strokeStyle ?? raw.stroke_style, 'solid');
+  const paddingRaw = typeof raw.padding === 'number' ? clamp(raw.padding, 0, 160) : undefined;
   const borderRadius =
     typeof raw.borderRadius === 'number'
       ? raw.borderRadius
@@ -1104,7 +1177,9 @@ function buildShapeFromBlueprint(
     fillOpacity,
     strokeColor,
     strokeWidth: clamp(strokeWidth, 0, 24),
+    strokeStyle,
     strokeOpacity,
+    ...(typeof paddingRaw === 'number' ? { padding: paddingRaw } : {}),
     borderRadius: clamp(borderRadius, 0, 120),
     visibleFromSec: timing.fromSec,
     visibleToSec: timing.toSec,
@@ -1542,10 +1617,72 @@ function buildScene(
       layer.imageSrc = cleanText(raw.image_src);
     }
     if (timing.cueId) layer.cueId = timing.cueId;
+    const rawBorderWidth =
+      typeof raw.borderWidth === 'number'
+        ? raw.borderWidth
+        : typeof raw.border_width === 'number'
+          ? raw.border_width
+          : undefined;
+    const rawBorderEnabled =
+      typeof raw.borderEnabled === 'boolean'
+        ? raw.borderEnabled
+        : typeof raw.border_enabled === 'boolean'
+          ? raw.border_enabled
+          : typeof rawBorderWidth === 'number'
+            ? rawBorderWidth > 0
+            : undefined;
+    if (rawBorderEnabled !== undefined) layer.borderEnabled = rawBorderEnabled;
+    if (typeof (raw.borderColor ?? raw.border_color) === 'string') {
+      layer.borderColor = hexOr(raw.borderColor ?? raw.border_color, '#F8FAFC');
+    }
+    if (typeof rawBorderWidth === 'number') {
+      layer.borderWidth = clamp(rawBorderWidth, 0, 48);
+    } else if (rawBorderEnabled) {
+      layer.borderWidth = 4;
+    }
+    if (raw.borderStyle ?? raw.border_style) {
+      layer.borderStyle = normalizeObjectBorderStyle(raw.borderStyle ?? raw.border_style, 'solid');
+    }
+    const rawBorderOpacity =
+      typeof raw.borderOpacity === 'number'
+        ? raw.borderOpacity
+        : typeof raw.border_opacity === 'number'
+          ? raw.border_opacity
+          : undefined;
+    if (typeof rawBorderOpacity === 'number') {
+      layer.borderOpacity = clamp(rawBorderOpacity, 0, 1);
+    } else if (rawBorderEnabled) {
+      layer.borderOpacity = 0.9;
+    }
+    const rawBorderRadius =
+      typeof raw.borderRadius === 'number'
+        ? raw.borderRadius
+        : typeof raw.border_radius === 'number'
+          ? raw.border_radius
+          : undefined;
+    if (typeof rawBorderRadius === 'number') {
+      layer.borderRadius = clamp(rawBorderRadius, 0, 240);
+    }
+    if (typeof raw.padding === 'number') {
+      layer.padding = clamp(raw.padding, 0, 160);
+    }
+    const rawPadBgColor = raw.paddingBgColor ?? raw.padding_bg_color;
+    if (typeof rawPadBgColor === 'string') {
+      layer.paddingBgColor = hexOr(rawPadBgColor, '#0F172A');
+    }
+    const rawPadBgOpacity =
+      typeof raw.paddingBgOpacity === 'number'
+        ? raw.paddingBgOpacity
+        : typeof raw.padding_bg_opacity === 'number'
+          ? raw.padding_bg_opacity
+          : undefined;
+    if (typeof rawPadBgOpacity === 'number') {
+      layer.paddingBgOpacity = clamp(rawPadBgOpacity, 0, 1);
+    }
     extraOverlayLayers.push(layer);
 
     const fbSpec = normalizeBlueprintFrameBorderSpec(raw.frame_border ?? raw.frameBorder);
-    if (fbSpec && role === 'object') {
+    if (fbSpec && role === 'object' && !rawBorderEnabled && typeof raw.padding !== 'number') {
       const borderShape = buildSyncedBorderShapeForLayer({
         layer,
         aspectRatio,
@@ -1618,7 +1755,12 @@ function buildScene(
       ? normalizeAtmosphere(rawScene.atmosphere, atmosphereFor(firstShot?.visual_type))
       : atmosphereFor(firstShot?.visual_type),
     transition: rawScene.transition
-      ? { mode: normalizeSceneTransitionMode(rawScene.transition, 'dissolve'), durationSec: 0.6 }
+      ? (() => {
+          const mode = normalizeSceneTransitionMode(rawScene.transition, 'dissolve');
+          const explicitDur = positiveNumber(rawScene.transition_duration ?? rawScene.transitionDuration);
+          const defaultDur = mode === 'page-turn' ? BOOK_PAGE_TURN_PRESET.durationSec : 0.6;
+          return { mode, durationSec: clamp(explicitDur ?? defaultDur, 0.2, 2.5) };
+        })()
       : transitionFor(lastPlan?.transitionOut),
     vignetteIntensity:
       typeof rawScene.vignette === 'number' ? clamp(rawScene.vignette, 0, 1) : 0.45,
@@ -1707,10 +1849,22 @@ function buildSubtitle(
     bgStyle,
     borderColor: hexOr(settings.border_color, '#FFFFFF'),
     borderEnabled: Boolean(settings.border_enabled),
-    borderWidth: typeof settings.border_width === 'number' ? clamp(settings.border_width, 0, 12) : 0,
-    borderOpacity: settings.border_enabled ? 0.4 : 0,
+    borderStyle: normalizeObjectBorderStyle(settings.border_style, 'solid'),
+    borderWidth:
+      typeof settings.border_width === 'number'
+        ? clamp(settings.border_width, 0, 48)
+        : settings.border_enabled
+          ? 4
+          : 0,
+    borderOpacity:
+      typeof settings.border_opacity === 'number'
+        ? clamp(settings.border_opacity, 0, 1)
+        : settings.border_enabled
+          ? 0.85
+          : 0,
     borderRadius:
       typeof settings.border_radius === 'number' ? clamp(settings.border_radius, 0, 48) : 6,
+    ...(typeof settings.padding === 'number' ? { padding: clamp(settings.padding, 0, 120) } : {}),
   };
 }
 
@@ -1866,6 +2020,7 @@ function transitionFor(transitionOut: unknown): { mode: SceneTransitionMode; dur
   if (mode === 'none') return { mode: 'none', durationSec: 0 };
   if (value.includes('cut')) return { mode, durationSec: 0.35 };
   if (mode === 'zoom') return { mode: 'zoom', durationSec: 0.5 };
+  if (mode === 'page-turn') return { mode: 'page-turn', durationSec: BOOK_PAGE_TURN_PRESET.durationSec };
   return { mode, durationSec: 0.6 };
 }
 

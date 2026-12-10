@@ -3,11 +3,13 @@ import test from 'node:test';
 import { createBlankScene } from '../src/shared/defaultProject.ts';
 import { resolveObjectBorder, getSvgStrokeDasharray } from '../src/shared/objectBorder.ts';
 import { computeTransitionFrame, BOOK_PAGE_TURN_PRESET } from '../src/shared/sceneTransitions.ts';
-import { applySmartBoxedTextLayout } from '../src/shared/sceneLayoutSolver.ts';
+import { applySmartBoxedTextLayout, resolveSceneLayoutCollisions } from '../src/shared/sceneLayoutSolver.ts';
 import { layoutTitleCard } from '../src/shared/titleLayout.ts';
 import { layoutSubtitle } from '../src/shared/subtitleLayout.ts';
 import { syncSubtitleStyleAcrossScenes, extractSubtitleStyleProps } from '../src/shared/subtitleSync.ts';
 import { applyAiShotAndInsertPlanToScene } from '../src/shared/quickShotPlanner.ts';
+import { MASTER_AI_PROMPT } from '../src/shared/masterPrompt.ts';
+import { blueprintToProject } from '../src/shared/storyBlueprint.ts';
 
 const dummyMeasure = (text: string, _fontCss: string) => text.length * 14;
 
@@ -264,6 +266,74 @@ test('Smart boxed text layout: single expands up to 75%, horizontal equalizes he
   assert.ok(isVerticalStacked || isStaggered, 'Different heights must stack vertically or stagger with keyframes');
 });
 
+test('resolveSceneLayoutCollisions preserves horizontal boxed-text alignment & equal height even with floating photo layer', () => {
+  const sc = createBlankScene(0, 'PairWithPhoto');
+  sc.durationSec = 7;
+  sc.layers = [
+    {
+      id: 'obj-photo-1',
+      name: 'Foto Bukti',
+      imageSrc: '/uploads/sample.jpg',
+      mediaType: 'image',
+      visible: true,
+      layerRole: 'object',
+      fitMode: 'contain',
+      blendMode: 'normal',
+      motionPreset: 'none',
+      motionIntensity: 0.8,
+      visibleFromSec: 0.5,
+      visibleToSec: 5.5,
+      keyframes: [
+        { id: 'kf0', time: 0.5, x: 50, y: 42, scale: 0.44, rotation: 0, opacity: 1, easing: 'easeInOut' },
+      ],
+    },
+  ];
+  sc.textOverlays = [
+    {
+      id: 'tx-p1',
+      enabled: true,
+      kicker: 'TAHAP A',
+      text: 'Data awal singkat',
+      xPct: 50,
+      yPct: 42,
+      widthPct: 42,
+      fontSize: 22,
+      fontFamily: 'sans',
+      textAlign: 'center',
+      textColor: '#F8FAFC',
+      accentColor: '#F59E0B',
+      bgColor: '#0F172A',
+      bgOpacity: 0.85,
+      visibleFromSec: 0.5,
+      visibleToSec: 5.5,
+    },
+    {
+      id: 'tx-p2',
+      enabled: true,
+      kicker: 'TAHAP B',
+      text: 'Data lanjutan dengan dua baris teks',
+      xPct: 50,
+      yPct: 42,
+      widthPct: 42,
+      fontSize: 22,
+      fontFamily: 'sans',
+      textAlign: 'center',
+      textColor: '#F8FAFC',
+      accentColor: '#38BDF8',
+      bgColor: '#0F172A',
+      bgOpacity: 0.85,
+      visibleFromSec: 0.5,
+      visibleToSec: 5.5,
+    },
+  ];
+
+  const solved = resolveSceneLayoutCollisions(sc, '16:9');
+  const [b1, b2] = solved.textOverlays!;
+  assert.equal(b1.yPct, b2.yPct, 'Horizontal pair must stay aligned on the same row');
+  assert.equal(b1.minHeightPct, b2.minHeightPct, 'Horizontal pair must preserve equal height');
+  assert.ok(Math.abs(b2.xPct - b1.xPct) > b1.widthPct, 'Horizontal pair must retain clear gap');
+});
+
 test('Subtitle style sync copies all visual properties across scenes while keeping per-scene text & cues intact', () => {
   const s1 = createBlankScene(0, 'Satu');
   const s2 = createBlankScene(1, 'Dua');
@@ -274,7 +344,10 @@ test('Subtitle style sync copies all visual properties across scenes while keepi
 
   const updated = syncSubtitleStyleAcrossScenes([s1, s2], {
     ...extractSubtitleStyleProps(s1.subtitle),
+    enabled: false,
     fontSize: 26,
+    bold: true,
+    italic: true,
     borderEnabled: true,
     borderStyle: 'double',
     borderColor: '#FACC15',
@@ -282,8 +355,12 @@ test('Subtitle style sync copies all visual properties across scenes while keepi
     yPct: 80,
   });
 
+  assert.equal(updated[0].subtitle.enabled, false);
+  assert.equal(updated[1].subtitle.enabled, false);
   assert.equal(updated[0].subtitle.fontSize, 26);
   assert.equal(updated[1].subtitle.fontSize, 26);
+  assert.equal(updated[1].subtitle.bold, true);
+  assert.equal(updated[1].subtitle.italic, true);
   assert.equal(updated[1].subtitle.borderStyle, 'double');
   assert.equal(updated[1].subtitle.padding, 22);
   assert.equal(updated[1].subtitle.yPct, 80);
@@ -350,4 +427,208 @@ test('Quick Shot Planner binds shots & contextual inserts directly to VO subtitl
   assert.equal(ctxText.cueId, 'c0');
   assert.equal(ctxText.visibleFromSec, 0.2);
   assert.equal(ctxText.visibleToSec, 2.8);
+});
+
+test('Quick Shot Planner merges ultra-short shots and splits overly long shots strictly on cue boundaries', () => {
+  const sc = createBlankScene(0, 'Pacing');
+  sc.durationSec = 10.0;
+  sc.subtitle.timelineMode = 'manual';
+  sc.subtitle.cues = [
+    { id: 'c0', start: 0.0, end: 0.7, text: 'Kilat pertama.' },
+    { id: 'c1', start: 0.7, end: 3.1, text: 'Bagian kedua berlangsung cukup jelas.' },
+    { id: 'c2', start: 3.1, end: 5.4, text: 'Bagian ketiga melanjutkan cerita.' },
+    { id: 'c3', start: 5.4, end: 7.7, text: 'Bagian keempat menjelaskan detail.' },
+    { id: 'c4', start: 7.7, end: 10.0, text: 'Bagian kelima menutup adegan.' },
+  ];
+
+  const planned = applyAiShotAndInsertPlanToScene({
+    scene: sc,
+    sceneIndex: 0,
+    aspectRatio: '16:9',
+    plan: {
+      shots: [
+        { startCueIndex: 0, endCueIndex: 0, visualPrompt: 'Shot terlalu singkat 0.7s' },
+        { startCueIndex: 1, endCueIndex: 4, visualPrompt: 'Shot terlalu panjang 9.3s' },
+      ],
+    },
+  });
+
+  // Shot 0 (0.7s) merges with cue 1..end -> then long shot (>7.5s, >=4 cues) splits cleanly at cue boundary
+  assert.ok(planned.shots!.length >= 2);
+  for (const sh of planned.shots!) {
+    const d = sh.endSec - sh.startSec;
+    assert.ok(d >= 1.35, `Shot duration ${d}s should not race below 1.35s`);
+    assert.ok(d <= 7.5, `Shot duration ${d}s should not stall over 7.5s`);
+  }
+});
+
+test('MASTER_AI_PROMPT covers VO-first pipeline, border styles/padding, page-turn, smart boxed text, and uniform subtitle', () => {
+  assert.match(MASTER_AI_PROMPT, /border_style/i);
+  assert.match(MASTER_AI_PROMPT, /dashed.*dotted.*double|solid.*dashed/i);
+  assert.match(MASTER_AI_PROMPT, /padding_bg_color/i);
+  assert.match(MASTER_AI_PROMPT, /page-turn/i);
+  assert.match(MASTER_AI_PROMPT, /Buka Halaman Buku/i);
+  assert.match(MASTER_AI_PROMPT, /75%/i);
+  assert.match(MASTER_AI_PROMPT, /min_height_pct/i);
+  assert.match(MASTER_AI_PROMPT, /subtitle_settings/i);
+  assert.match(MASTER_AI_PROMPT, /SERAGAM/i);
+});
+
+test('blueprintToProject parses border styles, padding, page-turn preset (0.9s default), and uniform subtitle styling across scenes', () => {
+  const project = blueprintToProject({
+    project: {
+      title: 'Uji Prompt Eksternal',
+      aspect_ratio: '9:16',
+    },
+    subtitle_settings: {
+      font_style: 'sans bold',
+      font_size: 26,
+      border_enabled: true,
+      border_style: 'dashed',
+      border_color: '#38BDF8',
+      border_width: 4,
+      border_opacity: 0.85,
+      border_radius: 14,
+      padding: 20,
+      y_pct: 82,
+    },
+    scenes: [
+      {
+        scene_id: 1,
+        scene_title: 'Pembuka',
+        duration: 6,
+        transition: 'page-turn',
+        shots: [
+          {
+            shot_id: 1,
+            start: 0,
+            end: 6,
+            narration: 'Adegan pertama membuka kisah dengan jelas.',
+            visual_description: 'Latar museum klasik',
+          },
+        ],
+        overlay_objects: [
+          {
+            name: 'Kartu Arsip',
+            visual_description: 'Foto dokumen sejarah',
+            layer_role: 'object',
+            border_enabled: true,
+            border_style: 'double',
+            border_color: '#F59E0B',
+            border_width: 5,
+            border_opacity: 0.9,
+            border_radius: 16,
+            padding: 18,
+            padding_bg_color: '#0F172A',
+            padding_bg_opacity: 0.85,
+          },
+        ],
+        text_overlays: [
+          {
+            kicker: 'FAKTA A',
+            text: 'Arsip Tahun 1911',
+            border_enabled: true,
+            border_style: 'dotted',
+            border_color: '#FACC15',
+            border_width: 3,
+            border_opacity: 0.8,
+            padding: 16,
+            min_height_pct: 18,
+          },
+          {
+            kicker: 'FAKTA B',
+            text: 'Catatan Museum 1913',
+            border_enabled: true,
+            border_style: 'dotted',
+            border_color: '#FACC15',
+            border_width: 3,
+            border_opacity: 0.8,
+            padding: 16,
+            min_height_pct: 18,
+          },
+        ],
+        shapes: [
+          {
+            name: 'Penanda',
+            purpose: 'focus_callout',
+            shape: 'rectangle',
+            stroke_style: 'dashed',
+            stroke_opacity: 0.75,
+            padding: 12,
+          },
+        ],
+      },
+      {
+        scene_id: 2,
+        scene_title: 'Lanjutan',
+        duration: 5,
+        transition: 'buka-halaman-buku',
+        shots: [
+          {
+            shot_id: 1,
+            start: 0,
+            end: 5,
+            narration: 'Adegan kedua melanjutkan cerita secara utuh.',
+            visual_description: 'Ruang pameran Louvre',
+          },
+        ],
+        text_overlays: [
+          {
+            kicker: 'SOROTAN',
+            text: 'Kartu tunggal harus melebar hingga 75%',
+            width_pct: 40,
+            border_enabled: true,
+            border_style: 'solid',
+            padding: 14,
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(project.scenes.length, 2);
+  const scene0 = project.scenes[0]!;
+  const scene1 = project.scenes[1]!;
+  assert.equal(scene0.transition?.mode, 'page-turn');
+  assert.equal(scene0.transition?.durationSec, 0.9);
+  assert.equal(scene1.transition?.mode, 'page-turn');
+  assert.equal(scene1.transition?.durationSec, 0.9);
+
+  const objLayer = scene0.layers.find((l) => l.name === 'Kartu Arsip');
+  assert.ok(objLayer);
+  assert.equal(objLayer.borderEnabled, true);
+  assert.equal(objLayer.borderStyle, 'double');
+  assert.equal(objLayer.borderColor, '#F59E0B');
+  assert.equal(objLayer.borderOpacity, 0.9);
+  assert.equal(objLayer.padding, 18);
+  assert.equal(objLayer.paddingBgColor, '#0F172A');
+  assert.equal(objLayer.paddingBgOpacity, 0.85);
+
+  const tx0 = scene0.textOverlays?.[0];
+  const tx1 = scene0.textOverlays?.[1];
+  assert.ok(tx0 && tx1);
+  assert.equal(tx0.borderStyle, 'dotted');
+  assert.equal(tx0.borderOpacity, 0.8);
+  assert.equal(tx0.padding, 16);
+  assert.ok(typeof tx0.minHeightPct === 'number' && tx0.minHeightPct === tx1.minHeightPct);
+
+  const soloTx = scene1.textOverlays?.[0];
+  assert.ok(soloTx);
+  assert.ok(soloTx.widthPct >= 68 && soloTx.widthPct <= 75, `Expected solo widthPct 68..75, got ${soloTx.widthPct}`);
+
+  const shp = scene0.shapes?.[0];
+  assert.ok(shp);
+  assert.equal(shp.strokeStyle, 'dashed');
+  assert.equal(shp.strokeOpacity, 0.75);
+  assert.equal(shp.padding, 12);
+
+  for (const sc of project.scenes) {
+    assert.equal(sc.subtitle.fontSize, 26);
+    assert.equal(sc.subtitle.bold, true);
+    assert.equal(sc.subtitle.borderEnabled, true);
+    assert.equal(sc.subtitle.borderStyle, 'dashed');
+    assert.equal(sc.subtitle.borderOpacity, 0.85);
+    assert.equal(sc.subtitle.padding, 20);
+    assert.equal(sc.subtitle.yPct, 82);
+  }
 });

@@ -28,6 +28,10 @@ const shortcuts = [
   { keys: 'Ctrl/Cmd + U', desc: 'Lepaskan objek/grup terpilih dari grup' },
   { keys: 'Ctrl/Cmd + C', desc: 'Salin objek/grup terpilih' },
   { keys: 'Ctrl/Cmd + V', desc: 'Tempel objek yang disalin ke adegan aktif' },
+  { keys: 'Ctrl/Cmd + +/- / 0', desc: 'Zoom In / Zoom Out / Fit tampilan kanvas' },
+  { keys: 'Ctrl/Cmd + Scroll', desc: 'Zoom kanvas di posisi kursor' },
+  { keys: 'Klik Tengah / Pan', desc: 'Geser area kanvas saat diperbesar' },
+  { keys: 'Tahan Alt saat Geser/Resize', desc: 'Nonaktifkan snap sementara atau resize dari pusat' },
   { keys: '?', desc: 'Tampilkan bantuan pintasan' },
 ];
 

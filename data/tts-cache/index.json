@@ -2,6 +2,853 @@
   "version": 1,
   "entries": [
     {
+      "key": "c6ea5ac139d2e4f08c97b60f7ae5189de7cb68f5",
+      "file": "c6ea5ac139d2e4f08c97b60f7ae5189de7cb68f5.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Hingga tujuh Desember, polisi menetapkan tujuh belas orang sebagai tersangka. Namun, perdamaian membutuhkan keadilan, perlindungan warga, dan penyelesaian akar konflik.",
+      "stylePrompt": "investigatif",
+      "durationSec": 12,
+      "bytes": 72000,
+      "createdAt": "2026-12-10T20:05:50.720Z",
+      "lastUsedAt": "2026-12-10T20:05:50.720Z",
+      "projectId": "proj-naskah-1796932044780-7pvs",
+      "sceneId": "scene-naskah-1796932044780-6-fivc",
+      "wordTimings": [
+        {
+          "word": "Hingga",
+          "start": 0.113791,
+          "end": 0.38162399999999996
+        },
+        {
+          "word": "tujuh",
+          "start": 0.381625,
+          "end": 0.6495
+        },
+        {
+          "word": "Desember",
+          "start": 0.6495,
+          "end": 1.2745
+        },
+        {
+          "word": "polisi",
+          "start": 1.580625,
+          "end": 1.9377499999999999
+        },
+        {
+          "word": "menetapkan",
+          "start": 1.93775,
+          "end": 2.4607080000000003
+        },
+        {
+          "word": "tujuh",
+          "start": 2.460708,
+          "end": 2.728583
+        },
+        {
+          "word": "belas",
+          "start": 2.728583,
+          "end": 2.9326659999999998
+        },
+        {
+          "word": "orang",
+          "start": 2.932666,
+          "end": 3.2132490000000002
+        },
+        {
+          "word": "sebagai",
+          "start": 3.21325,
+          "end": 3.583166
+        },
+        {
+          "word": "tersangka",
+          "start": 3.583166,
+          "end": 4.348457
+        },
+        {
+          "word": "Namun",
+          "start": 5.203583,
+          "end": 5.764791
+        },
+        {
+          "word": "perdamaian",
+          "start": 6.083666,
+          "end": 6.657666
+        },
+        {
+          "word": "membutuhkan",
+          "start": 6.657666,
+          "end": 7.142332
+        },
+        {
+          "word": "keadilan",
+          "start": 7.142333,
+          "end": 7.8055829999999995
+        },
+        {
+          "word": "perlindungan",
+          "start": 8.086208,
+          "end": 8.583666
+        },
+        {
+          "word": "warga",
+          "start": 8.583666,
+          "end": 9.170416
+        },
+        {
+          "word": "dan",
+          "start": 9.43825,
+          "end": 9.693333
+        },
+        {
+          "word": "penyelesaian",
+          "start": 9.693375,
+          "end": 10.331125
+        },
+        {
+          "word": "akar",
+          "start": 10.331125,
+          "end": 10.573458
+        },
+        {
+          "word": "konflik",
+          "start": 10.573458,
+          "end": 11.121916
+        }
+      ]
+    },
+    {
+      "key": "c9bb603a9c41cbbb76ed4f5ded227cc7fbb8af6b",
+      "file": "c9bb603a9c41cbbb76ed4f5ded227cc7fbb8af6b.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Polri mencatat enam puluh dua orang meninggal dan enam puluh sembilan terluka. Lebih dari sebelas ribu warga dilaporkan meninggalkan tempat tinggalnya.",
+      "stylePrompt": "investigatif",
+      "durationSec": 8.81,
+      "bytes": 52848,
+      "createdAt": "2026-12-10T20:05:47.340Z",
+      "lastUsedAt": "2026-12-10T20:05:47.340Z",
+      "projectId": "proj-naskah-1796932044780-7pvs",
+      "sceneId": "scene-naskah-1796932044779-5-d590",
+      "wordTimings": [
+        {
+          "word": "Polri",
+          "start": 0.1005,
+          "end": 0.432125
+        },
+        {
+          "word": "mencatat",
+          "start": 0.432125,
+          "end": 0.8530409999999999
+        },
+        {
+          "word": "enam",
+          "start": 0.853041,
+          "end": 1.069874
+        },
+        {
+          "word": "puluh",
+          "start": 1.069916,
+          "end": 1.2484570000000001
+        },
+        {
+          "word": "dua",
+          "start": 1.248458,
+          "end": 1.414291
+        },
+        {
+          "word": "orang",
+          "start": 1.414291,
+          "end": 1.592874
+        },
+        {
+          "word": "meninggal",
+          "start": 1.592875,
+          "end": 2.090291
+        },
+        {
+          "word": "dan",
+          "start": 2.090291,
+          "end": 2.294374
+        },
+        {
+          "word": "enam",
+          "start": 2.294375,
+          "end": 2.498458
+        },
+        {
+          "word": "puluh",
+          "start": 2.498458,
+          "end": 2.689791
+        },
+        {
+          "word": "sembilan",
+          "start": 2.689791,
+          "end": 3.021416
+        },
+        {
+          "word": "terluka",
+          "start": 3.021416,
+          "end": 3.633666
+        },
+        {
+          "word": "Lebih",
+          "start": 4.489291,
+          "end": 4.7954159999999995
+        },
+        {
+          "word": "dari",
+          "start": 4.795416,
+          "end": 4.961207
+        },
+        {
+          "word": "sebelas",
+          "start": 4.961208,
+          "end": 5.318333
+        },
+        {
+          "word": "ribu",
+          "start": 5.318375,
+          "end": 5.509708
+        },
+        {
+          "word": "warga",
+          "start": 5.509708,
+          "end": 5.854083
+        },
+        {
+          "word": "dilaporkan",
+          "start": 5.854083,
+          "end": 6.389791
+        },
+        {
+          "word": "meninggalkan",
+          "start": 6.389791,
+          "end": 6.976541
+        },
+        {
+          "word": "tempat",
+          "start": 6.976541,
+          "end": 7.257124
+        },
+        {
+          "word": "tinggalnya",
+          "start": 7.257125,
+          "end": 7.945916
+        }
+      ]
+    },
+    {
+      "key": "abfeb7f6ac799b4da6f23188a9f30b0f83c3280e",
+      "file": "abfeb7f6ac799b4da6f23188a9f30b0f83c3280e.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Kerusuhan kemudian meluas ke Jayapura, Wamena, Sorong, dan wilayah lainnya. Bangunan dibakar, kendaraan dirusak, dan warga kehilangan tempat tinggal.",
+      "stylePrompt": "investigatif",
+      "durationSec": 11.64,
+      "bytes": 69840,
+      "createdAt": "2026-12-10T20:05:45.237Z",
+      "lastUsedAt": "2026-12-10T20:05:45.237Z",
+      "projectId": "proj-naskah-1796932044780-7pvs",
+      "sceneId": "scene-naskah-1796932044777-4-zwo6",
+      "wordTimings": [
+        {
+          "word": "Kerusuhan",
+          "start": 0.1005,
+          "end": 0.5852080000000001
+        },
+        {
+          "word": "kemudian",
+          "start": 0.585208,
+          "end": 0.9678739999999999
+        },
+        {
+          "word": "meluas",
+          "start": 0.967875,
+          "end": 1.274
+        },
+        {
+          "word": "ke",
+          "start": 1.274,
+          "end": 1.3505
+        },
+        {
+          "word": "Jayapura",
+          "start": 1.3505,
+          "end": 2.103041
+        },
+        {
+          "word": "Wamena",
+          "start": 2.409166,
+          "end": 3.123457
+        },
+        {
+          "word": "Sorong",
+          "start": 3.391333,
+          "end": 3.978083
+        },
+        {
+          "word": "dan",
+          "start": 4.220416,
+          "end": 4.475499
+        },
+        {
+          "word": "wilayah",
+          "start": 4.4755,
+          "end": 4.870916
+        },
+        {
+          "word": "lainnya",
+          "start": 4.870916,
+          "end": 5.457666000000001
+        },
+        {
+          "word": "Bangunan",
+          "start": 6.31325,
+          "end": 6.759666
+        },
+        {
+          "word": "dibakar",
+          "start": 6.759708,
+          "end": 7.410208
+        },
+        {
+          "word": "kendaraan",
+          "start": 7.690833,
+          "end": 8.086208
+        },
+        {
+          "word": "dirusak",
+          "start": 8.086208,
+          "end": 8.634666
+        },
+        {
+          "word": "dan",
+          "start": 8.877041,
+          "end": 9.093874
+        },
+        {
+          "word": "warga",
+          "start": 9.093875,
+          "end": 9.41275
+        },
+        {
+          "word": "kehilangan",
+          "start": 9.41275,
+          "end": 9.910208
+        },
+        {
+          "word": "tempat",
+          "start": 9.910208,
+          "end": 10.203583
+        },
+        {
+          "word": "tinggal",
+          "start": 10.203583,
+          "end": 10.764791
+        }
+      ]
+    },
+    {
+      "key": "74c90c6bc686a00c0111a8f46547c3fbec8dfb54",
+      "file": "74c90c6bc686a00c0111a8f46547c3fbec8dfb54.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Kemudian, pesan suara WhatsApp menyebarkan klaim bahwa delapan belas mahasiswa tewas. Namun, klaim tersebut tidak benar dan memicu kemarahan masyarakat.",
+      "stylePrompt": "investigatif",
+      "durationSec": 10.15,
+      "bytes": 60912,
+      "createdAt": "2026-12-10T20:05:42.667Z",
+      "lastUsedAt": "2026-12-10T20:05:42.667Z",
+      "projectId": "proj-naskah-1796932044780-7pvs",
+      "sceneId": "scene-naskah-1796932044775-3-0l4r",
+      "wordTimings": [
+        {
+          "word": "Kemudian",
+          "start": 0.113791,
+          "end": 0.7642909999999999
+        },
+        {
+          "word": "pesan",
+          "start": 1.070416,
+          "end": 1.338249
+        },
+        {
+          "word": "suara",
+          "start": 1.33825,
+          "end": 1.606125
+        },
+        {
+          "word": "WhatsApp",
+          "start": 1.606125,
+          "end": 1.9505
+        },
+        {
+          "word": "menyebarkan",
+          "start": 1.9505,
+          "end": 2.447958
+        },
+        {
+          "word": "klaim",
+          "start": 2.447958,
+          "end": 2.7795829999999997
+        },
+        {
+          "word": "bahwa",
+          "start": 2.779583,
+          "end": 3.0602080000000003
+        },
+        {
+          "word": "delapan",
+          "start": 3.060208,
+          "end": 3.3918329999999997
+        },
+        {
+          "word": "belas",
+          "start": 3.391833,
+          "end": 3.634166
+        },
+        {
+          "word": "mahasiswa",
+          "start": 3.634166,
+          "end": 4.157124
+        },
+        {
+          "word": "tewas",
+          "start": 4.157125,
+          "end": 4.756625
+        },
+        {
+          "word": "Namun",
+          "start": 5.61175,
+          "end": 6.1729579999999995
+        },
+        {
+          "word": "klaim",
+          "start": 6.491833,
+          "end": 6.721416
+        },
+        {
+          "word": "tersebut",
+          "start": 6.721416,
+          "end": 7.116832
+        },
+        {
+          "word": "tidak",
+          "start": 7.116833,
+          "end": 7.333666
+        },
+        {
+          "word": "benar",
+          "start": 7.333666,
+          "end": 7.665291
+        },
+        {
+          "word": "dan",
+          "start": 7.665291,
+          "end": 7.843874
+        },
+        {
+          "word": "memicu",
+          "start": 7.843875,
+          "end": 8.1755
+        },
+        {
+          "word": "kemarahan",
+          "start": 8.1755,
+          "end": 8.596416
+        },
+        {
+          "word": "masyarakat",
+          "start": 8.596416,
+          "end": 9.285207
+        }
+      ]
+    },
+    {
+      "key": "5fc9ae3f4614ecdf0b2eb244bbddb02872c3070c",
+      "file": "5fc9ae3f4614ecdf0b2eb244bbddb02872c3070c.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Semua bermula dari insiden penyerangan asrama mahasiswa Papua di Kendari. Insiden terjadi setelah peringatan peristiwa bersejarah Papua.",
+      "stylePrompt": "investigatif",
+      "durationSec": 9.05,
+      "bytes": 54288,
+      "createdAt": "2026-12-10T20:05:39.417Z",
+      "lastUsedAt": "2026-12-10T20:05:39.417Z",
+      "projectId": "proj-naskah-1796932044780-7pvs",
+      "sceneId": "scene-naskah-1796932044774-2-uqv5",
+      "wordTimings": [
+        {
+          "word": "Semua",
+          "start": 0.1005,
+          "end": 0.483166
+        },
+        {
+          "word": "bermula",
+          "start": 0.483166,
+          "end": 0.878582
+        },
+        {
+          "word": "dari",
+          "start": 0.878583,
+          "end": 1.057124
+        },
+        {
+          "word": "insiden",
+          "start": 1.057125,
+          "end": 1.4780410000000002
+        },
+        {
+          "word": "penyerangan",
+          "start": 1.478041,
+          "end": 1.937207
+        },
+        {
+          "word": "asrama",
+          "start": 1.93725,
+          "end": 2.383666
+        },
+        {
+          "word": "mahasiswa",
+          "start": 2.383666,
+          "end": 2.932124
+        },
+        {
+          "word": "Papua",
+          "start": 2.932125,
+          "end": 3.327541
+        },
+        {
+          "word": "di",
+          "start": 3.327541,
+          "end": 3.429582
+        },
+        {
+          "word": "Kendari",
+          "start": 3.429583,
+          "end": 4.016333
+        },
+        {
+          "word": "Insiden",
+          "start": 4.871958,
+          "end": 5.382124
+        },
+        {
+          "word": "terjadi",
+          "start": 5.382125,
+          "end": 5.828541
+        },
+        {
+          "word": "setelah",
+          "start": 5.828583,
+          "end": 6.134708
+        },
+        {
+          "word": "peringatan",
+          "start": 6.134708,
+          "end": 6.593874
+        },
+        {
+          "word": "peristiwa",
+          "start": 6.593875,
+          "end": 7.0530409999999994
+        },
+        {
+          "word": "bersejarah",
+          "start": 7.053041,
+          "end": 7.6014990000000004
+        },
+        {
+          "word": "Papua",
+          "start": 7.601541,
+          "end": 8.175541
+        }
+      ]
+    },
+    {
+      "key": "4149fc6809c9e2d3a32df28e4d1f3bba6d16be50",
+      "file": "4149fc6809c9e2d3a32df28e4d1f3bba6d16be50.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Desember 2026, Papua kembali dilanda kerusuhan besar. Puluhan nyawa melayang, ribuan warga terpaksa mengungsi.",
+      "stylePrompt": "investigatif",
+      "durationSec": 8.88,
+      "bytes": 53280,
+      "createdAt": "2026-12-10T20:05:31.866Z",
+      "lastUsedAt": "2026-12-10T20:05:31.866Z",
+      "projectId": "proj-naskah-1796932044780-7pvs",
+      "sceneId": "scene-naskah-1796932044772-1-2nyc",
+      "wordTimings": [
+        {
+          "word": "Desember 2026",
+          "start": 0.1005,
+          "end": 1.5545819
+        },
+        {
+          "word": "Papua",
+          "start": 1.886208,
+          "end": 2.192333
+        },
+        {
+          "word": "kembali",
+          "start": 2.192333,
+          "end": 2.549458
+        },
+        {
+          "word": "dilanda",
+          "start": 2.5495,
+          "end": 2.944916
+        },
+        {
+          "word": "kerusuhan",
+          "start": 2.944916,
+          "end": 3.3913320000000002
+        },
+        {
+          "word": "besar",
+          "start": 3.391333,
+          "end": 3.914291
+        },
+        {
+          "word": "Puluhan",
+          "start": 4.783166,
+          "end": 5.1402909999999995
+        },
+        {
+          "word": "nyawa",
+          "start": 5.140291,
+          "end": 5.357124000000001
+        },
+        {
+          "word": "melayang",
+          "start": 5.357125,
+          "end": 5.956625
+        },
+        {
+          "word": "ribuan",
+          "start": 6.23725,
+          "end": 6.619916000000001
+        },
+        {
+          "word": "warga",
+          "start": 6.619916,
+          "end": 6.9132489999999995
+        },
+        {
+          "word": "terpaksa",
+          "start": 6.91325,
+          "end": 7.359666
+        },
+        {
+          "word": "mengungsi",
+          "start": 7.359708,
+          "end": 8.022958000000001
+        }
+      ]
+    },
+    {
+      "key": "778d4a1b15ea875e964c2f8ecc0577c776d6c1af",
+      "file": "778d4a1b15ea875e964c2f8ecc0577c776d6c1af.mp3",
+      "provider": "edge-tts",
+      "voice": "id-ID-ArdiNeural",
+      "text": "Tahun 1621 menjadi titik kelam dalam sejarah kepulauan ini. VOC, perusahaan dagang Belanda yang ambisius, memaksakan monopoli mutlak atas perdagangan pala. Mereka tidak sekadar berdagang, namun menancapkan pengaruh lewat senjata, mengubah kedamaian Banda menjadi medan perang kolonial.",
+      "stylePrompt": "serius",
+      "durationSec": 19.97,
+      "bytes": 119808,
+      "createdAt": "2026-12-10T19:01:24.113Z",
+      "lastUsedAt": "2026-12-10T19:01:24.113Z",
+      "projectId": "proj-1796929247025-rxw8",
+      "sceneId": "scene-1796929247025-4iq2",
+      "wordTimings": [
+        {
+          "word": "Tahun",
+          "start": 0.101041,
+          "end": 0.413541
+        },
+        {
+          "word": "1621",
+          "start": 0.413541,
+          "end": 1.897916
+        },
+        {
+          "word": "menjadi",
+          "start": 1.897916,
+          "end": 2.2364569999999997
+        },
+        {
+          "word": "titik",
+          "start": 2.236458,
+          "end": 2.4838739999999997
+        },
+        {
+          "word": "kelam",
+          "start": 2.483875,
+          "end": 2.796375
+        },
+        {
+          "word": "dalam",
+          "start": 2.796375,
+          "end": 3.03075
+        },
+        {
+          "word": "sejarah",
+          "start": 3.03075,
+          "end": 3.460416
+        },
+        {
+          "word": "kepulauan",
+          "start": 3.460416,
+          "end": 3.890124
+        },
+        {
+          "word": "ini",
+          "start": 3.890125,
+          "end": 4.332833
+        },
+        {
+          "word": "VOC",
+          "start": 5.221375,
+          "end": 5.976583
+        },
+        {
+          "word": "perusahaan",
+          "start": 6.263041,
+          "end": 6.822916
+        },
+        {
+          "word": "dagang",
+          "start": 6.822916,
+          "end": 7.096374
+        },
+        {
+          "word": "Belanda",
+          "start": 7.096375,
+          "end": 7.382833
+        },
+        {
+          "word": "yang",
+          "start": 7.382833,
+          "end": 7.526040999999999
+        },
+        {
+          "word": "ambisius",
+          "start": 7.526041,
+          "end": 8.229166
+        },
+        {
+          "word": "memaksakan",
+          "start": 8.515625,
+          "end": 9.0495
+        },
+        {
+          "word": "monopoli",
+          "start": 9.0495,
+          "end": 9.453125
+        },
+        {
+          "word": "mutlak",
+          "start": 9.453125,
+          "end": 9.84375
+        },
+        {
+          "word": "atas",
+          "start": 9.84375,
+          "end": 10.117208
+        },
+        {
+          "word": "perdagangan",
+          "start": 10.117208,
+          "end": 10.638041
+        },
+        {
+          "word": "pala",
+          "start": 10.638041,
+          "end": 11.106791
+        },
+        {
+          "word": "Mereka",
+          "start": 11.992208,
+          "end": 12.291666
+        },
+        {
+          "word": "tidak",
+          "start": 12.291666,
+          "end": 12.513041
+        },
+        {
+          "word": "sekadar",
+          "start": 12.513041,
+          "end": 12.838541
+        },
+        {
+          "word": "berdagang",
+          "start": 12.838541,
+          "end": 13.580748999999999
+        },
+        {
+          "word": "namun",
+          "start": 13.867208,
+          "end": 14.166666
+        },
+        {
+          "word": "menancapkan",
+          "start": 14.166666,
+          "end": 14.713541
+        },
+        {
+          "word": "pengaruh",
+          "start": 14.713541,
+          "end": 15.052081999999999
+        },
+        {
+          "word": "lewat",
+          "start": 15.052083,
+          "end": 15.273458
+        },
+        {
+          "word": "senjata",
+          "start": 15.273458,
+          "end": 15.989624
+        },
+        {
+          "word": "mengubah",
+          "start": 16.289083,
+          "end": 16.666666000000003
+        },
+        {
+          "word": "kedamaian",
+          "start": 16.666666,
+          "end": 17.122415999999998
+        },
+        {
+          "word": "Banda",
+          "start": 17.122416,
+          "end": 17.473957000000002
+        },
+        {
+          "word": "menjadi",
+          "start": 17.473958,
+          "end": 17.838541
+        },
+        {
+          "word": "medan",
+          "start": 17.838541,
+          "end": 18.177082
+        },
+        {
+          "word": "perang",
+          "start": 18.177083,
+          "end": 18.398457999999998
+        },
+        {
+          "word": "kolonial",
+          "start": 18.398458,
+          "end": 19.088583
+        }
+      ]
+    },
+    {
       "key": "be323828a1026f83f4999b7d3af900d1edcc3157",
       "file": "be323828a1026f83f4999b7d3af900d1edcc3157.mp3",
       "provider": "edge-tts",

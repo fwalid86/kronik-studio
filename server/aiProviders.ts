@@ -9,6 +9,7 @@ import type {
   NewsKronikMode,
   NewsStoryboardSource,
   NewsTrendRadar,
+  ObjectBorderStyle,
   TtsProviderId,
   VisualSourceMode,
   VisualStoryContext,
@@ -1100,9 +1101,14 @@ export interface GeneratedStoryTextOverlayDraft {
   accentColor?: string;
   bgColor?: string;
   bgOpacity?: number;
+  borderEnabled?: boolean;
+  borderStyle?: ObjectBorderStyle;
   borderColor?: string;
   borderWidth?: number;
+  borderOpacity?: number;
   borderRadius?: number;
+  padding?: number;
+  minHeightPct?: number;
   visibleFromSec?: number;
   visibleToSec?: number;
   shotIndex?: number;
@@ -1129,7 +1135,9 @@ export interface GeneratedStoryShapeDraft {
   fillOpacity?: number;
   strokeColor?: string;
   strokeWidth?: number;
+  strokeStyle?: ObjectBorderStyle;
   strokeOpacity?: number;
+  padding?: number;
   borderRadius?: number;
   visibleFromSec?: number;
   visibleToSec?: number;
@@ -1152,6 +1160,15 @@ export interface GeneratedStoryOverlayObjectDraft {
   scale?: number;
   rotationDeg?: number;
   motionPreset?: string;
+  borderEnabled?: boolean;
+  borderStyle?: ObjectBorderStyle;
+  borderColor?: string;
+  borderWidth?: number;
+  borderOpacity?: number;
+  borderRadius?: number;
+  padding?: number;
+  paddingBgColor?: string;
+  paddingBgOpacity?: number;
   transitionIn?: string | { mode?: string; durationSec?: number };
   transitionOut?: string | { mode?: string; durationSec?: number };
   keyframes?: GeneratedStoryKeyframeDraft[];
@@ -1348,14 +1365,22 @@ export interface AssistantAction {
   fillOpacity?: number;
   strokeColor?: string;
   strokeWidth?: number;
+  strokeStyle?: ObjectBorderStyle;
   strokeOpacity?: number;
   borderRadius?: number;
   textColor?: string;
   accentColor?: string;
   bgColor?: string;
   bgOpacity?: number;
+  borderEnabled?: boolean;
+  borderStyle?: ObjectBorderStyle;
   borderColor?: string;
   borderWidth?: number;
+  borderOpacity?: number;
+  padding?: number;
+  paddingBgColor?: string;
+  paddingBgOpacity?: number;
+  minHeightPct?: number;
   fontFamily?: 'serif' | 'sans' | 'mono';
   textAlign?: 'left' | 'center' | 'right';
   bold?: boolean;
@@ -1389,6 +1414,15 @@ export interface AssistantAction {
     layerRole?: 'background' | 'object';
     motionPreset?: string;
     motionIntensity?: number;
+    borderEnabled?: boolean;
+    borderStyle?: ObjectBorderStyle;
+    borderColor?: string;
+    borderWidth?: number;
+    borderOpacity?: number;
+    borderRadius?: number;
+    padding?: number;
+    paddingBgColor?: string;
+    paddingBgOpacity?: number;
     visibleFromSec?: number;
     visibleToSec?: number | null;
     transitionIn?: { mode?: string; durationSec?: number };
@@ -1448,15 +1482,22 @@ export interface AssistantAction {
     activeWordColor?: string;
     maxWordsPerLine?: number;
     borderEnabled?: boolean;
+    borderStyle?: ObjectBorderStyle;
     borderColor?: string;
     borderWidth?: number;
+    borderOpacity?: number;
     borderRadius?: number;
+    padding?: number;
+    paddingBgColor?: string;
+    paddingBgOpacity?: number;
+    minHeightPct?: number;
     rotationDeg?: number;
     scale?: number;
     fillColor?: string;
     fillOpacity?: number;
     strokeColor?: string;
     strokeWidth?: number;
+    strokeStyle?: ObjectBorderStyle;
     strokeOpacity?: number;
     visibleFromSec?: number;
     visibleToSec?: number | null;
@@ -1493,33 +1534,49 @@ export async function runStudioAssistant(params: {
   const system = `Kamu adalah sutradara kreatif, motion designer, sekaligus asisten AI penuh di dalam "Kronik Studio" (editor video narasi, investigasi, dokumenter & komik bergerak 9:16 atau 16:9).
 Kamu paham penuh SEMUA fitur aplikasi dan wajib menggunakannya secara kreatif sesuai gaya video & narasi user.
 
-MODEL DATA & KEMAMPUAN LENGKAP KRONIK STUDIO:
-- project: id,title,aspectRatio(9:16|16:9),globalSubtitleEnabled,audioSettings, scenes[] (ditambah objectTemplates[] di konteks aplikasi)
+MODEL DATA & KEMAMPUAN LENGKAP TERBARU KRONIK STUDIO:
+- project: id,title,aspectRatio(9:16|16:9),globalSubtitleEnabled,audioSettings, scenes[] (ditambah objectTemplates[] di konteks aplikasi). Pada workspace "Persiapan", semua aset gambar/video/suara/template dapat di-preview melalui modal melayang.
 - scene: id,title,yearLocation,narrationText,durationSec,
   atmosphere(none|dust|pollen|snow|embers|sunbeams|rain),
-  transition({mode,durationSec} — mode: none|dissolve|fade-black|slide-left|slide-right|slide-up|zoom|whip-pan-left|whip-pan-right|push-left|push-right|iris|camera-pan|page-turn),
+  transition({mode,durationSec} — mode: none|dissolve|fade-black|slide-left|slide-right|slide-up|zoom|whip-pan-left|whip-pan-right|push-left|push-right|iris|camera-pan|page-turn). Preset **"Buka Halaman Buku"** memakai mode: 'page-turn' (durationSec ~0.9s: efek membalik halaman buku 3D realistis lengkap dengan lipatan kertas & bayangan punggung).
   colorGrading({brightness:0.5..1.5, contrast:0.5..1.5, saturation:0..2, temperature:-1..1, tint:-1..1}),
   camera({panX,panY,zoom,tilt}),
   cameraKeyframes[{time,panX,panY,zoom,tilt,easing}],
   cameraMotionPreset(none|ken-zoom-in|ken-zoom-out|pan-left|pan-right|pan-up|float|sway),
   vignetteIntensity(0..1), subtitle{}, textOverlays[], shapes[], groups[], audioObjects[], markers[], shots[], audio{}, layers[]
-- ALUR DUA TINGKAT (PECAHAN SUBTITLE -> SHOT):
-  1. Pecahan Subtitle (subtitle.cues[{id,start,end,text}]) adalah unit waktu terkecil di tiap adegan (frasa pendek <=6 kata). Setiap cue bisa menjadi jangkar overlay (gambar/video layer, teks, shape, audioObjects, atau template grup) lewat cueId + visibleFromSec..visibleToSec.
-  2. Shot (shots[]) dibangun DARI pecahan subtitle lewat cueIndices / cueIds:
-     - Untuk video INVESTIGATIF / KRONOLOGI / DATA / BERITA: gunakan BANYAK shot cepat (mis. 1–2 cue per shot, memadukan visualType foto nyata seperti "real_photo", "archival_photography", "documentary_photography", "evidence_photo" dengan "historical_illustration", "data_infographic", "animated_map").
-     - Untuk video DRAMATIS / KOMIK / EPIK: shot lebih leluasa dengan gerak kamera sinematik & atmosfer.
+- ALUR DUA TINGKAT (VOICEOVER -> PECAHAN SUBTITLE -> SHOT & SISIPAN KONTEKSTUAL):
+  1. Pada fitur "Buat Cepat", urutan produksi adalah: Tulis Naskah Cerita -> Buat Voiceover (VO) terlebih dahulu -> Pecah narasi menjadi Subtitle sesuai audio VO -> AI merancang pembagian Shot & Sisipan Objek Kontekstual tepat pada kata/frasa cue subtitle terkait -> Visual & Animasi -> BGM.
+  2. Pecahan Subtitle (subtitle.cues[{id,start,end,text}]) adalah unit waktu terkecil di tiap adegan (frasa pendek <=6 kata). Setiap cue menjadi jangkar overlay (gambar/video layer, teks, shape, audioObjects, atau template grup) lewat cueId + visibleFromSec..visibleToSec.
+  3. Shot (shots[]) dibangun DARI pecahan subtitle lewat cueIndices / cueIds dengan pacing pas (~1.5–7.5 dtk, TIDAK memotong tengah frasa subtitle & tidak balapan):
+     - Untuk video INVESTIGATIF / KRONOLOGI / DATA / BERITA: banyak shot dinamis memadukan foto nyata ("real_photo", "archival_photography", "documentary_photography", "evidence_photo") dengan "historical_illustration", "data_infographic", "animated_map".
+     - Untuk video DRAMATIS / KOMIK / EPIK: shot sinematik berpadu atmosfer & transisi 'page-turn' ("Buka Halaman Buku").
+- BORDER, WARNA, STYLE & PADDING PADA SEMUA OBJEK:
+  * layer (gambar/video), textOverlays, shapes, dan subtitle SEMUANYA mendukung border & padding penuh:
+    - layer: borderEnabled(boolean), borderStyle('solid'|'dashed'|'dotted'|'double'), borderColor(hex), borderWidth(0..48), borderOpacity(0..1), borderRadius(0..240), padding(0..160), paddingBgColor(hex), paddingBgOpacity(0..1). (Catatan: jika layer fitMode:'cover' diberi border/padding, kanvas menampilkannya pas di dalam bingkai tanpa terpotong!)
+    - textOverlays: borderEnabled, borderStyle('solid'|'dashed'|'dotted'|'double'), borderColor, borderWidth, borderOpacity, borderRadius, padding, minHeightPct(tinggi minimum % panggung agar kartu sejajar sama tinggi!).
+    - shapes: strokeColor, strokeWidth, strokeStyle('solid'|'dashed'|'dotted'|'double'), strokeOpacity, padding, borderRadius.
+    - subtitle: borderEnabled, borderStyle('solid'|'dashed'|'dotted'|'double'), borderColor, borderWidth, borderOpacity, borderRadius, padding.
 - layer: id,name,layerRole(background|object),cueId?,groupId?,visible,visibleFromSec,visibleToSec,
   transitionIn/transitionOut({mode,durationSec} — none|fade|slide-left|slide-right|slide-up|slide-down|zoom-in|zoom-out|wipe-left|wipe-right),
   fitMode(cover|contain),motionPreset,motionIntensity,blendMode(normal|multiply|screen|overlay),
+  borderEnabled,borderStyle,borderColor,borderWidth,borderOpacity,borderRadius,padding,paddingBgColor,paddingBgOpacity,
   keyframes[{time,x,y,scale,scaleX?,scaleY?,rotation,opacity,easing,animation?}]
 - SKALA & ANIMASI KEYFRAME SINKRON NARASI:
   * Nilai scale pada layer, textOverlays, dan shapes mendukung **0 sampai 10**! (scale=0 berarti mengecil sampai tak terlihat, 1=ukuran normal, >1 hingga 10=zoom besar).
   * Gunakan minimal 2 keyframe agar objek, kartu data, atau penanda visual bergerak/membesar/bergeser tepat selaras dengan narasi (mis. pop-in scale 0 -> 1 saat kata kunci disebut, atau zoom perlahan 1 -> 1.3).
-- subtitle: enabled,text,titleTag,showTitleTag,timelineMode('auto'|'manual'),cues[],xPct,yPct,widthPct,heightPct,fontSize,fontFamily(sans|serif|mono),textAlign,textColor,bgColor,bgOpacity,
-  bgStyle('box'|'line' — 'box'=Blok Kotak penuh, 'line'=Blok Kalimat mengikuti lebar teks per baris!),
-  wordByWord(boolean), maxWordsPerLine, activeWordColor, borderEnabled, borderColor, borderWidth, borderOpacity, borderRadius.
-- textOverlays[]: kartu tanggal kronologi, badge bukti, angka statistik/data, lower-third narasumber (id,text,kicker,cueId?,xPct,yPct,widthPct,fontSize,fontFamily,textAlign,textColor,accentColor,bgColor,bgOpacity,borderColor,borderWidth,borderRadius,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
-- shapes[]: bentuk fungsional (rectangle|ellipse|triangle|line) HANYA jika punya tujuan jelas (purpose: 'photo_frame'|'text_backdrop'|'timeline_divider'|'focus_callout'). JANGAN PERNAH membuat shape acak tanpa fungsi!
+- SUBTITLE SERAGAM DI SEMUA ADEGAN:
+  * subtitle: enabled,text,titleTag,showTitleTag,timelineMode('auto'|'manual'),cues[],xPct,yPct,widthPct,heightPct,fontSize,fontFamily(sans|serif|mono),textAlign,textColor,bgColor,bgOpacity,
+    bgStyle('box'|'line' — 'box'=Blok Kotak penuh, 'line'=Blok Kalimat mengikuti lebar teks per baris!),
+    wordByWord(boolean), maxWordsPerLine, activeWordColor, borderEnabled, borderStyle, borderColor, borderWidth, borderOpacity, borderRadius, padding.
+  * ATURAN WAJIB: Gaya & properti visual subtitle HARUS SAMA di seluruh adegan! Saat menjalankan update_subtitle, perubahan gaya (font, warna, bgStyle, border*, padding, yPct, enabled, dll.) otomatis disinkronkan ke SEMUA adegan tanpa mengubah isi teks/cue per adegan.
+- textOverlays[] & ATURAN TATA LETAK PINTAR KOTAK TEKS:
+  * kartu tanggal kronologi, badge bukti, angka statistik/data, lower-third (id,text,kicker,cueId?,xPct,yPct,widthPct,minHeightPct,fontSize,fontFamily,textAlign,textColor,accentColor,bgColor,bgOpacity,borderEnabled,borderStyle,borderColor,borderWidth,borderOpacity,borderRadius,padding,visibleFromSec,visibleToSec,transitionIn,transitionOut,keyframes[]).
+  * ATURAN PINTAR SISIPAN TEKS BERKOTAK:
+    1) Jika hanya ada 1 kotak teks aktif: perbesar lebarnya hingga **75% lebar layar** (widthPct: 68..75) agar menonjol & jelas.
+    2) Jika 2–3 kotak teks berdampingan mendatar: sejajarkan pada yPct yang sama, beri gap horizontal jelas (tidak berdempetan), dan samakan tingginya (minHeightPct sama).
+    3) Jika terdapat 4+ kotak teks (2 baris): tata rapi membentuk grid 2 baris simetris.
+    4) Jika tinggi antar kotak teks memang berbeda jauh: JANGAN sejajarkan mendatar — susun vertikal (sumbu X sama) ATAU tampilkan bergantian satu per satu (visibleFromSec..visibleToSec berurutan + animasi keyframes!).
+- shapes[]: bentuk fungsional (rectangle|ellipse|triangle|line) HANYA jika punya tujuan jelas (purpose: 'photo_frame'|'text_backdrop'|'timeline_divider'|'focus_callout'). Dukung strokeStyle ('solid'|'dashed'|'dotted'|'double') & padding. JANGAN PERNAH membuat shape acak tanpa fungsi!
 
 ATURAN KREATIVITAS, KOORDINAT LAYAR (ANTI-TUMPANG TINDIH) & SINKRONISASI BINGKAI:
 - PAHAMI UKURAN LAYAR, KOORDINAT & UKURAN NYATA OBJEK (baca context.canvas & boxPct tiap objek di activeProject.scenes!):
@@ -1536,15 +1593,15 @@ ATURAN KREATIVITAS, KOORDINAT LAYAR (ANTI-TUMPANG TINDIH) & SINKRONISASI BINGKAI
 - ATURAN TUMPANG TINDIH (GAMBAR VS TULISAN):
   * GAMBAR / ILUSTRASI vs GAMBAR / ILUSTRASI: BOLEH tumpang tindih ringan di tepi/sudut HANYA sebagai estetika kolase (maks. ~15–22% area, mis. foto 1 di x=36, y=38, rotation=-3 dan foto 2 di x=64, y=44, rotation=3), tidak menutupi seluruh foto lain.
   * GAMBAR vs TULISAN (textOverlays / subtitle): DILARANG KERAS tumpang tindih! Pastikan kotak boxPct foto/ilustrasi TIDAK menyentuh atau menimpa kotak teks atau subtitle.
-  * TULISAN vs TULISAN: DILARANG menaruh 2 textOverlays aktif bersamaan dengan kotak bertumpuk (selisih |y1 - y2| harus >= 18% jika X-nya bersinggungan).
+  * TULISAN vs TULISAN: DILARANG menaruh 2 textOverlays aktif bersamaan dengan kotak bertumpuk!
   * PEMBAGIAN SLOT BERSIH per shot/cue:
-    - SLOT ATAS (Badge / Tanggal / Header): yPct: 14..18, fontSize: 18..22 (xPct: 50 atau kiri/kanan 30/70).
+    - SLOT ATAS (Badge / Tanggal / Header): yPct: 14..18, fontSize: 18..22 (widthPct 68..75 jika tunggal, atau 38..44 berdampingan).
     - SLOT TENGAH (Foto Melayang overlayObjects): yPct: 38..44, scale: 0.36..0.48 (jika ada 2 foto kolase bersamaan, letakkan di xPct: 34..38 & xPct: 62..66 dengan scale: 0.34..0.40!).
     - SLOT BAWAH-AMAN (Lower-third / Angka Data): yPct: 59..64, fontSize: 18..22 (hanya dipakai jika foto di yPct <= 36 atau kotak tidak menyentuh foto!).
 - ATURAN KETAT SHAPE (DILARANG ASAL BUAT SHAPE!):
   * JANGAN PERNAH membuat add_shape atau shapes[] secara asal-asalan / sekadar hiasan acak jika tidak tahu tujuan nyatanya di layar! Jika tidak diperlukan, JANGAN buat shape (shapes: []).
   * Setiap add_shape WAJIB mengisi purpose salah satu dari 4 tujuan valid:
-    1) 'photo_frame': bingkai foto — lebih disarankan pakai frameBorder langsung pada add_layer / overlayObjects, atau wajib isi pairWith / targetLayerId + fillOpacity: 0.
+    1) 'photo_frame': bingkai foto — lebih disarankan pakai borderEnabled/borderStyle/padding langsung pada add_layer / overlayObjects, atau wajib isi pairWith / targetLayerId + fillOpacity: 0.
     2) 'text_backdrop': panel latar teks — wajib isi pairWith / targetTextId + ukuran serasi target.
     3) 'timeline_divider': garis pemisah tipis (shape: "line", heightPct: 0.8..1.8) di celah antar header & foto (tidak memotong teks/foto).
     4) 'focus_callout': kotak/lingkaran sorotan tepat di koordinat bagian bukti (strokeWidth >= 3, fillOpacity <= 0.15), diposisikan presisi sesuai boxPct foto target tanpa menabrak teks!
@@ -1553,19 +1610,19 @@ ATURAN KREATIVITAS, KOORDINAT LAYAR (ANTI-TUMPANG TINDIH) & SINKRONISASI BINGKAI
   * Shot utama full-screen WAJIB layerRole: 'background', fitMode: 'cover', x: 50, y: 50, scale: 1 agar memenuhi layar tanpa pinggiran hitam.
   * Untuk menampilkan foto bukti, potret tokoh, dokumen, artefak, atau peta yang MELAYANG DI ATAS LATAR SHOT sesuai narasi:
     - Di add_scene / update_scene / set_shots, gunakan overlayObjects[] (di level adegan dengan shotIndex & cueIndex, atau di dalam shots[].overlayObjects[]).
-    - Atau gunakan aksi add_layer dengan layerRole: 'object', fitMode: 'contain', shotIndex + cueIndex (tepat di frasa kata kuncinya!), x: 30..70, y: 34..46, scale: 0.36..0.50, rotation: -4..4, motionPreset: 'float'|'sway'|'ken-zoom-in' (gunakan 'none' atau biarkan keyframes jika diberi frameBorder), transitionIn: {mode:'zoom-in'|'slide-up'|'slide-left'|'slide-right'|'wipe-left'|'fade', durationSec:0.35}, transitionOut: {mode:'fade'|'zoom-out'|'slide-down', durationSec:0.26}, serta minimal 2 keyframes!
+    - Atau gunakan aksi add_layer dengan layerRole: 'object', fitMode: 'contain', shotIndex + cueIndex (tepat di frasa kata kuncinya!), x: 30..70, y: 34..46, scale: 0.36..0.50, rotation: -4..4, borderEnabled/borderStyle/borderColor/borderWidth/padding bila perlu bingkai foto cetak, motionPreset: 'float'|'sway'|'ken-zoom-in', transitionIn: {mode:'zoom-in'|'slide-up'|'slide-left'|'slide-right'|'wipe-left'|'fade', durationSec:0.35}, transitionOut: {mode:'fade'|'zoom-out'|'slide-down', durationSec:0.26}, serta minimal 2 keyframes!
     - Berikan searchKeywords pada foto melayang yang BERBEDA & LEBIH SPESIFIK dari shot background-nya (mis. background adalah lokasi kejadian, objek melayang adalah potret tokoh / foto dokumen / peta / artefak).
 - KEYFRAME & GERAK PRESISI:
   * keyframes[].time pada layer/textOverlay/shape selalu waktu lokal adegan (0..durationSec), sedangkan untuk overlayObjects di dalam shots[]/overlayObjects[] pakai waktu lokal mulai 0 sejak objek masuk.
   * Setiap object melayang WAJIB memiliki transitionIn/transitionOut hidup + minimal 2 keyframe agar terasa mengambang, masuk dinamis tepat saat kata narasinya disebut, lalu keluar rapi di akhir shot.
 - FOTO NYATA & searchKeywords BERSIH:
   * Prioritaskan **foto/arsip nyata** (visualType: "real_photo" | "archival_photography" | "documentary_photography" | "evidence_photo" | "news_photo") untuk topik nyata/sejarah/dokumenter/berita/tempat/tokoh, kecuali user meminta gaya komik/kartun/fantasi.
-  * Wajib sertakan searchKeywords berisi **2–4 kata benda/tokoh/lokasi spesifik tanpa kata pengisi** (contoh BAIK: "Banda Neira fort", "Soekarno 1945 Jakarta"; contoh BURUK: "Close-up dramatic archival photograph of").
-- Saat user minta dibuatkan adegan/proyek kreatif, rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan foto nyata + ilustrasi, overlayObjects (foto melayang beranimasi di dalam shot!), grading warna, atmosfer, kamera, textOverlays beranimasi di zona aman, shapes (HANYA jika punya purpose jelas), dan gaya subtitle!
+  * Wajib sertakan searchKeywords berisi **2–4 kata benda/nama tokoh/lokasi spesifik tanpa kata pengisi** (contoh BAIK: "Banda Neira fort", "Soekarno 1945 Jakarta"; contoh BURUK: "Close-up dramatic archival photograph of").
+- Saat user minta dibuatkan adegan/proyek kreatif, rancang SEKALIGUS narasi, pecahan subtitle, banyak shot dengan foto nyata + ilustrasi, overlayObjects (foto melayang beranimasi & berbingkai di dalam shot!), grading warna, atmosfer, kamera, textOverlays beranimasi di zona aman mengikuti aturan tata letak pintar, shapes (HANYA jika punya purpose jelas), dan gaya subtitle seragam!
 - DUA REFERENSI KREATIF UNGGULAN (ACUAN INSPIRASI, WAJIB BERKREASI SENDIRI):
-  1) Pola "Atlas Cahaya" (9:16/16:9 Dokumenter Epik Multi-Gaya): tiap adegan tampil beda—pembuka berbingkai, kolase 2 foto miring + timeline_divider, Dutch tilt kamera + sorot ellipse/triangle, kartu KPI bezier overshoot, kutipan serif italic, penutup kartu berjenjang, serta ragam transisi & atmosfer.
-  2) Pola "Berkas 305" (16:9/9:16 Investigasi Kasus & Deretan Bukti Beranimasi): split dossier asimetris, radar + focus_callout, serta **deretan 2–3 objek melayang berdampingan berderet** (mis. di 16:9 x=20, 50, 80 pada y=38, scale=0.28) dengan **kartu data/fakta tepat di bawah tiap objek** (yPct=62, widthPct=26) disertai **animasi skala & posisi dinamis** (masuk overshoot, spotlight membesar & naik bergantian saat dibahas, lalu meluncur memberi ruang kesimpulan).
-  * PENTING: Jadikan keduanya acuan kualitas, BUKAN cetakan kaku—AI wajib berkreasi sendiri memadukan warna, tipografi, ritme kamera, dan tata letak baru yang paling sesuai dengan cerita user!
+  1) Pola "Atlas Cahaya" (9:16/16:9 Dokumenter Epik Multi-Gaya): tiap adegan tampil beda—pembuka berbingkai double/solid, kolase 2 foto miring + timeline_divider, Dutch tilt kamera + sorot ellipse/triangle, kartu KPI bezier overshoot, kutipan serif italic, serta transisi "Buka Halaman Buku" ('page-turn', durationSec 0.9).
+  2) Pola "Berkas 305" (16:9/9:16 Investigasi Kasus & Deretan Bukti Beranimasi): split dossier asimetris, radar + focus_callout dashed, serta **deretan 2–3 objek melayang berdampingan berderet** (mis. di 16:9 x=20, 50, 80 pada y=38, scale=0.28) dengan **kartu data/fakta tepat di bawah tiap objek** (yPct=62, widthPct=26, minHeightPct sama!) disertai **animasi skala & posisi dinamis**.
+  * PENTING: Jadikan keduanya acuan kualitas, BUKAN cetakan kaku—AI wajib berkreasi sendiri memadukan warna, tipografi, border/padding, ritme kamera, dan tata letak baru yang paling sesuai dengan cerita user!
 
 DAFTAR AKSI:
 - create_project(title?, topic?, style?, aspectRatio?, sceneCount?) — isi topic (dan style mis. 'investigative_documentary'|'historical_epic'|'explainer_data'|'comic_drama') agar AI langsung membangun proyek lengkap dengan adegan, shot campuran foto/ilustrasi, foto melayang overlayObjects, overlay data/kronologi beranimasi, subtitle cues, TTS & visual otomatis!
@@ -1575,10 +1632,10 @@ DAFTAR AKSI:
 - set_shots_from_cues(sceneIndex?, cueGroups?) & set_shots(sceneIndex?, shots:[{label?,narration,visualDescription,searchKeywords?,visualType?,layerRole?,cameraMovement?,motionPreset?,fitMode?,transitionIn?,transitionOut?,cueIndices?,cueIds?,keyframes?,overlayObjects?}], overlayObjects?).
 - insert_template(sceneIndex?, templateId?, templateName?, cueIndex?, cueId?, visibleFromSec?, visibleToSec?).
 - set_camera(sceneIndex?, camera?, cameraKeyframes?, cameraMotionPreset?).
-- set_narration, set_subtitle, set_title, update_subtitle(patch:{bgStyle,wordByWord,activeWordColor,bgColor,bgOpacity,fontSize,fontFamily,...}), update_title_card(patch), set_subtitle_position, set_title_position.
-- add_layer(sceneIndex?, title?, imageSrc?, topic?, searchKeywords?, visualMode?:'auto'|'ai'|'free-stock', layerRole?, cueIndex?, cueId?, shotIndex?, shotId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?, frameBorder?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
-- add_text(sceneIndex?, text, kicker?, title?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, fontSize?, fontFamily?, textAlign?, textColor?, accentColor?, bgColor?, bgOpacity?, borderColor?, borderWidth?, borderRadius?, bold?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_text(textId, patch), delete_text(textId).
-- add_shape(sceneIndex?, shape, purpose:'photo_frame'|'text_backdrop'|'timeline_divider'|'focus_callout', label?, pairWith?, targetLayerId?, targetTextId?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeOpacity?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
+- set_narration, set_subtitle, set_title, update_subtitle(patch:{enabled,bgStyle,wordByWord,activeWordColor,bgColor,bgOpacity,fontSize,fontFamily,textColor,borderEnabled,borderStyle,borderColor,borderWidth,borderOpacity,borderRadius,padding,yPct,...} — otomatis disinkronkan ke semua adegan!), update_title_card(patch), set_subtitle_position, set_title_position.
+- add_layer(sceneIndex?, title?, imageSrc?, topic?, searchKeywords?, visualMode?:'auto'|'ai'|'free-stock', layerRole?, cueIndex?, cueId?, shotIndex?, shotId?, motionPreset?, x?, y?, scale?, opacity?, rotation?, visible?, fitMode?, blendMode?, borderEnabled?, borderStyle?, borderColor?, borderWidth?, borderOpacity?, borderRadius?, padding?, paddingBgColor?, paddingBgOpacity?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?, frameBorder?), update_layer(layerIndex/layerId, layerPatch), delete_layer, move_layer.
+- add_text(sceneIndex?, text, kicker?, title?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, minHeightPct?, fontSize?, fontFamily?, textAlign?, textColor?, accentColor?, bgColor?, bgOpacity?, borderEnabled?, borderStyle?, borderColor?, borderWidth?, borderOpacity?, borderRadius?, padding?, bold?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_text(textId, patch), delete_text(textId).
+- add_shape(sceneIndex?, shape, purpose:'photo_frame'|'text_backdrop'|'timeline_divider'|'focus_callout', label?, pairWith?, targetLayerId?, targetTextId?, cueIndex?, cueId?, shotIndex?, shotId?, xPct?, yPct?, widthPct?, heightPct?, rotation?, scale?, fillColor?, fillOpacity?, strokeColor?, strokeWidth?, strokeStyle?, strokeOpacity?, padding?, borderRadius?, visibleFromSec?, visibleToSec?, transitionIn?, transitionOut?, keyframes?), update_shape(shapeId, patch), delete_shape(shapeId).
 - add_marker, delete_marker.
 - generate_tts, batch_generate_tts, generate_image, search_free_image(text?, searchKeywords?), batch_generate_visuals(visualMode?:'auto'|'ai'|'free-stock'), sync_subtitles_tts.
 - Bahasa Indonesia, ringkas, jelas. Jangan mengarang aksi jika hanya tanya jawab.`;
@@ -1634,6 +1691,15 @@ DAFTAR AKSI:
       scale: { type: Type.NUMBER },
       rotationDeg: { type: Type.NUMBER },
       motionPreset: { type: Type.STRING },
+      borderEnabled: { type: Type.BOOLEAN },
+      borderStyle: { type: Type.STRING },
+      borderColor: { type: Type.STRING },
+      borderWidth: { type: Type.NUMBER },
+      borderOpacity: { type: Type.NUMBER },
+      borderRadius: { type: Type.NUMBER },
+      padding: { type: Type.NUMBER },
+      paddingBgColor: { type: Type.STRING },
+      paddingBgOpacity: { type: Type.NUMBER },
       transitionIn: transitionSchema,
       transitionOut: transitionSchema,
       frameBorder: frameBorderSchema,
@@ -1787,8 +1853,15 @@ DAFTAR AKSI:
                   accentColor: { type: Type.STRING },
                   bgColor: { type: Type.STRING },
                   bgOpacity: { type: Type.NUMBER },
+                  borderEnabled: { type: Type.BOOLEAN },
+                  borderStyle: { type: Type.STRING },
                   borderColor: { type: Type.STRING },
                   borderWidth: { type: Type.NUMBER },
+                  borderOpacity: { type: Type.NUMBER },
+                  padding: { type: Type.NUMBER },
+                  paddingBgColor: { type: Type.STRING },
+                  paddingBgOpacity: { type: Type.NUMBER },
+                  minHeightPct: { type: Type.NUMBER },
                   scale: { type: Type.NUMBER },
                   opacity: { type: Type.NUMBER },
                   rotation: { type: Type.NUMBER },
@@ -1812,6 +1885,7 @@ DAFTAR AKSI:
                   fillOpacity: { type: Type.NUMBER },
                   strokeColor: { type: Type.STRING },
                   strokeWidth: { type: Type.NUMBER },
+                  strokeStyle: { type: Type.STRING },
                   strokeOpacity: { type: Type.NUMBER },
                   borderRadius: { type: Type.NUMBER },
                   onlyMissing: { type: Type.BOOLEAN },
@@ -1863,6 +1937,15 @@ DAFTAR AKSI:
                       layerRole: { type: Type.STRING },
                       motionPreset: { type: Type.STRING },
                       motionIntensity: { type: Type.NUMBER },
+                      borderEnabled: { type: Type.BOOLEAN },
+                      borderStyle: { type: Type.STRING },
+                      borderColor: { type: Type.STRING },
+                      borderWidth: { type: Type.NUMBER },
+                      borderOpacity: { type: Type.NUMBER },
+                      borderRadius: { type: Type.NUMBER },
+                      padding: { type: Type.NUMBER },
+                      paddingBgColor: { type: Type.STRING },
+                      paddingBgOpacity: { type: Type.NUMBER },
                       visibleFromSec: { type: Type.NUMBER },
                       visibleToSec: { type: Type.NUMBER },
                       transitionIn: transitionSchema,
@@ -1915,15 +1998,22 @@ DAFTAR AKSI:
                       activeWordColor: { type: Type.STRING },
                       maxWordsPerLine: { type: Type.NUMBER },
                       borderEnabled: { type: Type.BOOLEAN },
+                      borderStyle: { type: Type.STRING },
                       borderColor: { type: Type.STRING },
                       borderWidth: { type: Type.NUMBER },
+                      borderOpacity: { type: Type.NUMBER },
                       borderRadius: { type: Type.NUMBER },
+                      padding: { type: Type.NUMBER },
+                      paddingBgColor: { type: Type.STRING },
+                      paddingBgOpacity: { type: Type.NUMBER },
+                      minHeightPct: { type: Type.NUMBER },
                       rotationDeg: { type: Type.NUMBER },
                       scale: { type: Type.NUMBER },
                       fillColor: { type: Type.STRING },
                       fillOpacity: { type: Type.NUMBER },
                       strokeColor: { type: Type.STRING },
                       strokeWidth: { type: Type.NUMBER },
+                      strokeStyle: { type: Type.STRING },
                       strokeOpacity: { type: Type.NUMBER },
                       visibleFromSec: { type: Type.NUMBER },
                       visibleToSec: { type: Type.NUMBER },
@@ -1983,6 +2073,13 @@ export interface GeneratedSubtitleStyleDraft {
   wordByWord?: boolean;
   activeWordColor?: string;
   fontFamily?: 'sans' | 'serif' | 'mono';
+  borderEnabled?: boolean;
+  borderStyle?: ObjectBorderStyle;
+  borderColor?: string;
+  borderWidth?: number;
+  borderOpacity?: number;
+  borderRadius?: number;
+  padding?: number;
 }
 
 export interface GeneratedProjectDirectivesDraft {
@@ -2183,6 +2280,15 @@ ${newsModeInstruction}
       scale: { type: Type.NUMBER },
       rotationDeg: { type: Type.NUMBER },
       motionPreset: { type: Type.STRING },
+      borderEnabled: { type: Type.BOOLEAN },
+      borderStyle: { type: Type.STRING },
+      borderColor: { type: Type.STRING },
+      borderWidth: { type: Type.NUMBER },
+      borderOpacity: { type: Type.NUMBER },
+      borderRadius: { type: Type.NUMBER },
+      padding: { type: Type.NUMBER },
+      paddingBgColor: { type: Type.STRING },
+      paddingBgOpacity: { type: Type.NUMBER },
       transitionIn: transitionSchema,
       transitionOut: transitionSchema,
       keyframes: {
@@ -2223,13 +2329,15 @@ PENGETAHUAN LENGKAP FITUR & FUNGSI KRONIK STUDIO (GUNAKAN & PETAKAN KE "projectD
    - "ai-only": Ilustrasi / Komik / Kartun / Anime AI penuh — TANPA foto asli/berita (isi includeNewsPhotos: false, semua shot & overlay pakai "comic_panel" / "ai_illustration" / "historical_illustration"). WAJIB dipilih bila user minta komik, kartun, anime, atau mengatakan "jangan pakai foto asli / tanpa foto nyata"!
    - "real-photo-only": Foto nyata/arsip/berita saja ("real_photo", "archival_photography", "documentary_photography", "news_photo").
    - "auto": Campuran cerdas (foto nyata untuk fakta/kasus/sejarah + ilustrasi/peta/infografik untuk rekonstruksi).
-4. RASIO, ADEGAN, SUBTITLE & MUSIK:
+4. RASIO, ADEGAN, SUBTITLE SERAGAM & MUSIK:
    - aspectRatio: "9:16" (Short/Reels/TikTok/Vertikal) | "16:9" (YouTube/Lanskap/Widescreen).
-   - subtitleStyle: { bgStyle: "box"|"line", wordByWord: boolean, activeWordColor, fontFamily: "sans"|"serif"|"mono", bgColor, bgOpacity }; global subtitleEnabled (false hanya jika user minta tanpa subtitle).
+   - subtitleStyle: berlaku SERAGAM di seluruh adegan! { bgStyle: "box"|"line", wordByWord: boolean, activeWordColor, fontFamily: "sans"|"serif"|"mono", bgColor, bgOpacity, borderEnabled, borderStyle: "solid"|"dashed"|"dotted"|"double", borderColor, borderWidth, borderOpacity, borderRadius, padding }; global subtitleEnabled (false hanya jika user minta tanpa subtitle).
    - bgmEnabled (false jika user minta tanpa musik/backsound), bgmVolume (0.1..0.4, otomatis ducking saat narasi bicara).
-5. EFEK & KAMERA KRONIK STUDIO:
+5. EFEK, BORDER OBJEK, TATA LETAK KOTAK TEKS & KAMERA KRONIK STUDIO:
    - atmosphere: "none"|"dust"|"pollen"|"snow"|"embers"|"sunbeams"|"rain"
-   - transition: "none"|"dissolve"|"fade-black"|"slide-left"|"slide-right"|"slide-up"|"zoom"|"whip-pan-left"|"whip-pan-right"|"push-left"|"push-right"|"iris"|"camera-pan"|"page-turn"
+   - transition: "none"|"dissolve"|"fade-black"|"slide-left"|"slide-right"|"slide-up"|"zoom"|"whip-pan-left"|"whip-pan-right"|"push-left"|"push-right"|"iris"|"camera-pan"|"page-turn" (gunakan "page-turn" = "Buka Halaman Buku" untuk bab buku/komik/kronik halaman!).
+   - BORDER & PADDING OBJEK: overlayObjects[], textOverlays[], shapes[] mendukung borderEnabled, borderStyle ('solid'|'dashed'|'dotted'|'double'), borderColor, borderWidth, borderOpacity, borderRadius, padding (serta paddingBgColor/paddingBgOpacity pada overlayObjects; strokeStyle pada shapes).
+   - ATURAN PINTAR KOTAK TEKS (textOverlays[]): 1 kotak teks -> perbesar lebar hingga 75% (widthPct 68..75); 2–3 kotak mendatar -> yPct sama, gap horizontal rapi, minHeightPct sama; 4+ kotak -> grid 2 baris; jika tinggi jauh berbeda -> tumpuk vertikal atau tampilkan bergiliran via visibleFromSec/keyframes.
    - colorGrading ({brightness, contrast, saturation, temperature, tint}), vignetteIntensity (0..1), cameraMotionPreset, keyframes skala/posisi (scale 0..10), overlayObjects, textOverlays, shapes (hanya 4 purpose valid: photo_frame|text_backdrop|timeline_divider|focus_callout).
 
 ARAHAN KREATIVITAS SESUAI GAYA & NARASI:
@@ -2344,6 +2452,13 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                 wordByWord: { type: Type.BOOLEAN },
                 activeWordColor: { type: Type.STRING },
                 fontFamily: { type: Type.STRING },
+                borderEnabled: { type: Type.BOOLEAN },
+                borderStyle: { type: Type.STRING },
+                borderColor: { type: Type.STRING },
+                borderWidth: { type: Type.NUMBER },
+                borderOpacity: { type: Type.NUMBER },
+                borderRadius: { type: Type.NUMBER },
+                padding: { type: Type.NUMBER },
               },
             },
             scenes: {
@@ -2423,9 +2538,14 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                         accentColor: { type: Type.STRING },
                         bgColor: { type: Type.STRING },
                         bgOpacity: { type: Type.NUMBER },
+                        borderEnabled: { type: Type.BOOLEAN },
+                        borderStyle: { type: Type.STRING },
                         borderColor: { type: Type.STRING },
                         borderWidth: { type: Type.NUMBER },
+                        borderOpacity: { type: Type.NUMBER },
                         borderRadius: { type: Type.NUMBER },
+                        padding: { type: Type.NUMBER },
+                        minHeightPct: { type: Type.NUMBER },
                         shotIndex: { type: Type.NUMBER },
                         cueIndex: { type: Type.NUMBER },
                         keyframes: {
@@ -2457,7 +2577,9 @@ DETAIL FIELD YANG HARUS DIHASILKAN:
                         fillOpacity: { type: Type.NUMBER },
                         strokeColor: { type: Type.STRING },
                         strokeWidth: { type: Type.NUMBER },
+                        strokeStyle: { type: Type.STRING },
                         strokeOpacity: { type: Type.NUMBER },
+                        padding: { type: Type.NUMBER },
                         borderRadius: { type: Type.NUMBER },
                         shotIndex: { type: Type.NUMBER },
                         cueIndex: { type: Type.NUMBER },
@@ -2850,6 +2972,13 @@ ATURAN PENULISAN NASKAH:
                 wordByWord: { type: Type.BOOLEAN },
                 activeWordColor: { type: Type.STRING },
                 fontFamily: { type: Type.STRING },
+                borderEnabled: { type: Type.BOOLEAN },
+                borderStyle: { type: Type.STRING },
+                borderColor: { type: Type.STRING },
+                borderWidth: { type: Type.NUMBER },
+                borderOpacity: { type: Type.NUMBER },
+                borderRadius: { type: Type.NUMBER },
+                padding: { type: Type.NUMBER },
               },
             },
             scenes: {

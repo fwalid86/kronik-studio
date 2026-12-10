@@ -1158,9 +1158,24 @@ export function SubtitleWorkspacePane({
                     <input
                       type="checkbox"
                       checked={scene.subtitle.borderEnabled ?? ((scene.subtitle.borderWidth ?? 0) > 0)}
-                      onChange={(e) =>
-                        onUpdateSubtitle({ borderEnabled: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        onUpdateSubtitle({
+                          borderEnabled: checked,
+                          ...(checked
+                            ? {
+                                borderWidth:
+                                  (scene.subtitle.borderWidth ?? 0) > 0.5
+                                    ? scene.subtitle.borderWidth
+                                    : 4,
+                                borderOpacity:
+                                  (scene.subtitle.borderOpacity ?? 0) > 0.25
+                                    ? scene.subtitle.borderOpacity
+                                    : 0.85,
+                              }
+                            : {}),
+                        });
+                      }}
                       className="accent-[#6366F1]"
                     />
                     <span>Gunakan border</span>
