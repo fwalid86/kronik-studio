@@ -51,10 +51,15 @@ export const SCENE_TRANSITION_OPTIONS: SceneTransitionOption[] = [
   },
   {
     id: 'page-turn',
-    label: 'Buka Halaman',
-    description: 'Seperti membuka halaman baru dengan geseran halus.',
+    label: 'Buka Halaman Buku',
+    description: 'Efek membalik halaman buku 3D realistis lengkap dengan lipatan kertas & bayangan punggung.',
   },
 ];
+
+export const BOOK_PAGE_TURN_PRESET: SceneTransitionConfig = {
+  mode: 'page-turn',
+  durationSec: 0.9,
+};
 
 export const DEFAULT_SCENE_TRANSITION: SceneTransitionConfig = {
   mode: 'dissolve',
@@ -82,6 +87,26 @@ export interface TransitionFrameStyle {
   scale: number;
 }
 
+export interface PageTurnFrameState {
+  progress: number;
+  /** Derajat buka halaman keluar (0..112 deg) berporos di tepi kiri (punggung buku). */
+  flipDeg: number;
+  /** Posisi lipatan tepi kanan halaman yang terangkat (100% -> 0%). */
+  seamPct: number;
+  /** Skala horizontal proyeksi halaman keluar (cos sudut, 1 -> 0). */
+  outgoingScaleX: number;
+  /** Skala vertikal efek perspektif halaman terangkat di sisi kanan. */
+  liftScaleY: number;
+  /** Lebar efek lengkung/kilau lipatan (% lebar frame). */
+  curlWidthPct: number;
+  /** Opasitas bayangan lipatan di punggung buku. */
+  spineShadowOpacity: number;
+  /** Opasitas bayangan yang jatuh ke halaman baru di belakangnya. */
+  castShadowOpacity: number;
+  /** Opasitas kilau cahaya di puncak lengkungan kertas. */
+  pageHighlightOpacity: number;
+}
+
 export interface TransitionFrame {
   incoming: TransitionFrameStyle;
   outgoing: TransitionFrameStyle;
@@ -89,6 +114,8 @@ export interface TransitionFrame {
   veilColor: string;
   /** Radius 0..1 untuk transisi iris melingkar (undefined bila bukan iris). */
   irisRadiusRatio?: number;
+  /** Detail geometri 3D buka halaman buku (aktif saat mode === 'page-turn'). */
+  pageTurn?: PageTurnFrameState;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -230,13 +257,39 @@ export function computeTransitionFrame(mode: SceneTransitionMode, progress: numb
     }
 
     case 'page-turn': {
-      // Seperti membuka halaman baru: geseran halus + sedikit skala.
+      // Efek ganti halaman buku: halaman keluar terangkat & berputar ke kiri pada punggung x=0,
+      // menyingkap halaman berikutnya di bawahnya lengkap dengan kilau lengkungan & bayangan jatuh.
+      const turnEase = 1 - Math.pow(1 - p, 2.4);
+      const halfArc = Math.sin(p * Math.PI);
+      const flipDeg = lerp(0, 108, turnEase);
+      const rad = (Math.min(89.5, flipDeg) * Math.PI) / 180;
+      const cosProj = flipDeg >= 90 ? 0 : Math.max(0, Math.cos(rad));
+      const seamPct = clamp01(cosProj) * 100;
+      const outgoingOpacity = p < 0.72 ? 1 : clamp01(1 - (p - 0.72) / 0.24);
+      const inBrightnessScale = lerp(0.985, 1, turnEase);
       return {
         ...base,
-        incoming: { ...base.incoming, translateX: lerp(1, 0, e), opacity: e, scale: lerp(0.96, 1, e) },
-        outgoing: { ...base.outgoing, translateX: lerp(0, -0.2, e), opacity: 1 - e * 0.6, scale: lerp(1, 1.02, e) },
+        incoming: { ...base.incoming, translateX: 0, translateY: 0, opacity: 1, scale: inBrightnessScale },
+        outgoing: {
+          ...base.outgoing,
+          translateX: 0,
+          translateY: 0,
+          opacity: outgoingOpacity,
+          scale: 1,
+        },
         veilOpacity: 0,
         veilColor: '#020617',
+        pageTurn: {
+          progress: p,
+          flipDeg,
+          seamPct,
+          outgoingScaleX: cosProj,
+          liftScaleY: 1 + halfArc * 0.035,
+          curlWidthPct: 4.5 + halfArc * 7.5,
+          spineShadowOpacity: 0.18 + halfArc * 0.34,
+          castShadowOpacity: p < 0.92 ? 0.16 + halfArc * 0.56 : lerp(0.16, 0, (p - 0.92) / 0.08),
+          pageHighlightOpacity: halfArc * 0.42,
+        },
       };
     }
 

@@ -102,6 +102,22 @@ export interface CameraKeyframe extends CameraRig {
   bezierCp?: [number, number, number, number];
 }
 
+export interface ObjectShadowConfig {
+  enabled: boolean;
+  /** Warna bayangan dalam format hex, mis. '#020617'. */
+  color: string;
+  /** Opasitas bayangan 0..1. */
+  opacity: number;
+  /** Radius blur dalam px pada referensi sisi pendek 1080 (0..80). */
+  blur: number;
+  /** Pergeseran horizontal dalam px pada referensi 1080 (-60..60). */
+  offsetX: number;
+  /** Pergeseran vertikal dalam px pada referensi 1080 (-60..60). */
+  offsetY: number;
+}
+
+export type ObjectBorderStyle = 'solid' | 'dashed' | 'dotted' | 'double';
+
 export type LayerMediaType = 'image' | 'video';
 
 export interface SceneLayer {
@@ -129,6 +145,22 @@ export interface SceneLayer {
   motionPreset: LayerMotionPreset;
   motionIntensity: number;
   blendMode: 'normal' | 'multiply' | 'screen' | 'overlay';
+  /** Pengaturan bayangan (drop shadow) objek. */
+  shadow?: ObjectShadowConfig;
+  /** Pengaturan border & padding bingkai objek (px @1080). */
+  borderEnabled?: boolean;
+  borderColor?: string;
+  borderWidth?: number;
+  borderStyle?: ObjectBorderStyle;
+  borderOpacity?: number;
+  borderRadius?: number;
+  padding?: number;
+  paddingBgColor?: string;
+  paddingBgOpacity?: number;
+  /** Indeks cue/frasa konteks (jika ditempatkan otomatis oleh AI). */
+  cueIndex?: number;
+  endCueIndex?: number;
+  anchorPhrase?: string;
   /** Deskripsi visual, kata kunci pencarian foto nyata, dan jenis visual khusus layer ini. */
   visualDescription?: string;
   searchKeywords?: string;
@@ -176,8 +208,19 @@ export interface TitleConfig {
   borderWidth?: number;
   /** Tampilkan border kotak judul. Default mengikuti borderWidth > 0. */
   borderEnabled?: boolean;
+  borderStyle?: ObjectBorderStyle;
   borderOpacity?: number;
   borderRadius?: number;
+  /** Padding internal kotak teks (px @1080). */
+  padding?: number;
+  /** Tinggi minimum kotak (% tinggi panggung) untuk menyamakan tinggi antar kotak sejajar. */
+  minHeightPct?: number;
+  /** Konteks penempatan cue AI. */
+  cueIndex?: number;
+  endCueIndex?: number;
+  anchorPhrase?: string;
+  /** Pengaturan bayangan (drop shadow) objek teks. */
+  shadow?: ObjectShadowConfig;
 }
 
 export interface SceneTextOverlay extends TitleConfig {
@@ -227,6 +270,9 @@ export interface SceneShotPlan {
   placeholderLayerId?: string;
   /** Daftar ID pecahan subtitle/narasi yang tercakup dalam shot ini (1 shot bisa >= 1 pecahan). */
   cueIds?: string[];
+  /** Rentang indeks cue yang dicakup shot ini. */
+  startCueIndex?: number;
+  endCueIndex?: number;
 }
 
 export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
@@ -261,8 +307,12 @@ export interface SceneShapeOverlay {
   strokeColor: string;
   /** Ketebalan garis dalam px layar (0 = tanpa garis). */
   strokeWidth: number;
+  /** Gaya garis border/outline shape. */
+  strokeStyle?: ObjectBorderStyle;
   /** 0..1 */
   strokeOpacity: number;
+  /** Padding inset di dalam bentuk (px @1080). */
+  padding?: number;
   /** Sudut membulat kotak (px), hanya untuk bentuk persegi panjang. */
   borderRadius: number;
   /** Keyframe animasi bentuk (posisi, skala, rotasi, opasitas). */
@@ -273,12 +323,17 @@ export interface SceneShapeOverlay {
   cueId?: string | null;
   /** ID shot yang menjadi jangkar waktu tampil bentuk ini (opsional). */
   shotId?: string | null;
+  cueIndex?: number;
+  endCueIndex?: number;
+  anchorPhrase?: string;
   transitionIn?: ObjectTransitionConfig;
   transitionOut?: ObjectTransitionConfig;
   /** ID layer foto melayang yang dibingkai bentuk ini agar ukuran, posisi & animasi selalu sinkron. */
   linkedLayerId?: string | null;
   /** ID textOverlay yang menjadi jangkar backdrop bentuk ini (opsional). */
   linkedTextId?: string | null;
+  /** Pengaturan bayangan (drop shadow) objek bentuk. */
+  shadow?: ObjectShadowConfig;
 }
 
 export interface SubtitleConfig {
@@ -313,8 +368,11 @@ export interface SubtitleConfig {
   borderWidth?: number;
   /** Tampilkan border kotak subtitle. Default mengikuti borderWidth > 0. */
   borderEnabled?: boolean;
+  borderStyle?: ObjectBorderStyle;
   borderOpacity?: number;
   borderRadius?: number;
+  /** Padding kotak subtitle (px @1080). */
+  padding?: number;
 }
 
 export interface SceneAudioWordTiming {

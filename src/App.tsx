@@ -70,6 +70,7 @@ import type {
   VisualStoryContext,
 } from './shared/comicTypes';
 import { isVideoSrc } from './shared/layerMedia';
+import { normalizeOptionalObjectShadow } from './shared/objectShadow';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
 import {
   interpretQuickPromptDirectives,
@@ -102,6 +103,8 @@ import {
   type FrameBorderSpec,
   type PairingHint,
 } from './shared/sceneLayoutSolver';
+import { applyAiShotAndInsertPlanToScene } from './shared/quickShotPlanner';
+import { extractSubtitleStyleProps, syncSubtitleStyleAcrossScenes } from './shared/subtitleSync';
 import { plainNarrationToProject, syncSceneFromWordTimings } from './shared/narrationHelpers';
 import { deriveNarrationSearchKeywords } from './shared/narrationKeywords';
 import {
@@ -130,9 +133,11 @@ import {
   fetchProviderCatalog,
   generateAutoBgmOnServer,
   generateComicImageOnServer,
+  generateQuickScriptOnServer,
   searchFreeImageOnServer,
   generateStoryboardOnServer,
   generateTtsOnServer,
+  planShotsFromCuesOnServer,
   pollRenderJob,
   saveProjectOnServer,
   startRenderOnServer,
@@ -199,8 +204,8 @@ function createInitialQuickStages(): QuickPipelineStageState[] {
     {
       id: 'narration',
       order: '01',
-      title: 'Narasi & Adegan',
-      subtitle: 'Menulis naskah cerita, pembagian adegan, shot, dan kartu data.',
+      title: 'Naskah & Cerita',
+      subtitle: 'Menulis cerita & narasi per adegan sebelum rekaman suara.',
       status: 'pending',
       percent: 0,
       detail: '',
@@ -210,7 +215,7 @@ function createInitialQuickStages(): QuickPipelineStageState[] {
       id: 'voiceover',
       order: '02',
       title: 'Voiceover (TTS)',
-      subtitle: 'Menghasilkan audio narasi TTS dan durasi suara asli per adegan.',
+      subtitle: 'Membuat audio narasi terlebih dahulu agar durasi & waktu kata asli diketahui.',
       status: 'pending',
       percent: 0,
       detail: '',
@@ -219,8 +224,18 @@ function createInitialQuickStages(): QuickPipelineStageState[] {
     {
       id: 'subtitle',
       order: '03',
-      title: 'Subtitle & Timing Shot',
-      subtitle: 'Menyelaraskan timing kata, pecahan subtitle, dan batas shot ke durasi suara.',
+      title: 'Pecah Subtitle',
+      subtitle: 'Memecah narasi menjadi subtitle yang terkunci presisi ke audio voiceover.',
+      status: 'pending',
+      percent: 0,
+      detail: '',
+      elapsedSec: 0,
+    },
+    {
+      id: 'shots',
+      order: '04',
+      title: 'Shot & Sisipan Kontekstual AI',
+      subtitle: 'AI menentukan pergantian shot & sisipan objek mengikuti konteks kata pada subtitle.',
       status: 'pending',
       percent: 0,
       detail: '',
@@ -228,9 +243,9 @@ function createInitialQuickStages(): QuickPipelineStageState[] {
     },
     {
       id: 'animation',
-      order: '04',
+      order: '05',
       title: 'Visual & Animasi',
-      subtitle: 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai timing yang pasti.',
+      subtitle: 'Mengisi foto nyata, ilustrasi AI, & keyframe sesuai timing subtitle yang pasti.',
       status: 'pending',
       percent: 0,
       detail: '',
@@ -238,7 +253,7 @@ function createInitialQuickStages(): QuickPipelineStageState[] {
     },
     {
       id: 'audio',
-      order: '05',
+      order: '06',
       title: 'Musik Latar & Mixing',
       subtitle: 'Memasang musik latar otomatis dengan ducking suara narasi.',
       status: 'pending',
@@ -250,11 +265,12 @@ function createInitialQuickStages(): QuickPipelineStageState[] {
 }
 
 const QUICK_STAGE_WEIGHTS: Record<QuickPipelineStageId, number> = {
-  narration: 15,
-  voiceover: 25,
-  subtitle: 15,
-  animation: 35,
-  audio: 10,
+  narration: 14,
+  voiceover: 22,
+  subtitle: 13,
+  shots: 18,
+  animation: 25,
+  audio: 8,
 };
 
 /** Baca pilihan layout aplikasi terakhir dari localStorage. */
@@ -1051,6 +1067,7 @@ export default function App() {
                       borderWidth: asNum(t.borderWidth, 0),
                       borderOpacity: asNum(t.borderOpacity, 0.35),
                       borderRadius: asNum(t.borderRadius, 12),
+                      ...(t.shadow ? { shadow: normalizeOptionalObjectShadow(t.shadow) } : {}),
                       keyframes: Array.isArray(t.keyframes) && t.keyframes.length > 0
                         ? t.keyframes
                         : [{
@@ -1086,6 +1103,7 @@ export default function App() {
                     borderWidth: asNum(tc.borderWidth, 0),
                     borderOpacity: asNum(tc.borderOpacity, 0.35),
                     borderRadius: asNum(tc.borderRadius, 12),
+                    ...(tc.shadow ? { shadow: normalizeOptionalObjectShadow(tc.shadow) } : {}),
                     keyframes: Array.isArray(tc.keyframes) && tc.keyframes.length > 0 ? tc.keyframes : [{ id: 'kf-0', time: 0, x: asNum(tc.xPct, 50), y: asNum(tc.yPct, 19), scale: 1, rotation: 0, opacity: 1, easing: 'easeInOut' }],
                   });
                 }
@@ -2888,39 +2906,31 @@ export default function App() {
 
   const handleUpdateSubtitle = (patch: Partial<SubtitleConfig>) => {
     if (!activeScene) return;
-    // Konten subtitle (teks/cue/timing) selalu per-adegan. Mode global hanya menyinkronkan style/layout.
+    // Konten subtitle (teks/cue/timing) selalu per-adegan. Semua style & properti subtitle selalu sama di semua adegan.
     const { cues, timelineMode, text, titleTag, ...stylePatch } = patch;
     const hasContentChange =
       cues !== undefined || timelineMode !== undefined || text !== undefined || titleTag !== undefined;
-    if (hasContentChange) {
-      updateActiveProject((proj) => ({
-        ...proj,
-        scenes: proj.scenes.map((sc) =>
+    const hasStyleChange = Object.keys(stylePatch).length > 0;
+    if (!hasContentChange && !hasStyleChange) return;
+
+    updateActiveProject((proj) => {
+      let nextScenes = proj.scenes;
+      if (hasContentChange) {
+        nextScenes = nextScenes.map((sc) =>
           sc.id === activeScene.id
             ? { ...sc, subtitle: { ...(sc.subtitle || {}), ...patch } }
             : sc
-        ),
-      }));
-    }
-    if (Object.keys(stylePatch).length === 0) return;
-    if (activeProject.globalSubtitleEnabled) {
-      updateActiveProject((proj) => ({
+        );
+      }
+      if (hasStyleChange) {
+        nextScenes = syncSubtitleStyleAcrossScenes(nextScenes, stylePatch);
+      }
+      return {
         ...proj,
-        scenes: proj.scenes.map((sc) => ({
-          ...sc,
-          subtitle: { ...(sc.subtitle || {}), ...stylePatch },
-        })),
-      }));
-    } else if (!hasContentChange) {
-      updateActiveProject((proj) => ({
-        ...proj,
-        scenes: proj.scenes.map((sc) =>
-          sc.id === activeScene.id
-            ? { ...sc, subtitle: { ...(sc.subtitle || {}), ...stylePatch } }
-            : sc
-        ),
-      }));
-    }
+        globalSubtitleEnabled: true,
+        scenes: nextScenes,
+      };
+    });
   };
 
   const handleAddTextOverlay = (sceneIdx?: number) => {
@@ -4494,38 +4504,11 @@ export default function App() {
 
   const handleApplySubtitleGlobal = () => {
     if (!activeScene) return;
-    const src = activeScene.subtitle;
-    const sharedLayout: Partial<SubtitleConfig> = {
-      enabled: src.enabled,
-      showTitleTag: src.showTitleTag,
-      titleFontFamily: src.titleFontFamily,
-      xPct: src.xPct,
-      yPct: src.yPct,
-      widthPct: src.widthPct,
-      heightPct: src.heightPct ?? 0,
-      fontSize: src.fontSize,
-      titleFontSize: src.titleFontSize,
-      wordByWord: src.wordByWord,
-      maxWordsPerLine: src.maxWordsPerLine,
-      activeWordColor: src.activeWordColor,
-      fontFamily: src.fontFamily,
-      textAlign: src.textAlign,
-      textColor: src.textColor,
-      bgColor: src.bgColor,
-      bgOpacity: src.bgOpacity,
-      bgStyle: src.bgStyle,
-      borderColor: src.borderColor,
-      borderWidth: src.borderWidth,
-      borderOpacity: src.borderOpacity,
-      borderRadius: src.borderRadius,
-    };
+    const sharedLayout = extractSubtitleStyleProps(activeScene.subtitle);
     updateActiveProject((proj) => ({
       ...proj,
       globalSubtitleEnabled: true,
-      scenes: proj.scenes.map((sc) => ({
-        ...sc,
-        subtitle: { ...sc.subtitle, ...sharedLayout },
-      })),
+      scenes: syncSubtitleStyleAcrossScenes(proj.scenes, sharedLayout),
     }));
   };
 
@@ -5855,22 +5838,34 @@ export default function App() {
 
   // Multi-scene operations
   const handleAddScene = () => {
-    const newScene = createBlankScene(activeProject.scenes.length);
-    updateActiveProject((proj) => ({
-      ...proj,
-      scenes: [...proj.scenes, newScene],
-    }));
+    updateActiveProject((proj) => {
+      const refStyle = proj.scenes[0]?.subtitle
+        ? extractSubtitleStyleProps(proj.scenes[0].subtitle)
+        : {};
+      const newScene = createBlankScene(proj.scenes.length);
+      newScene.subtitle = { ...newScene.subtitle, ...refStyle };
+      return {
+        ...proj,
+        globalSubtitleEnabled: true,
+        scenes: [...proj.scenes, newScene],
+      };
+    });
     setActiveSceneIndex(activeProject.scenes.length);
   };
 
   const handleAddScenes = (count: number) => {
     const n = Math.max(1, Math.round(count || 1));
     updateActiveProject((proj) => {
+      const refStyle = proj.scenes[0]?.subtitle
+        ? extractSubtitleStyleProps(proj.scenes[0].subtitle)
+        : {};
       const next = [...proj.scenes];
       for (let i = 0; i < n; i += 1) {
-        next.push(createBlankScene(next.length));
+        const sc = createBlankScene(next.length);
+        sc.subtitle = { ...sc.subtitle, ...refStyle };
+        next.push(sc);
       }
-      return { ...proj, scenes: next };
+      return { ...proj, globalSubtitleEnabled: true, scenes: next };
     });
     setActiveSceneIndex(activeProject.scenes.length + n - 1);
   };
@@ -7394,21 +7389,20 @@ export default function App() {
         (config.style && config.style.trim()) || promptDirectives.style || undefined;
       setQuickResultAspectRatio(requestedRatio);
 
-      // Tahap 1: Narasi & Adegan
+      // Tahap 1: Naskah & Cerita (menulis cerita & narasi per adegan terlebih dahulu)
       currentStageId = 'narration';
       const hasNewsResearch =
         requestedVisualMode !== 'ai-only' &&
         (Boolean(config.newsAutoResearch) || Boolean(config.newsArticles && config.newsArticles.length > 0));
       const narrationSteps = [
         {
-          percent: 18,
+          percent: 20,
           activity: hasNewsResearch
             ? 'Membaca artikel berita penuh & mengekstrak fakta terverifikasi...'
-            : 'Menerjemahkan instruksi prompt & merancang naskah dengan AI...',
+            : 'Menerjemahkan instruksi prompt & merancang alur cerita...',
         },
-        { percent: 34, activity: 'Menulis narasi & membagi alur menjadi adegan berurutan...' },
-        { percent: 50, activity: 'Memecah subtitle pendek & merancang shot visual...' },
-        { percent: 65, activity: 'Menambahkan overlay data, shape & keyframe animasi...' },
+        { percent: 48, activity: 'Menulis naskah narasi yang ritmis untuk setiap adegan...' },
+        { percent: 72, activity: 'Menyiapkan gaya visual global & pengaturan suara proyek...' },
       ];
       let narrationStepIdx = 0;
       updateQuickStage('narration', {
@@ -7426,12 +7420,12 @@ export default function App() {
           activity: step.activity,
           detail: step.activity,
         });
-      }, 2600);
+      }, 2200);
 
       await flushPendingSave();
-      let draft: Awaited<ReturnType<typeof generateStoryboardOnServer>>;
+      let draft: Awaited<ReturnType<typeof generateQuickScriptOnServer>>;
       try {
-        draft = await generateStoryboardOnServer({
+        draft = await generateQuickScriptOnServer({
           topic: config.topic,
           sceneCount: requestedSceneCount,
           style: requestedStyle,
@@ -7445,7 +7439,6 @@ export default function App() {
           newsDateFrom: config.newsDateFrom,
           newsDateTo: config.newsDateTo,
           newsMode: config.newsMode,
-          newsIncludeTrendCard: config.newsIncludeTrendCard,
         });
       } finally {
         if (narrationTicker !== null) {
@@ -7456,9 +7449,9 @@ export default function App() {
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
       updateQuickStage('narration', {
-        percent: 82,
-        activity: 'Menyusun struktur adegan, overlay & menyimpan proyek ke server...',
-        detail: 'Menyusun struktur adegan & proyek di server...',
+        percent: 86,
+        activity: 'Menyusun draf naskah adegan & menyimpan proyek awal...',
+        detail: 'Menyusun draf naskah adegan & proyek di server...',
       });
       const aiDirectives = draft?.projectDirectives;
       const resolvedRatio: AspectRatioMode =
@@ -7481,6 +7474,13 @@ export default function App() {
           ? config.visualMode
           : promptDirectives.visualMode ?? aiDirectives?.visualMode ?? builtProj.visualMode ?? 'auto';
       builtProj.visualMode = effectiveVisualMode;
+      builtProj.globalSubtitleEnabled = true;
+
+      // Pastikan gaya subtitle seragam di semua adegan sejak awal
+      const baseSubtitleStyle = builtProj.scenes[0]?.subtitle
+        ? extractSubtitleStyleProps(builtProj.scenes[0].subtitle)
+        : {};
+      builtProj.scenes = syncSubtitleStyleAcrossScenes(builtProj.scenes, baseSubtitleStyle);
 
       const configuredTtsMap: Partial<Record<TtsProviderId, boolean>> = { 'edge-tts': true };
       (providers?.tts || []).forEach((t) => {
@@ -7521,23 +7521,19 @@ export default function App() {
       setQuickCreatedProjectTitle(saved.title);
 
       const working = structuredClone(saved);
-      const totalShotsCount = working.scenes.reduce(
-        (acc, sc) => acc + Math.max(1, sc.shots?.length || 0),
-        0
-      );
       const directiveBadge = aiDirectives?.interpretationSummary || promptDirectives.interpretationSummary;
       updateQuickStage('narration', {
         status: 'done',
         percent: 100,
-        progressLabel: `${working.scenes.length} adegan · ${totalShotsCount} shot`,
+        progressLabel: `${working.scenes.length} adegan`,
         activity: undefined,
-        detail: `${working.scenes.length} adegan & ${totalShotsCount} shot tersusun (${saved.title})${
+        detail: `${working.scenes.length} adegan naskah cerita selesai ditulis (${saved.title})${
           directiveBadge ? ` · ${directiveBadge}` : ''
         }.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 2: Voiceover (TTS) — hasilkan suara terlebih dahulu agar durasi asli & wordTimings diketahui
+      // Tahap 2: Voiceover (TTS) — buat audio suara terlebih dahulu agar durasi asli & wordTimings diketahui
       currentStageId = 'voiceover';
       const voiceScenes = working.scenes.filter((sc) => sc.narrationText.trim().length > 0);
       const voiceTotal = Math.max(1, voiceScenes.length);
@@ -7547,8 +7543,8 @@ export default function App() {
         status: 'running',
         percent: 5,
         progressLabel: `0/${voiceTotal} adegan`,
-        activity: `Menyiapkan generator voiceover (${working.ttsProvider} · ${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
-        detail: `Menyiapkan voiceover (${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
+        activity: `Membuat voiceover (${working.ttsProvider} · ${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
+        detail: `Membuat voiceover (${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
       });
       for (let vi = 0; vi < working.scenes.length; vi++) {
         if (quickCancelRef.current) throw new Error('__CANCELLED__');
@@ -7601,97 +7597,157 @@ export default function App() {
         percent: 100,
         progressLabel: `${ttsOk}/${voiceTotal} suara`,
         activity: undefined,
-        detail: `${ttsOk}/${voiceTotal} adegan memiliki voiceover narasi.`,
+        detail: `${ttsOk}/${voiceTotal} adegan memiliki voiceover dengan waktu kata asli.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 3: Subtitle & Timing Shot — sinkronkan cue, shot, overlay, & kamera ke durasi audio asli
+      // Tahap 3: Pecah Subtitle — pecah narasi menjadi subtitle yang terkunci presisi ke durasi & wordTimings voiceover
       currentStageId = 'subtitle';
-      const totalScenesForSync = Math.max(1, working.scenes.length);
+      const totalScenesForSub = Math.max(1, working.scenes.length);
       updateQuickStage('subtitle', {
         status: 'running',
         percent: 15,
-        progressLabel: `0/${totalScenesForSync} adegan`,
-        activity: 'Menyelaraskan timing kata, pecahan subtitle, & shot ke durasi audio asli...',
-        detail: 'Menyelaraskan timing kata, pecahan subtitle, dan shot ke durasi audio asli...',
+        progressLabel: `0/${totalScenesForSub} adegan`,
+        activity: 'Memecah narasi menjadi potongan subtitle sesuai waktu ucapan voiceover...',
+        detail: 'Memecah narasi menjadi subtitle sesuai waktu ucapan voiceover...',
       });
       let totalCues = 0;
       const subtitleEnabled =
         (promptDirectives.subtitleEnabled ?? aiDirectives?.subtitleEnabled) !== false;
-      working.globalSubtitleEnabled = subtitleEnabled;
+      working.globalSubtitleEnabled = true;
+
+      const sharedSubOverride: Partial<SubtitleConfig> = {
+        enabled: subtitleEnabled,
+        ...(promptDirectives.subtitleBgStyle ? { bgStyle: promptDirectives.subtitleBgStyle } : {}),
+        ...(typeof promptDirectives.wordByWord === 'boolean'
+          ? { wordByWord: promptDirectives.wordByWord }
+          : {}),
+      };
+
       for (let sIdx = 0; sIdx < working.scenes.length; sIdx++) {
         if (quickCancelRef.current) throw new Error('__CANCELLED__');
         const sc = working.scenes[sIdx];
-        const synced = syncSceneFromWordTimings(sc, {
-          fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
-        });
-        synced.subtitle = {
-          ...synced.subtitle,
-          enabled: subtitleEnabled,
-          ...(promptDirectives.subtitleBgStyle ? { bgStyle: promptDirectives.subtitleBgStyle } : {}),
-          ...(typeof promptDirectives.wordByWord === 'boolean'
-            ? { wordByWord: promptDirectives.wordByWord }
-            : {}),
-          text:
-            synced.subtitle?.text?.trim() ||
-            synced.narrationText?.trim() ||
-            synced.title,
-          titleTag:
-            synced.subtitle?.titleTag?.trim() ||
-            `ADEGAN ${String(sIdx + 1).padStart(2, '0')} · ${(synced.yearLocation || 'KRONIK').toUpperCase()}`,
-        };
-        // Setelah narasi dipecah menjadi cue & shot, kunci kata kunci pencarian foto langsung dari pecahan narasi masing-masing
-        const cueTextById = new Map((synced.subtitle.cues || []).map((c) => [c.id, c.text]));
-        if (Array.isArray(synced.shots)) {
-          synced.shots = synced.shots.map((sh) => {
-            const shotCueText = (sh.cueIds || [])
-              .map((cid) => cueTextById.get(cid))
-              .filter(Boolean)
-              .join(' ');
-            const kw = deriveNarrationSearchKeywords({
-              shotNarration: sh.narration,
-              cueText: shotCueText,
-              aiSearchKeywords: sh.searchKeywords,
-              sceneNarration: synced.narrationText,
-              topic: config.topic,
-            });
-            return { ...sh, searchKeywords: kw || sh.searchKeywords };
-          });
-        }
-        const syncedShotById = new Map((synced.shots || []).map((sh) => [sh.id, sh]));
-        synced.layers = synced.layers.map((l) => {
-          if (!isShotPlaceholderSrc(l.imageSrc)) return l;
-          const relCue = l.cueId ? cueTextById.get(l.cueId) : undefined;
-          const relShot = l.shotId ? syncedShotById.get(l.shotId) : undefined;
-          const kw = deriveNarrationSearchKeywords({
-            shotNarration: relShot?.narration,
-            cueText: relCue,
-            aiSearchKeywords: l.searchKeywords || relShot?.searchKeywords,
-            sceneNarration: synced.narrationText,
-            topic: config.topic,
-          });
-          return kw ? { ...l, searchKeywords: kw } : l;
-        });
+        const audioDur = sc.audio?.durationSec && sc.audio.durationSec > 0 ? sc.audio.durationSec : 0;
+        const wordCount = Math.max(1, (sc.narrationText || '').split(/\s+/).filter(Boolean).length);
+        const fittedDur =
+          audioDur > 0 && working.audioSettings.autoFitSceneDuration !== false
+            ? Math.max(2, Math.round((audioDur + 0.35) * 10) / 10)
+            : Math.max(4, sc.durationSec || Math.round((wordCount / 2.4 + 0.6) * 10) / 10);
 
-        working.scenes[sIdx] = synced;
-        totalCues += synced.subtitle.cues?.length ?? 0;
+        const maxWords = Math.max(3, Math.min(7, sc.subtitle?.maxWordsPerLine || 6));
+        const timedCues = buildCuesFromTextByWords(
+          sc.narrationText || sc.subtitle?.text || sc.title,
+          fittedDur,
+          maxWords,
+          sc.audio?.wordTimings,
+          audioDur || undefined
+        );
+
+        const sceneWithCues: ComicScene = {
+          ...sc,
+          durationSec: fittedDur,
+          subtitle: {
+            ...sc.subtitle,
+            ...sharedSubOverride,
+            timelineMode: timedCues.length > 0 ? 'manual' : sc.subtitle?.timelineMode,
+            cues: timedCues,
+            text:
+              sc.subtitle?.text?.trim() ||
+              sc.narrationText?.trim() ||
+              sc.title,
+            titleTag:
+              sc.subtitle?.titleTag?.trim() ||
+              `ADEGAN ${String(sIdx + 1).padStart(2, '0')} · ${(sc.yearLocation || 'KRONIK').toUpperCase()}`,
+          },
+          markers: rebuildSubtitleMarkers(sc, timedCues, fittedDur),
+        };
+
+        working.scenes[sIdx] = sceneWithCues;
+        totalCues += timedCues.length;
         updateQuickStage('subtitle', {
-          percent: Math.round(((sIdx + 1) / totalScenesForSync) * 100),
-          progressLabel: `${sIdx + 1}/${totalScenesForSync} adegan`,
-          activity: `Memecah subtitle & mengekstrak kata kunci visual adegan ${sIdx + 1}/${totalScenesForSync} (${synced.subtitle.cues?.length ?? 0} cue)...`,
+          percent: Math.round(((sIdx + 1) / totalScenesForSub) * 100),
+          progressLabel: `${sIdx + 1}/${totalScenesForSub} adegan`,
+          activity: `Adegan ${sIdx + 1}/${totalScenesForSub}: ${timedCues.length} pecahan subtitle tersinkron (${fittedDur.toFixed(1)} dtk).`,
         });
-        await new Promise((resolve) => setTimeout(resolve, 40));
+        await new Promise((resolve) => setTimeout(resolve, 25));
       }
+      working.scenes = syncSubtitleStyleAcrossScenes(working.scenes, sharedSubOverride);
+
       updateQuickStage('subtitle', {
         status: 'done',
         percent: 100,
-        progressLabel: `${totalCues} cue`,
+        progressLabel: `${totalCues} subtitle`,
         activity: undefined,
-        detail: `${totalCues} pecahan narasi & kata kunci visual per shot tersinkron.`,
+        detail: `${totalCues} pecahan subtitle terkunci akurat pada timing voiceover asli.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 4: Visual & Animasi — isi foto/berita/ilustrasi AI & keyframe berdasarkan kata kunci pecahan narasi
+      // Tahap 4: Shot & Sisipan Kontekstual AI — AI menentukan titik potong shot & objek sisipan berdasar konteks tiap subtitle
+      currentStageId = 'shots';
+      updateQuickStage('shots', {
+        status: 'running',
+        percent: 25,
+        progressLabel: `${working.scenes.length} adegan`,
+        activity: 'AI menganalisis konteks tiap pecahan subtitle untuk pergantian shot & objek sisipan...',
+        detail: 'AI merancang pergantian shot & sisipan kontekstual selaras timing subtitle...',
+      });
+
+      const cuePlanningInputs = working.scenes.map((sc, sIdx) => ({
+        sceneIndex: sIdx,
+        sceneId: sc.id,
+        title: sc.title,
+        yearLocation: sc.yearLocation,
+        narrationText: sc.narrationText,
+        durationSec: sc.durationSec,
+        cues: (sc.subtitle?.cues || []).map((c, ci) => ({
+          cueIndex: ci,
+          start: c.start,
+          end: c.end,
+          text: c.text,
+        })),
+      }));
+
+      const shotPlanRes = await planShotsFromCuesOnServer({
+        topic: config.topic,
+        style: requestedStyle || working.comicStylePrompt,
+        aspectRatio: resolvedRatio,
+        visualMode: effectiveVisualMode,
+        scenes: cuePlanningInputs,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      let plannedShotsCount = 0;
+      let plannedInsertsCount = 0;
+      for (let sIdx = 0; sIdx < working.scenes.length; sIdx++) {
+        const sc = working.scenes[sIdx];
+        const aiPlan =
+          shotPlanRes.scenes?.find((p) => p.sceneId === sc.id) ??
+          shotPlanRes.scenes?.find((p) => p.sceneIndex === sIdx) ??
+          shotPlanRes.scenes?.[sIdx];
+        const plannedScene = applyAiShotAndInsertPlanToScene({
+          scene: sc,
+          sceneIndex: sIdx,
+          aspectRatio: resolvedRatio === '16:9' ? '16:9' : '9:16',
+          plan: aiPlan,
+          topic: config.topic,
+        });
+        working.scenes[sIdx] = plannedScene;
+        plannedShotsCount += plannedScene.shots?.length ?? 0;
+        plannedInsertsCount +=
+          plannedScene.layers.filter((l) => l.layerRole === 'object' || l.id.startsWith('layer-obj-')).length +
+          (plannedScene.textOverlays?.filter((t) => t.id.startsWith('text-ctx-')).length ?? 0);
+      }
+
+      updateQuickStage('shots', {
+        status: 'done',
+        percent: 100,
+        progressLabel: `${plannedShotsCount} shot · ${plannedInsertsCount} sisipan`,
+        activity: undefined,
+        detail: `${plannedShotsCount} shot selaras narasi & ${plannedInsertsCount} objek sisipan kontekstual siap diisi visual.`,
+      });
+      if (quickCancelRef.current) throw new Error('__CANCELLED__');
+
+      // Tahap 5: Visual & Animasi — isi foto nyata/ilustrasi AI & keyframe untuk setiap shot dan sisipan
       currentStageId = 'animation';
       type QuickVisualTask = {
         sceneIdx: number;
@@ -7711,18 +7767,14 @@ export default function App() {
         if (phLayers.length > 0) {
           phLayers.forEach((ph, pi) => {
             const isFloatingObj = ph.layerRole === 'object' || ph.id.startsWith('layer-obj-');
-            const shot = isFloatingObj
-              ? (sc.shots || []).find(
-                  (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
-                )
-              : (sc.shots || []).find(
-                  (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
-                );
+            const shot = (sc.shots || []).find(
+              (sh) => sh.placeholderLayerId === ph.id || (ph.shotId && sh.id === ph.shotId)
+            );
             const cueText = ph.cueId ? cueTextById.get(ph.cueId) : undefined;
-            const narrationSlice = cueText || shot?.narration || sc.narrationText || sc.title;
+            const narrationSlice = ph.anchorPhrase || cueText || shot?.narration || sc.narrationText || sc.title;
             const derivedKeywords = deriveNarrationSearchKeywords({
               shotNarration: shot?.narration,
-              cueText,
+              cueText: ph.anchorPhrase || cueText,
               aiSearchKeywords: ph.searchKeywords || shot?.searchKeywords,
               sceneNarration: sc.narrationText,
               topic: config.topic,
@@ -7735,8 +7787,8 @@ export default function App() {
               keywords: derivedKeywords,
               visualType: ph.visualType || shot?.visualType,
               label: isFloatingObj
-                ? `Adegan ${si + 1}/${working.scenes.length} · ${ph.name || `Objek ${pi + 1}`}`
-                : `Adegan ${si + 1}/${working.scenes.length} · Shot ${pi + 1}/${phLayers.length}`,
+                ? `Adegan ${si + 1}/${working.scenes.length} · ${ph.name || `Sisipan ${pi + 1}`}`
+                : `Adegan ${si + 1}/${working.scenes.length} · Shot ${shot?.label || pi + 1}`,
               storyContext: buildVisualStoryContext({
                 project: working,
                 scene: sc,
@@ -7786,12 +7838,12 @@ export default function App() {
         progressLabel: `0/${visualTotal} visual`,
         activity: isAiOnlyVisual
           ? `Menyiapkan ${visualTotal} ilustrasi AI penuh (tanpa foto asli)...`
-          : `Menyiapkan ${visualTotal} slot visual sesuai kata kunci pecahan narasi...`,
+          : `Menyiapkan ${visualTotal} slot visual sesuai konteks subtitle & shot...`,
         detail: isAiOnlyVisual
           ? 'Membuat ilustrasi komik/AI penuh tanpa foto asli...'
           : usingNewsMode
-            ? 'Mencari foto berita & arsip sesuai kata kunci pecahan narasi...'
-            : 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai kata kunci narasi...',
+            ? 'Mencari foto berita & arsip sesuai kata kunci subtitle...'
+            : 'Mengisi foto nyata, ilustrasi AI, dan keyframe sesuai konteks narasi...',
       });
 
       let visualOk = 0;
@@ -7952,16 +8004,19 @@ export default function App() {
         }
       }
 
+      // Pastikan gaya subtitle seragam di semua adegan setelah seluruh struktur terbentuk
+      working.scenes = syncSubtitleStyleAcrossScenes(working.scenes, {});
+
       updateQuickStage('animation', {
         status: 'done',
         percent: 100,
         progressLabel: `${visualOk}/${visualTasks.length} visual`,
         activity: undefined,
-        detail: `${visualOk}/${visualTasks.length} visual & animasi keyframe terpasang.`,
+        detail: `${visualOk}/${visualTasks.length} visual shot & sisipan kontekstual terpasang.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 5: Musik Latar & Mixing — berhenti di Preview Interaktif (tanpa auto-render)
+      // Tahap 6: Musik Latar & Mixing — berhenti di Preview Interaktif (tanpa auto-render)
       currentStageId = 'audio';
       const bgmEnabled = (promptDirectives.bgmEnabled ?? aiDirectives?.bgmEnabled) !== false;
       const targetBgmVol =
@@ -12388,8 +12443,8 @@ export default function App() {
           <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#090B10]">
             {typeof busyState.percent === 'number' ? (
               <div
-                className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
-                style={{ width: `${Math.max(4, Math.min(100, busyState.percent))}%` }}
+                className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-150 will-change-transform"
+                style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, busyState.percent / 100))})` }}
               />
             ) : (
               <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
@@ -12557,6 +12612,8 @@ export default function App() {
               id: t.id,
               name: t.name,
               objectCount: t.payload.objects.length,
+              aspectRatio: activeProject.aspectRatio,
+              previewObjects: t.payload.objects,
             }))}
             onUploadCueVisualObject={handleUploadCueVisualObject}
             onUploadCueAudioObject={handleUploadCueAudioObject}
@@ -13179,8 +13236,8 @@ export default function App() {
             </p>
             <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[#090B10]">
               <div
-                className="h-full rounded-full bg-[#6366F1] transition-all duration-300"
-                style={{ width: `${Math.max(8, Math.min(100, initialLoadState.percent))}%` }}
+                className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-300 will-change-transform"
+                style={{ transform: `scaleX(${Math.max(0.08, Math.min(1, initialLoadState.percent / 100))})` }}
               />
             </div>
             <p className="mt-2 font-mono text-[11px] text-indigo-300 tabular-nums">

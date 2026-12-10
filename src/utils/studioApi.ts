@@ -489,6 +489,98 @@ export async function generateStoryboardOnServer(params: {
   });
 }
 
+export async function generateQuickScriptOnServer(params: {
+  topic: string;
+  sceneCount: number;
+  style?: string;
+  aspectRatio: AspectRatioMode;
+  narrationStyle?: NarrationStyleId;
+  visualMode?: VisualSourceMode;
+  ttsVoice?: string;
+  ttsProvider?: TtsProviderId;
+  newsArticles?: NewsStoryboardSource[];
+  newsAutoResearch?: boolean;
+  newsDateFrom?: string;
+  newsDateTo?: string;
+  newsMode?: NewsKronikMode;
+}): Promise<{
+  projectTitle: string;
+  stylePreset?: string;
+  comicStylePrompt?: string;
+  sourceNewsArticles?: NewsStoryboardSource[];
+  newsTrendRadar?: NewsTrendRadar;
+  projectDirectives?: {
+    aspectRatio?: AspectRatioMode;
+    sceneCount?: number;
+    visualMode?: VisualSourceMode;
+    includeNewsPhotos?: boolean;
+    ttsProvider?: TtsProviderId;
+    ttsVoice?: string;
+    voiceGender?: 'male' | 'female';
+    narrationStyle?: NarrationStyleId;
+    bgmEnabled?: boolean;
+    bgmVolume?: number;
+    subtitleEnabled?: boolean;
+    interpretationSummary?: string;
+  };
+  subtitleStyle?: {
+    bgStyle?: 'box' | 'line';
+    bgColor?: string;
+    bgOpacity?: number;
+    wordByWord?: boolean;
+    activeWordColor?: string;
+    fontFamily?: 'sans' | 'serif' | 'mono';
+  };
+  scenes: Array<{
+    title: string;
+    yearLocation: string;
+    narrationText: string;
+    comicCaption: string;
+    visualPrompt: string;
+    atmosphere?: string;
+    transition?: string;
+    cameraMotionPreset?: string;
+    vignetteIntensity?: number;
+    colorGrading?: {
+      brightness?: number;
+      contrast?: number;
+      saturation?: number;
+      temperature?: number;
+      tint?: number;
+    };
+  }>;
+}> {
+  return apiJson('/api/ai/quick-script', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function planShotsFromCuesOnServer(params: {
+  topic: string;
+  style?: string;
+  aspectRatio?: AspectRatioMode;
+  visualMode?: VisualSourceMode;
+  scenes: Array<{
+    sceneIndex: number;
+    sceneId: string;
+    title: string;
+    yearLocation?: string;
+    narrationText: string;
+    durationSec: number;
+    cues: Array<{ cueIndex: number; start: number; end: number; text: string }>;
+  }>;
+}): Promise<{
+  scenes: Array<import('../shared/quickShotPlanner').AiSceneCuePlanResult>;
+}> {
+  return apiJson('/api/ai/plan-shots-from-cues', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
 export type RenderAspectRatio = '9:16' | '16:9' | '1:1';
 
 export type RenderStage =

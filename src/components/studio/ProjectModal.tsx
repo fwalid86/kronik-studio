@@ -288,8 +288,8 @@ export function ProjectModal({
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-950/90">
               {typeof busyPercent === 'number' ? (
                 <div
-                  className="h-full rounded-full bg-[#6366F1] transition-all duration-200"
-                  style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+                  className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-200 will-change-transform"
+                  style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, busyPercent / 100))})` }}
                 />
               ) : (
                 <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />

@@ -163,9 +163,13 @@ export function estimateTextOverlayBox(
   const bgOpacity = Math.max(0, Math.min(1, ov.bgOpacity ?? 0));
   const borderEnabled = ov.borderEnabled ?? ((ov.borderWidth ?? 0) > 0);
   const borderPx = borderEnabled ? Math.max(0, ov.borderWidth ?? 0) : 0;
-  const hasFrame = bgOpacity > 0.01 || borderPx > 0;
-  const padX = hasFrame ? Math.max(fontPx * 0.36, 16) : 0;
-  const padY = hasFrame ? Math.max(fontPx * 0.26, 12) : 0;
+  const explicitPad =
+    typeof ov.padding === 'number' && Number.isFinite(ov.padding) && ov.padding >= 0
+      ? Math.min(160, ov.padding)
+      : null;
+  const hasFrame = bgOpacity > 0.01 || borderPx > 0 || (explicitPad !== null && explicitPad > 0);
+  const padX = hasFrame ? (explicitPad !== null ? explicitPad : Math.max(fontPx * 0.36, 16)) : 0;
+  const padY = hasFrame ? (explicitPad !== null ? explicitPad * 0.8 : Math.max(fontPx * 0.26, 12)) : 0;
 
   const frameWidth = Math.max(1, ((ov.widthPct ?? 78) / 100) * W);
   const textWidth = Math.max(1, Math.min(frameWidth, W - padX * 2));
@@ -175,7 +179,11 @@ export function estimateTextOverlayBox(
     (kickerText ? kickerLineHeightPx + accentGapPx + accentHeight : 0) +
     lineCount * lineHeightPx;
   const boxWidthPx = Math.min(W, textWidth + padX * 2);
-  const boxHeightPx = contentHeight + padY * 2;
+  const minHeightPx =
+    typeof ov.minHeightPct === 'number' && Number.isFinite(ov.minHeightPct) && ov.minHeightPct > 0
+      ? (ov.minHeightPct / 100) * H
+      : 0;
+  const boxHeightPx = Math.max(contentHeight + padY * 2, minHeightPx);
 
   const settled = getSettledTransform(ov.keyframes, {
     x: ov.xPct ?? 50,
@@ -875,6 +883,324 @@ function unionBoxes(boxes: LayoutBoxPct[]): LayoutBoxPct {
   return makeBox((left + right) / 2, (top + bottom) / 2, right - left, bottom - top);
 }
 
+export function isBoxedTextInsertOverlay(ov: SceneTextOverlay): boolean {
+  if (!ov || ov.enabled === false) return false;
+  if (ov.id === '__title_card__' || ov.id === '__title_tag__') return false;
+  return (
+    (ov.bgOpacity ?? 0) > 0.01 ||
+    ov.borderEnabled === true ||
+    (ov.borderWidth ?? 0) > 0
+  );
+}
+
+/**
+ * Mengatur tata letak otomatis untuk sisipan teks berkotak (`textOverlays` selain judul utama):
+ * - 1 sisipan kotak: diperlebar hingga <=75% lebar layar agar menonjol & mudah dibaca.
+ * - 2-3 sisipan berdampingan mendatar dengan tinggi kompatibel: dijajarkan mendatar rapi dengan gap & `minHeightPct` seragam.
+ * - >= 4 sisipan (2 baris): ditata dalam grid simetris dengan gap horizontal/vertikal & tinggi baris seragam.
+ * - Jika tinggi antar sisipan berbeda jauh (>1.55x) atau tidak muat sejajar: dijajarkan vertikal rapi, atau ditampilkan bergantian satu per satu dengan animasi keyframe kustom.
+ */
+export function applySmartBoxedTextLayout(
+  scene: ComicScene,
+  aspectRatio: AspectRatioMode
+): ComicScene {
+  const overlays = Array.isArray(scene.textOverlays) ? scene.textOverlays : [];
+  if (overlays.length === 0) return scene;
+
+  const boxedIndices = overlays
+    .map((ov, idx) => (isBoxedTextInsertOverlay(ov) ? idx : -1))
+    .filter((idx) => idx >= 0);
+  if (boxedIndices.length === 0) return scene;
+
+  const dur = Math.max(0.5, scene.durationSec || 7);
+  const band = getSafeVerticalBand(scene, aspectRatio);
+  const nextOverlays = overlays.map((t) => ({
+    ...t,
+    keyframes: Array.isArray(t.keyframes) ? t.keyframes.map((k) => ({ ...k })) : [],
+  }));
+
+  const windows = boxedIndices.map((idx) => ({
+    idx,
+    win: getTimeWindow(nextOverlays[idx], dur),
+  }));
+
+  // Kelompokkan komponen yang waktunya saling bertumpukan secara bersamaan
+  const visited = new Set<number>();
+  const clusters: number[][] = [];
+  for (let i = 0; i < windows.length; i++) {
+    if (visited.has(i)) continue;
+    const queue = [i];
+    visited.add(i);
+    const cluster: number[] = [];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      cluster.push(windows[cur].idx);
+      for (let j = 0; j < windows.length; j++) {
+        if (visited.has(j)) continue;
+        if (windowsOverlap(windows[cur].win, windows[j].win)) {
+          visited.add(j);
+          queue.push(j);
+        }
+      }
+    }
+    cluster.sort((a, b) => a - b);
+    clusters.push(cluster);
+  }
+
+  const updatePositionKeyframes = (
+    ov: SceneTextOverlay,
+    targetX: number,
+    targetY: number
+  ) => {
+    if (!Array.isArray(ov.keyframes) || ov.keyframes.length === 0) {
+      ov.keyframes = [
+        {
+          id: `${ov.id}-kf-0`,
+          time: round2(ov.visibleFromSec ?? 0),
+          x: targetX,
+          y: targetY,
+          scale: 1,
+          rotation: 0,
+          opacity: 1,
+          easing: 'easeInOut',
+        },
+      ];
+      return;
+    }
+    const baseSettled = getSettledTransform(ov.keyframes, {
+      x: ov.xPct,
+      y: ov.yPct,
+      scale: 1,
+      rotation: 0,
+    });
+    const dx = targetX - baseSettled.x;
+    const dy = targetY - baseSettled.y;
+    ov.keyframes = ov.keyframes.map((k) => ({
+      ...k,
+      x: round2(k.x + dx),
+      y: round2(k.y + dy),
+    }));
+  };
+
+  const safeW = Math.max(40, band.safeRight - band.safeLeft);
+  const safeH = Math.max(24, band.safeBottom - band.safeTop);
+  const safeCenterY = round2((band.safeTop + band.safeBottom) / 2);
+
+  for (const cluster of clusters) {
+    if (cluster.length === 1) {
+      const idx = cluster[0];
+      const ov = nextOverlays[idx];
+      const expandedW = round2(clamp(Math.max(ov.widthPct || 70, 72), 48, 75));
+      ov.widthPct = expandedW;
+      ov.minHeightPct = undefined;
+      if ((ov.fontSize || 0) < 26) {
+        ov.fontSize = Math.max(26, ov.fontSize || 26);
+      }
+      ov.xPct = 50;
+      const est = estimateTextOverlayBox(ov, aspectRatio);
+      const minCy = band.safeTop + est.h / 2 + 1;
+      const maxCy = band.safeBottom - est.h / 2 - 1;
+      ov.yPct = round2(
+        clamp(ov.yPct ?? safeCenterY, Math.min(safeCenterY, minCy), Math.max(safeCenterY, maxCy))
+      );
+      updatePositionKeyframes(ov, ov.xPct, ov.yPct);
+      continue;
+    }
+
+    const items = cluster.map((idx) => nextOverlays[idx]);
+    const isGridTwoRows = items.length >= 4;
+    const cols = isGridTwoRows ? (items.length <= 4 ? 2 : 3) : items.length;
+    const gapX = cols === 2 ? 4.2 : 3.4;
+    const gapY = 3.4;
+    const colBoxWidthPct = round2(
+      Math.min(cols === 2 ? 43 : 28.5, Math.max(22, (safeW - gapX * (cols - 1) - cols * 2.4) / cols))
+    );
+
+    const estAtCols = items.map((ov) =>
+      estimateTextOverlayBox(
+        { ...ov, widthPct: colBoxWidthPct, minHeightPct: undefined },
+        aspectRatio
+      )
+    );
+    const naturalHeights = estAtCols.map((b) => b.h);
+    const minNatH = Math.max(1, Math.min(...naturalHeights));
+    const maxNatH = Math.max(...naturalHeights);
+    const heightRatio = maxNatH / minNatH;
+
+    // Kelompokkan per baris untuk mengecek kesesuaian grid 1 baris atau 2 baris
+    const rowsIndices: number[][] = [];
+    for (let rStart = 0; rStart < items.length; rStart += cols) {
+      const rowSlice: number[] = [];
+      for (let k = rStart; k < Math.min(items.length, rStart + cols); k++) {
+        rowSlice.push(k);
+      }
+      rowsIndices.push(rowSlice);
+    }
+
+    const rowMaxHeights = rowsIndices.map((row) =>
+      round2(Math.max(...row.map((k) => naturalHeights[k])))
+    );
+    const totalGridH =
+      rowMaxHeights.reduce((acc, h) => acc + h, 0) + gapY * Math.max(0, rowsIndices.length - 1);
+
+    const canUseHorizontalOrGrid =
+      cols <= 3 &&
+      rowsIndices.length <= 2 &&
+      heightRatio <= 1.55 &&
+      totalGridH <= safeH * 0.94;
+
+    if (canUseHorizontalOrGrid) {
+      let yCursor = clamp(
+        safeCenterY - totalGridH / 2,
+        band.safeTop + 0.8,
+        Math.max(band.safeTop + 0.8, band.safeBottom - totalGridH - 0.8)
+      );
+
+      rowsIndices.forEach((row, rIdx) => {
+        const rowH = rowMaxHeights[rIdx];
+        const cy = round2(yCursor + rowH / 2);
+        const rowCols = row.length;
+        // Gunakan lebar kotak aktual hasil estimasi agar gap antar tepi luar kotak pasti >= gapX
+        const rowWidths = row.map((k) => {
+          const probe = estimateTextOverlayBox(
+            { ...items[k], widthPct: colBoxWidthPct, minHeightPct: rowH },
+            aspectRatio
+          );
+          return Math.max(colBoxWidthPct, probe.w);
+        });
+        const spanW =
+          rowWidths.reduce((s, w) => s + w, 0) + gapX * Math.max(0, rowCols - 1);
+        let xCursor = round2(50 - spanW / 2);
+        row.forEach((itemPos, cIdx) => {
+          const ov = items[itemPos];
+          const wActual = rowWidths[cIdx];
+          const cx = round2(clamp(xCursor + wActual / 2, band.safeLeft + wActual / 2, band.safeRight - wActual / 2));
+          ov.widthPct = colBoxWidthPct;
+          ov.minHeightPct = rowH;
+          ov.xPct = cx;
+          ov.yPct = cy;
+          updatePositionKeyframes(ov, cx, cy);
+          xCursor += wActual + gapX;
+        });
+        yCursor += rowH + gapY;
+      });
+      continue;
+    }
+
+    // Jika tinggi antar kotak berbeda jauh atau layout grid tidak muat:
+    // Pilihan 1: Jajarkan vertikal rapi dengan gap konsisten bila muat di safe band.
+    const vWidthPct = round2(clamp(items.length === 2 ? 64 : 68, 42, 75));
+    const vEst = items.map((ov) =>
+      estimateTextOverlayBox({ ...ov, widthPct: vWidthPct, minHeightPct: undefined }, aspectRatio)
+    );
+    const totalVerticalH =
+      vEst.reduce((acc, b) => acc + b.h, 0) + gapY * Math.max(0, items.length - 1);
+
+    if (items.length <= 3 && totalVerticalH <= safeH * 0.94) {
+      let yCursor = clamp(
+        safeCenterY - totalVerticalH / 2,
+        band.safeTop + 0.8,
+        Math.max(band.safeTop + 0.8, band.safeBottom - totalVerticalH - 0.8)
+      );
+      items.forEach((ov, idx) => {
+        const bh = vEst[idx].h;
+        const cy = round2(yCursor + bh / 2);
+        ov.widthPct = vWidthPct;
+        ov.minHeightPct = undefined;
+        ov.xPct = 50;
+        ov.yPct = cy;
+        updatePositionKeyframes(ov, 50, cy);
+        yCursor += bh + gapY;
+      });
+      continue;
+    }
+
+    // Pilihan 2: Tampilkan secara bergantian satu per satu dengan animasi kustom + keyframe.
+    const winStarts = cluster.map((idx) => windows.find((w) => w.idx === idx)!.win.from);
+    const winEnds = cluster.map((idx) => windows.find((w) => w.idx === idx)!.win.to);
+    const groupFrom = Math.max(0, Math.min(...winStarts));
+    const groupTo = Math.min(dur, Math.max(groupFrom + 1.2, Math.max(...winEnds)));
+    const slotDur = (groupTo - groupFrom) / items.length;
+    const reachesSceneEnd = items.some((ov) => ov.visibleToSec === null || (ov.visibleToSec ?? dur) >= dur - 0.05);
+
+    items.forEach((ov, idx) => {
+      const slotFrom = round2(groupFrom + idx * slotDur);
+      const isLast = idx === items.length - 1;
+      const slotEnd = round2(isLast ? groupTo : groupFrom + (idx + 1) * slotDur);
+      const soloWidthPct = round2(clamp(Math.max(ov.widthPct || 68, 70), 48, 75));
+      ov.widthPct = soloWidthPct;
+      ov.minHeightPct = undefined;
+      ov.visibleFromSec = slotFrom;
+      ov.visibleToSec = isLast && reachesSceneEnd ? null : slotEnd;
+      const est = estimateTextOverlayBox(ov, aspectRatio);
+      const targetY = round2(
+        clamp(
+          safeCenterY,
+          band.safeTop + est.h / 2 + 1,
+          Math.max(band.safeTop + est.h / 2 + 1, band.safeBottom - est.h / 2 - 1)
+        )
+      );
+      ov.xPct = 50;
+      ov.yPct = targetY;
+
+      const span = Math.max(0.4, slotEnd - slotFrom);
+      const enterTime = round2(slotFrom + Math.min(0.28, span * 0.25));
+      const exitStart = round2(Math.max(enterTime + 0.1, slotEnd - Math.min(0.22, span * 0.2)));
+      const slideX = idx % 2 === 0 ? -5.5 : 5.5;
+      ov.transitionIn = { mode: 'fade', durationSec: 0.18 };
+      ov.transitionOut = { mode: 'fade', durationSec: 0.18 };
+      ov.keyframes = [
+        {
+          id: `${ov.id}-stagger-kf-0`,
+          time: slotFrom,
+          x: round2(50 + slideX),
+          y: round2(targetY + 3.5),
+          scale: 0.9,
+          rotation: 0,
+          opacity: 0,
+          easing: 'easeOut',
+          animation: idx % 2 === 0 ? 'slide-right' : 'slide-left',
+        },
+        {
+          id: `${ov.id}-stagger-kf-1`,
+          time: enterTime,
+          x: 50,
+          y: targetY,
+          scale: 1,
+          rotation: 0,
+          opacity: 1,
+          easing: 'easeInOut',
+        },
+        {
+          id: `${ov.id}-stagger-kf-2`,
+          time: exitStart,
+          x: 50,
+          y: targetY,
+          scale: 1.02,
+          rotation: 0,
+          opacity: 1,
+          easing: 'easeIn',
+        },
+        {
+          id: `${ov.id}-stagger-kf-3`,
+          time: slotEnd,
+          x: round2(50 - slideX * 0.6),
+          y: round2(targetY - 2.5),
+          scale: 0.95,
+          rotation: 0,
+          opacity: 0,
+          easing: 'easeIn',
+        },
+      ];
+    });
+  }
+
+  return {
+    ...scene,
+    textOverlays: nextOverlays,
+  };
+}
+
 /**
  * Menyelesaikan tumpang tindih koordinat antar `textOverlays`, foto melayang (`layerRole === 'object'`),
  * dan `shapes` dekoratif sambil menjaga sinkronisasi grup serta menghindari zona subtitle & batas layar.
@@ -884,7 +1210,8 @@ export function resolveSceneLayoutCollisions(
   aspectRatio: AspectRatioMode,
   hints: PairingHint[] = []
 ): ComicScene {
-  const synced = syncSceneShapesWithTargets(scene, aspectRatio, hints);
+  const boxedArranged = applySmartBoxedTextLayout(scene, aspectRatio);
+  const synced = syncSceneShapesWithTargets(boxedArranged, aspectRatio, hints);
   const dur = Math.max(0.5, synced.durationSec || 7);
   const band = getSafeVerticalBand(synced, aspectRatio);
 
@@ -1256,7 +1583,11 @@ export interface ResolvedLinkedShapeFrame {
   yPct: number;
   widthPct: number;
   heightPct: number;
+  baseWidthPct: number;
+  baseHeightPct: number;
   scale: number;
+  scaleX: number;
+  scaleY: number;
   rotationDeg: number;
   opacity: number;
   clipInset: [number, number, number, number] | null;
@@ -1337,7 +1668,10 @@ export function resolveLinkedShapeFrame(opts: {
   const padW = isPortrait ? 2.4 : 1.4;
   const padH = isPortrait ? padW * (9 / 16) : padW * (16 / 9);
   const overscan = linkedLayer.fitMode === 'cover' ? 1.3 : 1;
+  const settledScale = Math.max(0.05, settledLayer.scale * overscan);
   const liveScale = Math.max(0, tr.scale * overscan);
+  const baseWidthPct = Math.max(1, (wAt1 + padW) * settledScale);
+  const baseHeightPct = Math.max(1, (hAt1 + padH) * settledScale);
   const widthPct = Math.max(1, (wAt1 + padW) * liveScale * (tr.scaleX ?? 1));
   const heightPct = Math.max(1, (hAt1 + padH) * liveScale * (tr.scaleY ?? 1));
 
@@ -1347,7 +1681,11 @@ export function resolveLinkedShapeFrame(opts: {
     yPct: tr.yPct + objTr.offsetYPct,
     widthPct,
     heightPct,
+    baseWidthPct,
+    baseHeightPct,
     scale: Math.max(0, objTr.scale),
+    scaleX: Math.max(0, (liveScale * (tr.scaleX ?? 1) * objTr.scale) / settledScale),
+    scaleY: Math.max(0, (liveScale * (tr.scaleY ?? 1) * objTr.scale) / settledScale),
     rotationDeg: tr.rotationDeg,
     opacity: Math.max(0, Math.min(1, tr.opacity * objTr.opacity)),
     clipInset: objTr.clipInset,

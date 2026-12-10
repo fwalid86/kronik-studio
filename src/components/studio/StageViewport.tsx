@@ -24,6 +24,14 @@ import {
   isCameraIsolatedFloatingObject,
   resolveLinkedShapeFrame,
 } from '../../shared/sceneLayoutSolver';
+import { formatCssDropShadow, getShadowScaleUnit } from '../../shared/objectShadow';
+import {
+  formatCssBorder,
+  getBorderScaleUnit,
+  getSvgStrokeDasharray,
+  normalizeObjectBorderStyle,
+  resolveObjectBorder,
+} from '../../shared/objectBorder';
 import { measureTextBrowser } from '../../utils/canvasTextMeasure';
 import { AtmosphereCanvas } from '../AtmosphereCanvas';
 
@@ -556,8 +564,8 @@ export function StageViewport({
           transitionIn: t.transitionIn,
           transitionOut: t.transitionOut,
         });
-        el.style.left = `${layout.boxX}px`;
-        el.style.top = `${layout.boxY}px`;
+        el.style.left = '0';
+        el.style.top = '0';
         const dxPx = (objTr.offsetXPct / 100) * ss.width;
         const dyPx = (objTr.offsetYPct / 100) * ss.height;
         const scale = Math.max(0, (kf?.scale ?? 1) * objTr.scale);
@@ -568,7 +576,7 @@ export function StageViewport({
         el.style.clipPath = objTr.clipInset
           ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
           : '';
-        el.style.transform = `translate3d(${dxPx.toFixed(2)}px, ${dyPx.toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`;
+        el.style.transform = `translate3d(${(layout.boxX + dxPx).toFixed(2)}px, ${(layout.boxY + dyPx).toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(4)}, ${(scale * scaleYRatio).toFixed(4)})`;
         el.style.opacity = `${kfOpacity}`;
       }
     };
@@ -590,17 +598,19 @@ export function StageViewport({
       const effective = kf ? ({ ...title, xPct: kf.xPct, yPct: kf.yPct } as any) : (title as any);
       const layout = layoutTitleCard(effective, ss, measureTextBrowser);
       if (!layout) return;
-      el.style.left = `${layout.boxX}px`;
-      el.style.top = `${layout.boxY}px`;
+      el.style.left = '0';
+      el.style.top = '0';
       const scale = Math.max(0, kf?.scale ?? 1);
       const scaleXRatio = kf?.scaleX ?? 1;
       const scaleYRatio = kf?.scaleY ?? 1;
       const rotation = kf?.rotationDeg ?? 0;
       const kfOpacity = kf?.opacity ?? 1;
-      el.style.transform = `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`;
+      el.style.transform = `translate3d(${layout.boxX.toFixed(2)}px, ${layout.boxY.toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(4)}, ${(scale * scaleYRatio).toFixed(4)})`;
       el.style.opacity = `${kfOpacity}`;
     };
     const updateShapes = (local: number) => {
+      const ss = stageSizeRef.current;
+      const hasStagePx = ss.width > 0 && ss.height > 0;
       for (const s of scene.shapes || []) {
         const el = shapeRefs.current.get(s.id);
         if (!el) continue;
@@ -618,15 +628,25 @@ export function StageViewport({
             continue;
           }
           el.style.display = '';
-          el.style.left = `${linked.xPct}%`;
-          el.style.top = `${linked.yPct}%`;
-          el.style.width = `${linked.widthPct}%`;
-          el.style.height = `${linked.heightPct}%`;
           el.style.opacity = `${linked.opacity}`;
           el.style.clipPath = linked.clipInset
             ? `inset(${linked.clipInset[0].toFixed(2)}% ${linked.clipInset[1].toFixed(2)}% ${linked.clipInset[2].toFixed(2)}% ${linked.clipInset[3].toFixed(2)}%)`
             : '';
-          el.style.transform = `translate(-50%, -50%) rotate(${linked.rotationDeg}deg) scale(${linked.scale})`;
+          if (hasStagePx) {
+            const txPx = (linked.xPct / 100) * ss.width;
+            const tyPx = (linked.yPct / 100) * ss.height;
+            el.style.left = '0';
+            el.style.top = '0';
+            el.style.width = `${linked.baseWidthPct}%`;
+            el.style.height = `${linked.baseHeightPct}%`;
+            el.style.transform = `translate3d(${txPx.toFixed(2)}px, ${tyPx.toFixed(2)}px, 0) translate3d(-50%, -50%, 0) rotate(${linked.rotationDeg}deg) scale(${linked.scaleX.toFixed(5)}, ${linked.scaleY.toFixed(5)})`;
+          } else {
+            el.style.left = `${linked.xPct}%`;
+            el.style.top = `${linked.yPct}%`;
+            el.style.width = `${linked.widthPct}%`;
+            el.style.height = `${linked.heightPct}%`;
+            el.style.transform = `translate3d(-50%, -50%, 0) rotate(${linked.rotationDeg}deg) scale(${linked.scale})`;
+          }
           continue;
         }
         const from = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
@@ -652,15 +672,23 @@ export function StageViewport({
         const scale = Math.max(0, (s.scale ?? 1) * (kf?.scale ?? 1) * objTr.scale);
         const rotation = (s.rotationDeg || 0) + (kf?.rotationDeg ?? 0);
         const opacity = Math.max(0, Math.min(1, (kf?.opacity ?? 1) * objTr.opacity));
-        el.style.left = `${x}%`;
-        el.style.top = `${y}%`;
         el.style.width = `${s.widthPct}%`;
         el.style.height = `${s.heightPct}%`;
         el.style.opacity = `${opacity}`;
         el.style.clipPath = objTr.clipInset
           ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
           : '';
-        el.style.transform = `translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
+        if (hasStagePx) {
+          const txPx = (x / 100) * ss.width;
+          const tyPx = (y / 100) * ss.height;
+          el.style.left = '0';
+          el.style.top = '0';
+          el.style.transform = `translate3d(${txPx.toFixed(2)}px, ${tyPx.toFixed(2)}px, 0) translate3d(-50%, -50%, 0) rotate(${rotation}deg) scale(${scale.toFixed(5)})`;
+        } else {
+          el.style.left = `${x}%`;
+          el.style.top = `${y}%`;
+          el.style.transform = `translate3d(-50%, -50%, 0) rotate(${rotation}deg) scale(${scale})`;
+        }
       }
     };
     const updateCamera = (local: number) => {
@@ -670,7 +698,7 @@ export function StageViewport({
       const frameWidth = ss.width > 0 ? ss.width : isPortrait ? 9 : 16;
       const frameHeight = ss.height > 0 ? ss.height : isPortrait ? 16 : 9;
       const cam = resolveFrameCamera(evaluateCameraAtTime(scene, local), frameWidth, frameHeight);
-      el.style.transform = `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate(${cam.panX}%, ${cam.panY}%)`;
+      el.style.transform = `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate3d(${cam.panX}%, ${cam.panY}%, 0)`;
     };
     const transCfg = resolveSceneTransition(scene.transition);
     const transDur = previousScene
@@ -850,11 +878,20 @@ export function StageViewport({
     ).toFixed(1)}deg)`;
   };
 
+  const shadowScaleUnit = getShadowScaleUnit(
+    stageSize.width > 0 ? stageSize.width : isPortrait ? 360 : 640,
+    stageSize.height > 0 ? stageSize.height : isPortrait ? 640 : 360
+  );
+  const borderScaleUnit = getBorderScaleUnit(
+    stageSize.width > 0 ? stageSize.width : isPortrait ? 360 : 640,
+    stageSize.height > 0 ? stageSize.height : isPortrait ? 640 : 360
+  );
+
   const cameraTransform = (sc: ComicScene, timeSec = localTimeSec) => {
     const frameWidth = stageSize.width > 0 ? stageSize.width : isPortrait ? 9 : 16;
     const frameHeight = stageSize.height > 0 ? stageSize.height : isPortrait ? 16 : 9;
     const cam = resolveFrameCamera(evaluateCameraAtTime(sc, timeSec), frameWidth, frameHeight);
-    return `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate(${cam.panX}%, ${cam.panY}%)`;
+    return `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate3d(${cam.panX}%, ${cam.panY}%, 0)`;
   };
 
   const transitionWrapStyle = (
@@ -1752,11 +1789,12 @@ export function StageViewport({
           });
         }}
         style={{
-          left: `${layout.boxX}px`,
-          top: `${layout.boxY}px`,
+          left: 0,
+          top: 0,
           width: `${layout.boxWidth}px`,
           height: `${layout.boxHeight}px`,
           borderRadius: `${layout.radiusPx}px`,
+          transform: `translate3d(${layout.boxX.toFixed(2)}px, ${layout.boxY.toFixed(2)}px, 0)`,
         }}
         className={`group absolute flex touch-none flex-col justify-center ${
           interactive
@@ -1790,7 +1828,7 @@ export function StageViewport({
                     borderRadius: `${layout.radiusPx}px`,
                     border:
                       layout.borderPx > 0
-                        ? `${layout.borderPx}px solid ${layout.borderColorCss}`
+                        ? formatCssBorder(layout.borderPx, layout.borderStyle, layout.borderColorCss)
                         : 'none',
                   }}
                 />
@@ -1808,7 +1846,7 @@ export function StageViewport({
                 borderRadius: `${layout.radiusPx}px`,
                 border:
                   layout.borderPx > 0
-                    ? `${layout.borderPx}px solid ${layout.borderColorCss}`
+                    ? formatCssBorder(layout.borderPx, layout.borderStyle, layout.borderColorCss)
                     : 'none',
               }}
             />
@@ -1900,11 +1938,14 @@ export function StageViewport({
   const renderTitle = (sc: ComicScene, interactive: boolean, layout: TitleLayout, kf: any) => {
     const title = sc.titleCard;
     if (!title) return null;
+    const useRaf = isPlaying && interactive;
     const scale = Math.max(0, kf?.scale ?? 1);
     const scaleXRatio = kf?.scaleX ?? 1;
     const scaleYRatio = kf?.scaleY ?? 1;
     const rotation = kf?.rotationDeg ?? 0;
     const kfOpacity = kf?.opacity ?? 1;
+    const titleShadowFilter = formatCssDropShadow(title.shadow, shadowScaleUnit);
+    const useLegacyTitleShadow = title.shadow === undefined;
     const alignClass =
       layout.textAlign === 'center'
         ? 'items-center text-center'
@@ -1942,93 +1983,104 @@ export function StageViewport({
           });
         }}
         style={{
-          left: isPlaying ? undefined : `${layout.boxX}px`,
-          top: isPlaying ? undefined : `${layout.boxY}px`,
+          left: 0,
+          top: 0,
           width: `${layout.boxWidth}px`,
-          padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
-          boxSizing: 'border-box',
-          backgroundColor:
-            (title.bgOpacity ?? 0) > 0.01 ? layout.bgColorCss : undefined,
-          border:
-            layout.borderPx > 0
-              ? `${layout.borderPx}px solid ${layout.borderColorCss}`
-              : undefined,
-          borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
-          transform: isPlaying ? undefined : `rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
+          transform: useRaf
+            ? undefined
+            : `translate3d(${layout.boxX.toFixed(2)}px, ${layout.boxY.toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(4)}, ${(scale * scaleYRatio).toFixed(4)})`,
           transformOrigin: 'center center',
-          opacity: isPlaying ? undefined : kfOpacity,
+          opacity: useRaf ? undefined : kfOpacity,
         }}
-        className={`group absolute flex touch-none flex-col ${alignClass} ${
+        className={`group absolute flex touch-none flex-col ${
+          useRaf ? 'will-change-transform' : ''
+        } ${
           interactive && !subtitleFocus
             ? 'pointer-events-auto cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-indigo-300/50'
             : 'pointer-events-none'
         }`}
       >
-        {layout.hasKicker && (
-          <div
-            className="flex flex-col"
-            style={{
-              alignItems:
-                layout.textAlign === 'center'
-                  ? 'center'
-                  : layout.textAlign === 'right'
-                    ? 'flex-end'
-                    : 'flex-start',
-              marginBottom: `${layout.accentGapPx}px`,
-            }}
-          >
-            <span
-              aria-hidden="true"
+        <div
+          className={`pointer-events-none flex w-full flex-col ${alignClass}`}
+          style={{
+            padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
+            boxSizing: 'border-box',
+            backgroundColor:
+              (title.bgOpacity ?? 0) > 0.01 ? layout.bgColorCss : undefined,
+            border:
+              layout.borderPx > 0
+                ? `${layout.borderPx}px solid ${layout.borderColorCss}`
+                : undefined,
+            borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
+            ...(titleShadowFilter ? { filter: titleShadowFilter } : {}),
+          }}
+        >
+          {layout.hasKicker && (
+            <div
+              className="flex flex-col"
               style={{
-                width: `${layout.accentWidth}px`,
-                height: `${layout.accentHeight}px`,
-                backgroundColor: title.accentColor,
-              }}
-            />
-            <p
-              style={{
-                margin: 0,
-                marginTop: `${layout.accentGapPx * 0.5}px`,
-                fontFamily: layout.kickerFontFamilyCss,
-                fontSize: `${layout.kickerFontPx}px`,
-                lineHeight: `${layout.kickerLineHeightPx}px`,
-                letterSpacing: `${layout.kickerLetterSpacingPx}px`,
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                color: title.accentColor,
-                textShadow: '0 1px 6px rgba(8, 7, 6, 0.75)',
+                alignItems:
+                  layout.textAlign === 'center'
+                    ? 'center'
+                    : layout.textAlign === 'right'
+                      ? 'flex-end'
+                      : 'flex-start',
+                marginBottom: `${layout.accentGapPx}px`,
               }}
             >
-              {layout.kickerText}
+              <span
+                aria-hidden="true"
+                style={{
+                  width: `${layout.accentWidth}px`,
+                  height: `${layout.accentHeight}px`,
+                  backgroundColor: title.accentColor,
+                }}
+              />
+              <p
+                style={{
+                  margin: 0,
+                  marginTop: `${layout.accentGapPx * 0.5}px`,
+                  fontFamily: layout.kickerFontFamilyCss,
+                  fontSize: `${layout.kickerFontPx}px`,
+                  lineHeight: `${layout.kickerLineHeightPx}px`,
+                  letterSpacing: `${layout.kickerLetterSpacingPx}px`,
+                  fontWeight: 600,
+                  textTransform: 'uppercase',
+                  color: title.accentColor,
+                  ...(useLegacyTitleShadow ? { textShadow: '0 1px 6px rgba(8, 7, 6, 0.75)' } : {}),
+                }}
+              >
+                {layout.kickerText}
+              </p>
+            </div>
+          )}
+          {layout.lines.map((line, index) => (
+            <p
+              key={`${index}-${line}`}
+              style={{
+                margin: 0,
+                fontFamily: layout.fontFamilyCss,
+                fontSize: `${layout.fontPx}px`,
+                lineHeight: `${layout.lineHeightPx}px`,
+                fontWeight: title.bold ? 800 : 600,
+                fontStyle: title.italic ? 'italic' : undefined,
+                textDecorationLine:
+                  title.underline && title.strikethrough
+                    ? 'underline line-through'
+                    : title.underline
+                      ? 'underline'
+                      : title.strikethrough
+                        ? 'line-through'
+                        : undefined,
+                color: title.textColor,
+                ...(useLegacyTitleShadow ? { textShadow: '0 2px 14px rgba(8, 7, 6, 0.78)' } : {}),
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {line}
             </p>
-          </div>
-        )}
-        {layout.lines.map((line, index) => (
-          <p
-            key={`${index}-${line}`}
-            style={{
-              margin: 0,
-              fontFamily: layout.fontFamilyCss,
-              fontSize: `${layout.fontPx}px`,
-              lineHeight: `${layout.lineHeightPx}px`,
-              fontWeight: title.bold ? 800 : 600,
-              fontStyle: title.italic ? 'italic' : undefined,
-              textDecorationLine:
-                title.underline && title.strikethrough
-                  ? 'underline line-through'
-                  : title.underline
-                    ? 'underline'
-                    : title.strikethrough
-                      ? 'line-through'
-                      : undefined,
-              color: title.textColor,
-              textShadow: '0 2px 14px rgba(8, 7, 6, 0.78)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {line}
-          </p>
-        ))}
+          ))}
+        </div>
         {interactive && (
           <span
             aria-hidden="true"
@@ -2085,6 +2137,9 @@ export function StageViewport({
     const clipPathStr = objTr.clipInset
       ? `inset(${objTr.clipInset[0].toFixed(2)}% ${objTr.clipInset[1].toFixed(2)}% ${objTr.clipInset[2].toFixed(2)}% ${objTr.clipInset[3].toFixed(2)}%)`
       : undefined;
+    const textShadowConfig = raw?.shadow !== undefined ? raw.shadow : text.shadow;
+    const textShadowFilter = formatCssDropShadow(textShadowConfig, shadowScaleUnit);
+    const useLegacyTextShadow = textShadowConfig === undefined;
     return (
       <div
         key={`${sc.id}-${text.id}`}
@@ -2141,96 +2196,111 @@ export function StageViewport({
         }}
         style={{
           display: inRange ? undefined : 'none',
-          left: useRaf ? undefined : `${layout.boxX}px`,
-          top: useRaf ? undefined : `${layout.boxY}px`,
+          left: 0,
+          top: 0,
           width: `${layout.boxWidth}px`,
-          padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
-          boxSizing: 'border-box',
-          backgroundColor:
-            (text.bgOpacity ?? 0) > 0.01 ? layout.bgColorCss : undefined,
-          border:
-            layout.borderPx > 0
-              ? `${layout.borderPx}px solid ${layout.borderColorCss}`
-              : undefined,
-          borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
           transform: useRaf
             ? undefined
-            : `translate3d(${dxPx.toFixed(2)}px, ${dyPx.toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(3)}, ${(scale * scaleYRatio).toFixed(3)})`,
+            : `translate3d(${(layout.boxX + dxPx).toFixed(2)}px, ${(layout.boxY + dyPx).toFixed(2)}px, 0) rotate(${rotation}deg) scale(${(scale * scaleXRatio).toFixed(4)}, ${(scale * scaleYRatio).toFixed(4)})`,
           transformOrigin: 'center center',
           opacity: useRaf ? undefined : kfOpacity,
           clipPath: useRaf ? undefined : clipPathStr,
         }}
-        className={`group absolute flex touch-none flex-col ${alignClass} ${
+        className={`group absolute flex touch-none flex-col ${
+          useRaf ? 'will-change-transform' : ''
+        } ${
           interactive && !subtitleFocus
             ? 'pointer-events-auto cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-indigo-300/50'
             : 'pointer-events-none'
         } ${isSelected ? 'ring-2 ring-indigo-400' : ''}`}
       >
-        {layout.hasKicker && (
-          <div
-            className="flex flex-col"
-            style={{
-              alignItems:
-                layout.textAlign === 'center'
-                  ? 'center'
-                  : layout.textAlign === 'right'
-                    ? 'flex-end'
-                    : 'flex-start',
-              marginBottom: `${layout.accentGapPx}px`,
-            }}
-          >
-            <span
-              aria-hidden="true"
+        <div
+          className={`pointer-events-none flex w-full flex-col ${alignClass}`}
+          style={{
+            padding: layout.hasFrame ? `${layout.padY}px ${layout.padX}px` : undefined,
+            minHeight:
+              text.minHeightPct && text.minHeightPct > 0 && stageSize.height > 0
+                ? `${((text.minHeightPct / 100) * stageSize.height).toFixed(2)}px`
+                : undefined,
+            justifyContent:
+              text.minHeightPct && text.minHeightPct > 0 ? 'center' : undefined,
+            boxSizing: 'border-box',
+            backgroundColor:
+              (text.bgOpacity ?? 0) > 0.01 ? layout.bgColorCss : undefined,
+            border:
+              layout.borderPx > 0
+                ? formatCssBorder(layout.borderPx, layout.borderStyle, layout.borderColorCss)
+                : undefined,
+            borderRadius: layout.hasFrame ? `${layout.radiusPx}px` : undefined,
+            ...(textShadowFilter ? { filter: textShadowFilter } : {}),
+          }}
+        >
+          {layout.hasKicker && (
+            <div
+              className="flex flex-col"
               style={{
-                width: `${layout.accentWidth}px`,
-                height: `${layout.accentHeight}px`,
-                backgroundColor: text.accentColor,
-              }}
-            />
-            <p
-              style={{
-                margin: 0,
-                marginTop: `${layout.accentGapPx * 0.5}px`,
-                fontFamily: layout.kickerFontFamilyCss,
-                fontSize: `${layout.kickerFontPx}px`,
-                lineHeight: `${layout.kickerLineHeightPx}px`,
-                letterSpacing: `${layout.kickerLetterSpacingPx}px`,
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                color: text.accentColor,
-                textShadow: '0 1px 6px rgba(8, 7, 6, 0.75)',
+                alignItems:
+                  layout.textAlign === 'center'
+                    ? 'center'
+                    : layout.textAlign === 'right'
+                      ? 'flex-end'
+                      : 'flex-start',
+                marginBottom: `${layout.accentGapPx}px`,
               }}
             >
-              {layout.kickerText}
+              <span
+                aria-hidden="true"
+                style={{
+                  width: `${layout.accentWidth}px`,
+                  height: `${layout.accentHeight}px`,
+                  backgroundColor: text.accentColor,
+                }}
+              />
+              <p
+                style={{
+                  margin: 0,
+                  marginTop: `${layout.accentGapPx * 0.5}px`,
+                  fontFamily: layout.kickerFontFamilyCss,
+                  fontSize: `${layout.kickerFontPx}px`,
+                  lineHeight: `${layout.kickerLineHeightPx}px`,
+                  letterSpacing: `${layout.kickerLetterSpacingPx}px`,
+                  fontWeight: 600,
+                  textTransform: 'uppercase',
+                  color: text.accentColor,
+                  ...(useLegacyTextShadow ? { textShadow: '0 1px 6px rgba(8, 7, 6, 0.75)' } : {}),
+                }}
+              >
+                {layout.kickerText}
+              </p>
+            </div>
+          )}
+          {layout.lines.map((line, index) => (
+            <p
+              key={`${index}-${line}`}
+              style={{
+                margin: 0,
+                fontFamily: layout.fontFamilyCss,
+                fontSize: `${layout.fontPx}px`,
+                lineHeight: `${layout.lineHeightPx}px`,
+                fontWeight: text.bold ? 800 : 600,
+                fontStyle: text.italic ? 'italic' : undefined,
+                textDecorationLine:
+                  text.underline && text.strikethrough
+                    ? 'underline line-through'
+                    : text.underline
+                      ? 'underline'
+                      : text.strikethrough
+                        ? 'line-through'
+                        : undefined,
+                color: text.textColor,
+                ...(useLegacyTextShadow ? { textShadow: '0 2px 14px rgba(8, 7, 6, 0.78)' } : {}),
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {line}
             </p>
-          </div>
-        )}
-        {layout.lines.map((line, index) => (
-          <p
-            key={`${index}-${line}`}
-            style={{
-              margin: 0,
-              fontFamily: layout.fontFamilyCss,
-              fontSize: `${layout.fontPx}px`,
-              lineHeight: `${layout.lineHeightPx}px`,
-              fontWeight: text.bold ? 800 : 600,
-              fontStyle: text.italic ? 'italic' : undefined,
-              textDecorationLine:
-                text.underline && text.strikethrough
-                  ? 'underline line-through'
-                  : text.underline
-                    ? 'underline'
-                    : text.strikethrough
-                      ? 'line-through'
-                      : undefined,
-              color: text.textColor,
-              textShadow: '0 2px 14px rgba(8, 7, 6, 0.78)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {line}
-          </p>
-        ))}
+          ))}
+        </div>
         {interactive && (
           <span
             aria-hidden="true"
@@ -2283,10 +2353,13 @@ export function StageViewport({
           transitionOut: shape.transitionOut,
         })
       : null;
+    const hasStagePx = stageSize.width > 0 && stageSize.height > 0;
     const shapeX = linked ? linked.xPct : (shapeKf?.xPct ?? shape.xPct) + objTr!.offsetXPct;
     const shapeY = linked ? linked.yPct : (shapeKf?.yPct ?? shape.yPct) + objTr!.offsetYPct;
     const shapeW = linked ? linked.widthPct : shape.widthPct;
     const shapeH = linked ? linked.heightPct : shape.heightPct;
+    const shapeBoxW = linked ? (hasStagePx ? linked.baseWidthPct : linked.widthPct) : shape.widthPct;
+    const shapeBoxH = linked ? (hasStagePx ? linked.baseHeightPct : linked.heightPct) : shape.heightPct;
     const shapeScale = linked
       ? linked.scale
       : Math.max(0, (shape.scale ?? 1) * (shapeKf?.scale ?? 1) * objTr!.scale);
@@ -2300,17 +2373,34 @@ export function StageViewport({
     const clipPathStr = clipInset
       ? `inset(${clipInset[0].toFixed(2)}% ${clipInset[1].toFixed(2)}% ${clipInset[2].toFixed(2)}% ${clipInset[3].toFixed(2)}%)`
       : undefined;
+    const shapeShadowFilter = formatCssDropShadow(shape.shadow, shadowScaleUnit);
+    const shapeTransformStr = hasStagePx
+      ? linked
+        ? `translate3d(${((shapeX / 100) * stageSize.width).toFixed(2)}px, ${((shapeY / 100) * stageSize.height).toFixed(2)}px, 0) translate3d(-50%, -50%, 0) rotate(${shapeRotation}deg) scale(${linked.scaleX.toFixed(5)}, ${linked.scaleY.toFixed(5)})`
+        : `translate3d(${((shapeX / 100) * stageSize.width).toFixed(2)}px, ${((shapeY / 100) * stageSize.height).toFixed(2)}px, 0) translate3d(-50%, -50%, 0) rotate(${shapeRotation}deg) scale(${shapeScale.toFixed(5)})`
+      : `translate3d(-50%, -50%, 0) rotate(${shapeRotation}deg) scale(${shapeScale})`;
     const fillOpacity = Math.max(0, Math.min(1, shape.fillOpacity ?? 1));
     const strokeOpacity = Math.max(0, Math.min(1, shape.strokeOpacity ?? 1));
     const strokeWidth = Math.max(0, shape.strokeWidth || 0);
+    const strokeStyle = normalizeObjectBorderStyle(shape.strokeStyle, 'solid');
+    const shapePadPx = Math.max(0, (shape.padding ?? 0) * borderScaleUnit);
+    const rectWpx = stageSize.width > 0 ? (shapeBoxW / 100) * stageSize.width : 120;
+    const rectHpx = stageSize.height > 0 ? (shapeBoxH / 100) * stageSize.height : 120;
+    const clampedPadX = Math.min(rectWpx * 0.35, shapePadPx);
+    const clampedPadY = Math.min(rectHpx * 0.35, shapePadPx);
+    const svgPadX = rectWpx > 0 ? Math.min(35, (clampedPadX / rectWpx) * 100) : 0;
+    const svgPadY = rectHpx > 0 ? Math.min(35, (clampedPadY / rectHpx) * 100) : 0;
     // Garis harus tetap terlihat meski ketebalannya 0.
     const lineWidth = shape.shape === 'line' ? Math.max(2, strokeWidth) : strokeWidth;
+    const svgDash = strokeStyle === 'double' ? undefined : getSvgStrokeDasharray(strokeStyle, lineWidth);
     const strokeProps =
       lineWidth > 0
         ? {
             stroke: shape.strokeColor || '#0F172A',
-            strokeWidth: lineWidth,
+            strokeWidth: strokeStyle === 'double' && lineWidth >= 2.5 ? Math.max(1, lineWidth * 0.34) : lineWidth,
             strokeOpacity,
+            ...(svgDash ? { strokeDasharray: svgDash } : {}),
+            ...(strokeStyle === 'dotted' ? { strokeLinecap: 'round' as const } : {}),
             vectorEffect: 'non-scaling-stroke' as const,
           }
         : { stroke: 'none' as const };
@@ -2351,68 +2441,110 @@ export function StageViewport({
         }}
         style={{
           display: inRange ? undefined : 'none',
-          left: useRaf ? undefined : `${shapeX}%`,
-          top: useRaf ? undefined : `${shapeY}%`,
-          width: `${shapeW}%`,
-          height: `${shapeH}%`,
+          left: hasStagePx || useRaf ? 0 : `${shapeX}%`,
+          top: hasStagePx || useRaf ? 0 : `${shapeY}%`,
+          width: `${shapeBoxW}%`,
+          height: `${shapeBoxH}%`,
           opacity: useRaf ? undefined : shapeOpacity,
           clipPath: useRaf ? undefined : clipPathStr,
-          transform: useRaf ? undefined : `translate(-50%, -50%) rotate(${shapeRotation}deg) scale(${shapeScale})`,
+          transform: useRaf ? undefined : shapeTransformStr,
         }}
         className={`group absolute touch-none ${
+          useRaf ? 'will-change-transform' : ''
+        } ${
           interactive && !subtitleFocus
             ? 'pointer-events-auto cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-indigo-300/50'
             : 'pointer-events-none'
         } ${isSelected ? 'ring-2 ring-indigo-400' : ''}`}
       >
         {shape.shape === 'rectangle' ? (
-          // Kotak memakai div + CSS border-radius agar keempat sudut membulat
-          // seragam (nilai px sama seperti yang diatur di inspector).
+          // Kotak memakai div + CSS border-radius & padding agar sudut membulat serta jarak dalam presisi.
           <div
             className="pointer-events-none absolute inset-0"
             style={{
               boxSizing: 'border-box',
-              backgroundColor: withAlpha(shape.fillColor, fillOpacity),
+              padding: shapePadPx > 0 ? `${clampedPadY.toFixed(2)}px ${clampedPadX.toFixed(2)}px` : undefined,
               border:
                 strokeWidth > 0
-                  ? `${strokeWidth}px solid ${withAlpha(shape.strokeColor, strokeOpacity)}`
+                  ? formatCssBorder(strokeWidth, strokeStyle, withAlpha(shape.strokeColor, strokeOpacity))
                   : undefined,
               borderRadius: `${Math.max(0, shape.borderRadius || 0)}px`,
+              ...(shapeShadowFilter ? { filter: shapeShadowFilter } : {}),
             }}
-          />
+          >
+            <div
+              className="h-full w-full"
+              style={{
+                backgroundColor: withAlpha(shape.fillColor, fillOpacity),
+                borderRadius: `${Math.max(0, (shape.borderRadius || 0) - Math.min(clampedPadX, clampedPadY))}px`,
+              }}
+            />
+          </div>
         ) : (
           <svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
             className="pointer-events-none block h-full w-full overflow-visible"
+            style={shapeShadowFilter ? { filter: shapeShadowFilter } : undefined}
           >
             {shape.shape === 'ellipse' ? (
-              <ellipse
-                cx={50}
-                cy={50}
-                rx={50}
-                ry={50}
-                fill={shape.fillColor}
-                fillOpacity={fillOpacity}
-                {...strokeProps}
-              />
+              <>
+                {fillOpacity > 0.001 && (
+                  <ellipse
+                    cx={50}
+                    cy={50}
+                    rx={Math.max(1, 50 - svgPadX)}
+                    ry={Math.max(1, 50 - svgPadY)}
+                    fill={shape.fillColor}
+                    fillOpacity={fillOpacity}
+                  />
+                )}
+                {lineWidth > 0 && strokeOpacity > 0.001 && (
+                  <ellipse cx={50} cy={50} rx={50} ry={50} fill="none" {...strokeProps} />
+                )}
+                {strokeStyle === 'double' && lineWidth >= 2.5 && strokeOpacity > 0.001 && (
+                  <ellipse cx={50} cy={50} rx={45} ry={45} fill="none" {...strokeProps} />
+                )}
+              </>
             ) : shape.shape === 'triangle' ? (
-              <polygon
-                points="50,1 99,99 1,99"
-                fill={shape.fillColor}
-                fillOpacity={fillOpacity}
-                strokeLinejoin="round"
-                {...strokeProps}
-              />
+              <>
+                {fillOpacity > 0.001 && (
+                  <polygon
+                    points={`${50},${1 + svgPadY * 0.9} ${99 - svgPadX * 0.9},${99 - svgPadY * 0.9} ${1 + svgPadX * 0.9},${99 - svgPadY * 0.9}`}
+                    fill={shape.fillColor}
+                    fillOpacity={fillOpacity}
+                  />
+                )}
+                {lineWidth > 0 && strokeOpacity > 0.001 && (
+                  <polygon
+                    points="50,1 99,99 1,99"
+                    fill="none"
+                    strokeLinejoin="round"
+                    {...strokeProps}
+                  />
+                )}
+                {strokeStyle === 'double' && lineWidth >= 2.5 && strokeOpacity > 0.001 && (
+                  <polygon
+                    points="50,7 94,95 6,95"
+                    fill="none"
+                    strokeLinejoin="round"
+                    {...strokeProps}
+                  />
+                )}
+              </>
+            ) : strokeStyle === 'double' && lineWidth >= 2.5 ? (
+              <>
+                <line x1={0} y1={46} x2={100} y2={46} {...strokeProps} />
+                <line x1={0} y1={54} x2={100} y2={54} {...strokeProps} />
+              </>
             ) : (
               <line
                 x1={0}
                 y1={50}
                 x2={100}
                 y2={50}
-                strokeLinecap="round"
+                strokeLinecap={strokeStyle === 'dotted' ? 'round' : 'round'}
                 {...strokeProps}
-                strokeWidth={lineWidth || 4}
               />
             )}
           </svg>
@@ -2607,11 +2739,23 @@ export function StageViewport({
           const isFloatingObject =
             layer.layerRole === 'object' ||
             (layer.layerRole === undefined && layer.fitMode === 'contain');
-          const objectShadowFilter = isFloatingObject
-            ? 'drop-shadow(0 16px 32px rgba(2, 6, 23, 0.62)) drop-shadow(0 3px 10px rgba(0, 0, 0, 0.45))'
-            : undefined;
-          const mediaStyle: CSSProperties =
-            layer.fitMode === 'cover'
+          const objectShadowFilter = formatCssDropShadow(layer.shadow, shadowScaleUnit, {
+            isFloatingLayer: isFloatingObject,
+          });
+          const layerBorder = resolveObjectBorder(layer, borderScaleUnit);
+          const layerFrameBorder = formatCssBorder(
+            layerBorder.widthPx,
+            layerBorder.style,
+            layerBorder.colorCss
+          );
+          const mediaStyle: CSSProperties = layerBorder.hasFrameEffect
+            ? {
+                width: '100%',
+                height: '100%',
+                objectFit: layer.fitMode === 'cover' ? 'cover' : 'fill',
+                imageRendering: 'auto',
+              }
+            : layer.fitMode === 'cover'
               ? {
                   position: 'absolute',
                   left: '50%',
@@ -2620,7 +2764,7 @@ export function StageViewport({
                   height: `${mediaBoxH}%`,
                   maxWidth: 'none',
                   maxHeight: 'none',
-                  transform: `translate(-50%, -50%) scale(${coverScale.toFixed(5)})`,
+                  transform: `translate3d(-50%, -50%, 0) scale(${coverScale.toFixed(5)})`,
                   transformOrigin: 'center',
                   imageRendering: 'auto',
                   ...(objectShadowFilter ? { filter: objectShadowFilter } : {}),
@@ -2631,6 +2775,55 @@ export function StageViewport({
                   imageRendering: 'auto',
                   ...(objectShadowFilter ? { filter: objectShadowFilter } : {}),
                 };
+
+          const renderMediaNode = () =>
+            resolveLayerMediaType(layer) === 'video' ? (
+              <video
+                src={layer.imageSrc}
+                muted
+                autoPlay
+                loop
+                playsInline
+                preload="auto"
+                draggable={false}
+                onLoadedMetadata={(e) => {
+                  e.currentTarget.playbackRate = Math.max(
+                    0.25,
+                    Math.min(4, playbackRate || 1)
+                  );
+                  const v = e.currentTarget;
+                  if (v.videoWidth && v.videoHeight) {
+                    setMediaAspectById((prev) => ({
+                      ...prev,
+                      [layer.id]: v.videoWidth / v.videoHeight,
+                    }));
+                  }
+                }}
+                className="block cursor-move object-contain"
+                style={mediaStyle}
+              />
+            ) : (
+              <img
+                src={layer.imageSrc}
+                alt={layer.name}
+                draggable={false}
+                referrerPolicy="no-referrer"
+                loading="eager"
+                decoding="sync"
+                fetchPriority="high"
+                className="block cursor-move object-contain"
+                style={mediaStyle}
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth && img.naturalHeight) {
+                    setMediaAspectById((prev) => ({
+                      ...prev,
+                      [layer.id]: img.naturalWidth / img.naturalHeight,
+                    }));
+                  }
+                }}
+              />
+            );
 
           return (
             <div
@@ -2700,54 +2893,28 @@ export function StageViewport({
                   : ''
               }`}
             >
-              {resolveLayerMediaType(layer) === 'video' ? (
-                <video
-                  src={layer.imageSrc}
-                  muted
-                  autoPlay
-                  loop
-                  playsInline
-                  preload="auto"
-                  draggable={false}
-                  onLoadedMetadata={(e) => {
-                    e.currentTarget.playbackRate = Math.max(
-                      0.25,
-                      Math.min(4, playbackRate || 1)
-                    );
-                    const v = e.currentTarget;
-                    if (v.videoWidth && v.videoHeight) {
-                      setMediaAspectById((prev) => ({
-                        ...prev,
-                        [layer.id]: v.videoWidth / v.videoHeight,
-                      }));
-                    }
+              {layerBorder.hasFrameEffect ? (
+                <div
+                  className="pointer-events-auto cursor-move overflow-hidden"
+                  style={{
+                    position: 'absolute',
+                    left: layer.fitMode === 'contain' && mediaAspect ? `${(100 - containW) / 2}%` : 0,
+                    top: layer.fitMode === 'contain' && mediaAspect ? `${(100 - containH) / 2}%` : 0,
+                    width: layer.fitMode === 'contain' && mediaAspect ? `${containW}%` : '100%',
+                    height: layer.fitMode === 'contain' && mediaAspect ? `${containH}%` : '100%',
+                    boxSizing: 'border-box',
+                    padding: layerBorder.paddingPx > 0 ? `${layerBorder.paddingPx}px` : undefined,
+                    backgroundColor:
+                      layerBorder.paddingBgOpacity > 0.01 ? layerBorder.paddingBgCss : undefined,
+                    border: layerFrameBorder,
+                    borderRadius: layerBorder.radiusPx > 0 ? `${layerBorder.radiusPx}px` : undefined,
+                    ...(objectShadowFilter ? { filter: objectShadowFilter } : {}),
                   }}
-                  // Media ikut menerima pointer agar area geser mengikuti
-                  // ukuran objek, termasuk bagian di luar kotak layer.
-                  className="block cursor-move object-contain"
-                  style={mediaStyle}
-                />
+                >
+                  {renderMediaNode()}
+                </div>
               ) : (
-                <img
-                  src={layer.imageSrc}
-                  alt={layer.name}
-                  draggable={false}
-                  referrerPolicy="no-referrer"
-                  loading="eager"
-                  decoding="sync"
-                  fetchPriority="high"
-                  className="block cursor-move object-contain"
-                  style={mediaStyle}
-                  onLoad={(e) => {
-                    const img = e.currentTarget;
-                    if (img.naturalWidth && img.naturalHeight) {
-                      setMediaAspectById((prev) => ({
-                        ...prev,
-                        [layer.id]: img.naturalWidth / img.naturalHeight,
-                      }));
-                    }
-                  }}
-                />
+                renderMediaNode()
               )}
               {isSelected && layer.fitMode === 'contain' && mediaAspect && (
                 <div
@@ -2821,9 +2988,12 @@ export function StageViewport({
       >
         {/* Semua isi kanvas dipotong di bingkai; handle seleksi dirender di
             luarnya agar tetap mengikuti tepi objek walau objek keluar frame. */}
-        <div className="absolute inset-0 overflow-hidden">
-          {/* Outgoing scene during the transition into this scene */}
-          {transitionActive && previousScene && (
+        <div
+          className="absolute inset-0 overflow-hidden"
+          style={transitionActive && transitionFrame.pageTurn ? { perspective: '1400px' } : undefined}
+        >
+          {/* Outgoing scene for standard transitions (drawn underneath incoming scene) */}
+          {transitionActive && previousScene && !transitionFrame.pageTurn && (
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 will-change-transform"
@@ -2857,7 +3027,7 @@ export function StageViewport({
           >
             <div
               ref={sceneCameraWrapRef}
-              className="absolute inset-0"
+              className="absolute inset-0 will-change-transform"
               style={{
                 filter: colorGradingFilter(scene),
                 transform: cameraTransform(scene, localTimeSec),
@@ -2877,6 +3047,65 @@ export function StageViewport({
             {/* Judul & subtitle — di luar transformasi kamera, dapat digeser terpisah */}
             {renderTextOverlays(scene, localTimeSec, true, 1)}
           </div>
+
+          {/* Book page-turn: spine/cast shadow + turning outgoing page flipping left on top */}
+          {transitionActive && previousScene && transitionFrame.pageTurn && (
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0"
+                style={{
+                  width: '3.6%',
+                  background: `linear-gradient(to right, rgba(2, 6, 23, ${transitionFrame.pageTurn.spineShadowOpacity.toFixed(3)}), transparent)`,
+                }}
+              />
+              {transitionFrame.pageTurn.castShadowOpacity > 0.01 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0"
+                  style={{
+                    left: `${transitionFrame.pageTurn.seamPct.toFixed(2)}%`,
+                    width: '24%',
+                    background: `linear-gradient(to right, rgba(2, 6, 23, ${transitionFrame.pageTurn.castShadowOpacity.toFixed(3)}), rgba(2, 6, 23, ${(transitionFrame.pageTurn.castShadowOpacity * 0.35).toFixed(3)}) 50%, transparent)`,
+                  }}
+                />
+              )}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 will-change-transform"
+                style={{
+                  opacity: transitionFrame.outgoing.opacity,
+                  transformOrigin: '0% 50%',
+                  transform: `rotateY(-${transitionFrame.pageTurn.flipDeg.toFixed(2)}deg) scaleY(${transitionFrame.pageTurn.liftScaleY.toFixed(4)})`,
+                  backfaceVisibility: 'hidden',
+                }}
+              >
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    filter: colorGradingFilter(previousScene),
+                    transform: cameraTransform(previousScene, previousSceneLocalTimeSec),
+                  }}
+                >
+                  {renderSceneContent(previousScene, previousSceneLocalTimeSec, false, 'background')}
+                </div>
+                <div className="pointer-events-none absolute inset-0">
+                  {renderSceneContent(previousScene, previousSceneLocalTimeSec, false, 'object')}
+                </div>
+                {renderShapes(previousScene, previousSceneLocalTimeSec, false, 1)}
+                {renderTextOverlays(previousScene, previousSceneLocalTimeSec, false, 1)}
+                {transitionFrame.pageTurn.pageHighlightOpacity > 0.005 && (
+                  <div
+                    className="pointer-events-none absolute inset-y-0 right-0"
+                    style={{
+                      width: `${(transitionFrame.pageTurn.curlWidthPct * 1.4).toFixed(2)}%`,
+                      background: `linear-gradient(to right, transparent, rgba(255, 255, 255, ${transitionFrame.pageTurn.pageHighlightOpacity.toFixed(3)}) 65%, rgba(15, 23, 42, 0.28))`,
+                    }}
+                  />
+                )}
+              </div>
+            </>
+          )}
 
           {/* Veil gelap untuk transisi fade-black */}
           {transitionActive && transitionFrame.veilOpacity > 0.001 && (

@@ -1,4 +1,5 @@
-import type { SubtitleConfig } from './comicTypes';
+import type { ObjectBorderStyle, SubtitleConfig } from './comicTypes';
+import { drawCanvasObjectBorder, normalizeObjectBorderStyle } from './objectBorder.ts';
 
 /**
  * Every subtitle metric is derived from the stage's short edge so the DOM
@@ -52,6 +53,7 @@ export interface SubtitleLayout {
   padX: number;
   padY: number;
   borderPx: number;
+  borderStyle: ObjectBorderStyle;
   radiusPx: number;
   borderColorCss: string;
   bgStyle: SubtitleBgStyle;
@@ -673,10 +675,15 @@ export function layoutSubtitle(
   const tagLineHeightPx = round(tagFontPx * 1.5, 2);
   const tagGapPx = round(fontPx * 0.36, 2);
   const tagLetterSpacingPx = round(tagFontPx * 0.14, 2);
-  const padX = round(fontPx * 1.14, 2);
-  const padY = round(fontPx * 0.81, 2);
+  const explicitPad =
+    typeof sub.padding === 'number' && Number.isFinite(sub.padding) && sub.padding >= 0
+      ? round(unit * Math.min(160, sub.padding), 2)
+      : null;
+  const padX = explicitPad !== null ? explicitPad : round(fontPx * 1.14, 2);
+  const padY = explicitPad !== null ? round(explicitPad * 0.72, 2) : round(fontPx * 0.81, 2);
   const borderEnabled = sub.borderEnabled ?? ((sub.borderWidth ?? 0) > 0);
   const borderPx = borderEnabled ? Math.max(0, round(unit * (sub.borderWidth ?? 7.4), 2)) : 0;
+  const borderStyle = normalizeObjectBorderStyle(sub.borderStyle, 'solid');
   const radiusPx = Math.max(0, round(unit * (sub.borderRadius ?? 7.4), 2));
   const borderColorCss = hexToRgba(sub.borderColor || '#F1F5F9', sub.borderOpacity ?? 0.16);
 
@@ -794,6 +801,7 @@ export function layoutSubtitle(
     padX,
     padY,
     borderPx,
+    borderStyle,
     radiusPx,
     borderColorCss,
     bgStyle,
@@ -921,18 +929,11 @@ export function drawSubtitleCanvas(
         ctx.fill();
       }
       if (layout.borderPx > 0) {
-        ctx.strokeStyle = layout.borderColorCss;
-        ctx.lineWidth = layout.borderPx;
-        const inset = layout.borderPx / 2;
-        roundedRectPath(
-          ctx,
-          rx + inset,
-          ry + inset,
-          Math.max(0, rw - layout.borderPx),
-          Math.max(0, rh - layout.borderPx),
-          Math.max(0, r - inset)
-        );
-        ctx.stroke();
+        drawCanvasObjectBorder(ctx, rx, ry, rw, rh, r, {
+          colorCss: layout.borderColorCss,
+          widthPx: layout.borderPx,
+          style: layout.borderStyle,
+        });
       }
     };
 

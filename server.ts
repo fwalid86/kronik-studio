@@ -33,10 +33,13 @@ import {
 } from './server/ttsCache.ts';
 import {
   generateComicImage,
+  generateQuickScriptFromTopic,
   generateSocialCaptionForProject,
   generateStoryboardFromTopic,
+  planShotsAndInsertsFromCues,
   refineVisualPromptWithContext,
   runStudioAssistant,
+  type CuePlanningSceneInput,
 } from './server/aiProviders.ts';
 import type { SocialPlatform } from './src/shared/socialCaption.ts';
 import {
@@ -53,6 +56,7 @@ import {
 } from './server/newsProviders.ts';
 import { buildNewsTrendRadar } from './src/shared/newsAnalytics.ts';
 import type {
+  AspectRatioMode,
   FreeImageProviderId,
   NarrationStyleId,
   NewsArticleItem,
@@ -909,6 +913,272 @@ app.post('/api/ai/refine-visual-prompt', async (req, res) => {
   }
 });
 
+async function resolveStoryboardNewsContext(params: {
+  topic: string;
+  newsArticles?: NewsStoryboardSource[];
+  newsAutoResearch?: boolean;
+  newsDateFrom?: string;
+  newsDateTo?: string;
+  newsMode?: NewsKronikMode;
+}): Promise<{
+  normalizedNewsMode: NewsKronikMode;
+  resolvedNewsSources: NewsStoryboardSource[];
+  computedNewsRadar?: NewsTrendRadar;
+}> {
+  const normalizedNewsMode: NewsKronikMode =
+    params.newsMode === 'chronology' ||
+    params.newsMode === 'multi-perspective' ||
+    params.newsMode === 'daily-digest'
+      ? params.newsMode
+      : 'auto';
+
+  let resolvedNewsSources: NewsStoryboardSource[] = Array.isArray(params.newsArticles)
+    ? params.newsArticles.slice(0, 6)
+    : [];
+  let computedNewsRadar: NewsTrendRadar | undefined;
+
+  if (resolvedNewsSources.length > 0) {
+    const enriched = await Promise.all(
+      resolvedNewsSources.map(async (src) => {
+        if (src.content && src.content.trim().length >= 350 && (src.images?.length || 0) >= 2) {
+          return src;
+        }
+        try {
+          const full = await extractFullNewsArticle(src.url);
+          return {
+            ...src,
+            title: full.title || src.title,
+            author: full.author || src.author,
+            publishedAt: full.publishedAt || src.publishedAt,
+            sourceLabel: full.sourceLabel || src.sourceLabel,
+            content:
+              full.content && full.content.length > (src.content?.length || 0)
+                ? full.content
+                : src.content,
+            images: Array.from(new Set([...(src.images || []), ...(full.images || [])])),
+          };
+        } catch {
+          return src;
+        }
+      })
+    );
+    resolvedNewsSources = enriched;
+    const syntheticItems: NewsArticleItem[] = resolvedNewsSources.map((s, idx) => ({
+      id: `src-${idx}-${s.url}`,
+      title: s.title,
+      summary: s.content.slice(0, 260),
+      url: s.url,
+      imageUrl: s.images?.[0] || null,
+      images: s.images || [],
+      source: 'kompas',
+      sourceLabel: s.sourceLabel,
+      region: 'id',
+      language: 'id',
+      publishedAt: s.publishedAt || null,
+      author: s.author || null,
+    }));
+    computedNewsRadar = buildNewsTrendRadar(syntheticItems).radar;
+  } else if (params.newsAutoResearch) {
+    try {
+      const found = await searchNewsArticles({
+        query: params.topic.trim().slice(0, 120),
+        region: 'all',
+        dateFrom: params.newsDateFrom,
+        dateTo: params.newsDateTo,
+        limit: 24,
+        enrichImages: false,
+        sortOrder: normalizedNewsMode === 'chronology' ? 'oldest' : 'latest',
+      });
+
+      if (found.length > 0) {
+        computedNewsRadar = buildNewsTrendRadar(found).radar;
+      }
+
+      let topCandidates = found.slice(0, 6);
+      if (normalizedNewsMode === 'multi-perspective' && found.length > 1) {
+        const picked: typeof found = [];
+        const seenSources = new Set<string>();
+        for (const art of found) {
+          const key = art.sourceLabel || art.source;
+          if (!seenSources.has(key)) {
+            seenSources.add(key);
+            picked.push(art);
+            if (picked.length >= 6) break;
+          }
+        }
+        for (const art of found) {
+          if (picked.length >= 6) break;
+          if (!picked.some((p) => p.url === art.url)) picked.push(art);
+        }
+        topCandidates = picked;
+      } else if (normalizedNewsMode === 'chronology' && found.length > 6) {
+        const step = (found.length - 1) / 5;
+        const sampled: typeof found = [];
+        const usedIdx = new Set<number>();
+        for (let i = 0; i < 6; i += 1) {
+          const idx = Math.min(found.length - 1, Math.round(i * step));
+          if (!usedIdx.has(idx)) {
+            usedIdx.add(idx);
+            sampled.push(found[idx]);
+          }
+        }
+        topCandidates = sampled;
+      }
+
+      const fetched = await Promise.all(
+        topCandidates.map(async (item): Promise<NewsStoryboardSource> => {
+          try {
+            const full = await extractFullNewsArticle(item.url);
+            return {
+              title: full.title || item.title,
+              sourceLabel: item.sourceLabel || full.sourceLabel,
+              publishedAt: item.publishedAt || full.publishedAt,
+              author: full.author || item.author,
+              url: item.url,
+              content: full.content || item.summary || item.title,
+              images: Array.from(new Set([...(item.images || []), ...(full.images || [])])),
+            };
+          } catch {
+            return {
+              title: item.title,
+              sourceLabel: item.sourceLabel,
+              publishedAt: item.publishedAt,
+              author: item.author,
+              url: item.url,
+              content: item.summary || item.title,
+              images: item.images || (item.imageUrl ? [item.imageUrl] : []),
+            };
+          }
+        })
+      );
+      resolvedNewsSources = fetched.filter((s) => s.content.length > 20);
+    } catch {
+      // Fallback halus jika jaringan berita gagal
+    }
+  }
+
+  if (normalizedNewsMode === 'chronology' && resolvedNewsSources.length > 1) {
+    resolvedNewsSources = [...resolvedNewsSources].sort((a, b) => {
+      const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
+      const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
+      return (Number.isFinite(ta) ? ta : Number.MAX_SAFE_INTEGER) - (Number.isFinite(tb) ? tb : Number.MAX_SAFE_INTEGER);
+    });
+  }
+
+  return { normalizedNewsMode, resolvedNewsSources, computedNewsRadar };
+}
+
+// Tahap 01 Buat Cepat: Menulis cerita & narasi saja (shot & sisipan dibuat setelah VO & subtitle terbentuk)
+app.post('/api/ai/quick-script', async (req, res) => {
+  try {
+    const {
+      topic,
+      sceneCount,
+      style,
+      narrationStyle,
+      aspectRatio,
+      visualMode,
+      ttsVoice,
+      ttsProvider,
+      newsArticles,
+      newsAutoResearch,
+      newsDateFrom,
+      newsDateTo,
+      newsMode,
+    } = req.body as {
+      topic: string;
+      sceneCount?: number;
+      style?: string;
+      narrationStyle?: NarrationStyleId;
+      aspectRatio?: '9:16' | '16:9';
+      visualMode?: VisualSourceMode;
+      ttsVoice?: string;
+      ttsProvider?: TtsProviderId;
+      newsArticles?: NewsStoryboardSource[];
+      newsAutoResearch?: boolean;
+      newsDateFrom?: string;
+      newsDateTo?: string;
+      newsMode?: NewsKronikMode;
+    };
+    if (!topic || !topic.trim()) {
+      res.status(400).json({ error: 'Topik cerita tidak boleh kosong.' });
+      return;
+    }
+
+    const promptDirectives = interpretQuickPromptDirectives(topic);
+    const effectiveRatio: '9:16' | '16:9' =
+      (promptDirectives.aspectRatio ?? aspectRatio) === '16:9' ? '16:9' : '9:16';
+    const effectiveSceneCount = promptDirectives.sceneCount ?? sceneCount ?? 4;
+    const effectiveStyle =
+      (typeof style === 'string' && style.trim() ? style.trim() : undefined) ??
+      promptDirectives.style;
+    const effectiveNarrationStyle = promptDirectives.narrationStyle ?? narrationStyle;
+    const effectiveVisualMode: VisualSourceMode | undefined =
+      visualMode && visualMode !== 'auto' ? visualMode : promptDirectives.visualMode;
+    const effectiveNewsAutoResearch =
+      effectiveVisualMode === 'ai-only' ? false : Boolean(newsAutoResearch);
+
+    const { normalizedNewsMode, resolvedNewsSources, computedNewsRadar } =
+      await resolveStoryboardNewsContext({
+        topic,
+        newsArticles,
+        newsAutoResearch: effectiveNewsAutoResearch,
+        newsDateFrom,
+        newsDateTo,
+        newsMode,
+      });
+
+    const result = await generateQuickScriptFromTopic({
+      topic: topic.trim(),
+      sceneCount: effectiveSceneCount,
+      style: effectiveStyle,
+      narrationStyle: effectiveNarrationStyle,
+      aspectRatio: effectiveRatio,
+      visualMode: effectiveVisualMode,
+      ttsVoice: promptDirectives.ttsVoice ?? ttsVoice,
+      ttsProvider: promptDirectives.ttsProvider ?? ttsProvider,
+      newsSources: effectiveVisualMode === 'ai-only' ? [] : resolvedNewsSources,
+      newsMode: normalizedNewsMode,
+    });
+    res.json({
+      ...result,
+      sourceNewsArticles: resolvedNewsSources,
+      newsTrendRadar: computedNewsRadar,
+    });
+  } catch (err) {
+    const formatted = formatGeminiRouteError(err, 'Gagal menulis naskah cerita AI.');
+    res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
+  }
+});
+
+// Tahap 04 Buat Cepat: AI menentukan titik pergantian shot & objek sisipan mengikuti pecahan subtitle bernomor
+app.post('/api/ai/plan-shots-from-cues', async (req, res) => {
+  try {
+    const { topic, style, aspectRatio, visualMode, scenes } = req.body as {
+      topic: string;
+      style?: string;
+      aspectRatio?: AspectRatioMode;
+      visualMode?: VisualSourceMode;
+      scenes: CuePlanningSceneInput[];
+    };
+    if (!Array.isArray(scenes) || scenes.length === 0) {
+      res.status(400).json({ error: 'Daftar adegan & pecahan subtitle tidak boleh kosong.' });
+      return;
+    }
+    const result = await planShotsAndInsertsFromCues({
+      topic: String(topic || '').trim(),
+      style,
+      aspectRatio,
+      visualMode,
+      scenes,
+    });
+    res.json(result);
+  } catch (err) {
+    const formatted = formatGeminiRouteError(err, 'Gagal merancang shot dan sisipan berbasis subtitle.');
+    res.status(formatted.status).json({ error: formatted.error, detail: formatted.detail });
+  }
+});
+
 // Generate multi-scene storyboard script using Gemini (opsional: riset berita & artikel lengkap)
 app.post('/api/ai/generate-storyboard', async (req, res) => {
   try {
@@ -961,146 +1231,15 @@ app.post('/api/ai/generate-storyboard', async (req, res) => {
     const effectiveNewsAutoResearch =
       effectiveVisualMode === 'ai-only' ? false : Boolean(newsAutoResearch);
 
-    const normalizedNewsMode: NewsKronikMode =
-      newsMode === 'chronology' ||
-      newsMode === 'multi-perspective' ||
-      newsMode === 'daily-digest'
-        ? newsMode
-        : 'auto';
-
-    let resolvedNewsSources: NewsStoryboardSource[] = Array.isArray(newsArticles)
-      ? newsArticles.slice(0, 6)
-      : [];
-    let computedNewsRadar: NewsTrendRadar | undefined;
-
-    // Jika ada artikel terpilih yang isinya masih ringkasan pendek, tarik isi lengkapnya di server
-    if (resolvedNewsSources.length > 0) {
-      const enriched = await Promise.all(
-        resolvedNewsSources.map(async (src) => {
-          if (src.content && src.content.trim().length >= 350 && (src.images?.length || 0) >= 2) {
-            return src;
-          }
-          try {
-            const full = await extractFullNewsArticle(src.url);
-            return {
-              ...src,
-              title: full.title || src.title,
-              author: full.author || src.author,
-              publishedAt: full.publishedAt || src.publishedAt,
-              sourceLabel: full.sourceLabel || src.sourceLabel,
-              content: (full.content && full.content.length > (src.content?.length || 0))
-                ? full.content
-                : src.content,
-              images: Array.from(new Set([...(src.images || []), ...(full.images || [])])),
-            };
-          } catch {
-            return src;
-          }
-        })
-      );
-      resolvedNewsSources = enriched;
-      const syntheticItems: NewsArticleItem[] = resolvedNewsSources.map((s, idx) => ({
-        id: `src-${idx}-${s.url}`,
-        title: s.title,
-        summary: s.content.slice(0, 260),
-        url: s.url,
-        imageUrl: s.images?.[0] || null,
-        images: s.images || [],
-        source: 'kompas',
-        sourceLabel: s.sourceLabel,
-        region: 'id',
-        language: 'id',
-        publishedAt: s.publishedAt || null,
-        author: s.author || null,
-      }));
-      computedNewsRadar = buildNewsTrendRadar(syntheticItems).radar;
-    } else if (effectiveNewsAutoResearch) {
-      // Riset berita otomatis sesuai topik, rentang tanggal & mode kronik sebelum menulis naskah
-      try {
-        const found = await searchNewsArticles({
-          query: topic.trim().slice(0, 120),
-          region: 'all',
-          dateFrom: newsDateFrom,
-          dateTo: newsDateTo,
-          limit: 24,
-          enrichImages: false,
-          sortOrder: normalizedNewsMode === 'chronology' ? 'oldest' : 'latest',
-        });
-
-        if (found.length > 0) {
-          computedNewsRadar = buildNewsTrendRadar(found).radar;
-        }
-
-        let topCandidates = found.slice(0, 6);
-        if (normalizedNewsMode === 'multi-perspective' && found.length > 1) {
-          const picked: typeof found = [];
-          const seenSources = new Set<string>();
-          for (const art of found) {
-            const key = art.sourceLabel || art.source;
-            if (!seenSources.has(key)) {
-              seenSources.add(key);
-              picked.push(art);
-              if (picked.length >= 6) break;
-            }
-          }
-          for (const art of found) {
-            if (picked.length >= 6) break;
-            if (!picked.some((p) => p.url === art.url)) picked.push(art);
-          }
-          topCandidates = picked;
-        } else if (normalizedNewsMode === 'chronology' && found.length > 6) {
-          const step = (found.length - 1) / 5;
-          const sampled: typeof found = [];
-          const usedIdx = new Set<number>();
-          for (let i = 0; i < 6; i += 1) {
-            const idx = Math.min(found.length - 1, Math.round(i * step));
-            if (!usedIdx.has(idx)) {
-              usedIdx.add(idx);
-              sampled.push(found[idx]);
-            }
-          }
-          topCandidates = sampled;
-        }
-
-        const fetched = await Promise.all(
-          topCandidates.map(async (item): Promise<NewsStoryboardSource> => {
-            try {
-              const full = await extractFullNewsArticle(item.url);
-              return {
-                title: full.title || item.title,
-                sourceLabel: item.sourceLabel || full.sourceLabel,
-                publishedAt: item.publishedAt || full.publishedAt,
-                author: full.author || item.author,
-                url: item.url,
-                content: full.content || item.summary || item.title,
-                images: Array.from(new Set([...(item.images || []), ...(full.images || [])])),
-              };
-            } catch {
-              return {
-                title: item.title,
-                sourceLabel: item.sourceLabel,
-                publishedAt: item.publishedAt,
-                author: item.author,
-                url: item.url,
-                content: item.summary || item.title,
-                images: item.images || (item.imageUrl ? [item.imageUrl] : []),
-              };
-            }
-          })
-        );
-        resolvedNewsSources = fetched.filter((s) => s.content.length > 20);
-      } catch {
-        // Fallback halus ke penulisan naskah standar jika jaringan berita gagal
-      }
-    }
-
-    if (normalizedNewsMode === 'chronology' && resolvedNewsSources.length > 1) {
-      resolvedNewsSources = [...resolvedNewsSources].sort((a, b) => {
-        const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
-        const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : Number.MAX_SAFE_INTEGER;
-        return (Number.isFinite(ta) ? ta : Number.MAX_SAFE_INTEGER) - (Number.isFinite(tb) ? tb : Number.MAX_SAFE_INTEGER);
+    const { normalizedNewsMode, resolvedNewsSources, computedNewsRadar } =
+      await resolveStoryboardNewsContext({
+        topic,
+        newsArticles,
+        newsAutoResearch: effectiveNewsAutoResearch,
+        newsDateFrom,
+        newsDateTo,
+        newsMode,
       });
-    }
 
     const result = await generateStoryboardFromTopic({
       topic: topic.trim(),

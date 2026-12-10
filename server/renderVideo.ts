@@ -36,6 +36,21 @@ import {
   isCameraIsolatedFloatingObject,
   resolveLinkedShapeFrame,
 } from '../src/shared/sceneLayoutSolver.ts';
+import {
+  applyCanvasShadow,
+  clearCanvasShadow,
+  computeShadowPadPx,
+  getShadowScaleUnit,
+  serializeObjectShadowKey,
+} from '../src/shared/objectShadow.ts';
+import {
+  applyCanvasBorderDash,
+  drawCanvasObjectBorder,
+  getBorderScaleUnit,
+  normalizeObjectBorderStyle,
+  resolveObjectBorder,
+  serializeObjectBorderKey,
+} from '../src/shared/objectBorder.ts';
 import { RENDERS_DIR, resolveLocalAssetPath } from './storage.ts';
 
 export type VideoFormat = 'mp4' | 'webm';
@@ -694,9 +709,7 @@ async function executeRenderJob(
     // 4. Pre-bake permukaan layer offscreen (downscale 1x + color grading + drop shadow) & vignette cache
     const shortEdge = Math.min(width, height);
     const canvasRatio = width / height;
-    const shadowBlur = Math.max(8, Math.round(height * 0.022));
-    const shadowOffsetY = Math.max(3, Math.round(height * 0.009));
-    const floatingPad = Math.ceil(shadowBlur * 2 + shadowOffsetY + 4);
+    const shadowUnit = getShadowScaleUnit(width, height);
 
     const bakedSurfaceCache = new Map<string, BakedLayerSurface>();
     const vignetteCache = new Map<string, Canvas>();
@@ -758,8 +771,16 @@ async function executeRenderJob(
       // Skala offscreen hingga ~1.3x agar tetap tajam saat zoom, tapi tidak lebih besar dari gambar asli
       const desiredMult = img.width > baseW * 1.35 ? 1.25 : 1.0;
       const scaleMult = Math.min(desiredMult, Math.max(1, img.width / Math.max(1, baseW)));
-      const pad = isFloatingObject ? floatingPad : 0;
-      const key = `${layer.imageSrc}|${layer.fitMode}|${Math.round(baseW)}x${Math.round(baseH)}|${scaleMult.toFixed(2)}|${filterStr || 'none'}|${pad}`;
+      const pad = computeShadowPadPx(layer.shadow, shadowUnit, {
+        isFloatingLayer: isFloatingObject,
+      });
+      const shadowKey = serializeObjectShadowKey(layer.shadow, {
+        isFloatingLayer: isFloatingObject,
+      });
+      const borderUnit = getBorderScaleUnit(width, height);
+      const border = resolveObjectBorder(layer, borderUnit);
+      const borderKey = serializeObjectBorderKey(layer);
+      const key = `${layer.imageSrc}|${layer.fitMode}|${Math.round(baseW)}x${Math.round(baseH)}|${scaleMult.toFixed(2)}|${filterStr || 'none'}|${pad}|${shadowKey}|${borderKey}`;
 
       const cached = bakedSurfaceCache.get(key);
       if (cached) return cached;
@@ -770,18 +791,49 @@ async function executeRenderJob(
       const sctx = surf.getContext('2d');
       sctx.save();
       sctx.scale(scaleMult, scaleMult);
-      if (filterStr) {
-        sctx.filter = filterStr;
+
+      if (border.hasFrameEffect) {
+        const compSurf = createCanvas(Math.max(2, Math.round(baseW * scaleMult)), Math.max(2, Math.round(baseH * scaleMult)));
+        const compCtx = compSurf.getContext('2d');
+        compCtx.save();
+        compCtx.scale(scaleMult, scaleMult);
+        roundedRectPath(compCtx as any, 0, 0, baseW, baseH, border.radiusPx);
+        (compCtx as any).clip();
+        if (border.paddingBgOpacity > 0.01) {
+          compCtx.fillStyle = border.paddingBgCss;
+          compCtx.fillRect(0, 0, baseW, baseH);
+        }
+        if (filterStr) compCtx.filter = filterStr;
+        const padX = Math.min(baseW * 0.42, border.paddingPx + border.widthPx);
+        const padY = Math.min(baseH * 0.42, border.paddingPx + border.widthPx);
+        const innerW = Math.max(2, baseW - padX * 2);
+        const innerH = Math.max(2, baseH - padY * 2);
+        compCtx.imageSmoothingEnabled = true;
+        compCtx.imageSmoothingQuality = 'high';
+        compCtx.drawImage(img, padX, padY, innerW, innerH);
+        compCtx.restore();
+        if (border.widthPx > 0) {
+          drawCanvasObjectBorder(compCtx, 0, 0, baseW, baseH, border.radiusPx, {
+            colorCss: border.colorCss,
+            widthPx: border.widthPx,
+            style: border.style,
+          });
+        }
+        applyCanvasShadow(sctx, layer.shadow, shadowUnit * scaleMult, {
+          isFloatingLayer: isFloatingObject,
+        });
+        sctx.drawImage(compSurf, pad, pad, baseW, baseH);
+      } else {
+        if (filterStr) {
+          sctx.filter = filterStr;
+        }
+        applyCanvasShadow(sctx, layer.shadow, shadowUnit * scaleMult, {
+          isFloatingLayer: isFloatingObject,
+        });
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        sctx.drawImage(img, pad, pad, baseW, baseH);
       }
-      if (isFloatingObject) {
-        sctx.shadowColor = 'rgba(2, 6, 23, 0.6)';
-        sctx.shadowBlur = shadowBlur;
-        sctx.shadowOffsetX = 0;
-        sctx.shadowOffsetY = shadowOffsetY;
-      }
-      sctx.imageSmoothingEnabled = true;
-      sctx.imageSmoothingQuality = 'high';
-      sctx.drawImage(img, pad, pad, baseW, baseH);
       sctx.restore();
 
       const entry: BakedLayerSurface = {
@@ -992,27 +1044,31 @@ async function executeRenderJob(
       return parts.join('|');
     };
 
+    const borderUnit = getBorderScaleUnit(width, height);
+    let pageTurnCanvas: Canvas | null = null;
+
     const drawSceneFrame = async (
       item: (typeof timeline)[number],
       localT: number,
       globalAlpha = 1,
-      drawOverlays = true
+      drawOverlays = true,
+      drawCtx = ctx
     ) => {
       const { scene, particles } = item;
       const filterStr = getColorGradingFilter(scene);
-      ctx.save();
-      ctx.globalAlpha = globalAlpha;
+      drawCtx.save();
+      drawCtx.globalAlpha = globalAlpha;
 
       // Hanya pasang filter canvas jika ada video layer di dalam kamera (gambar statis sudah pre-baked!)
       if (filterStr && item.hasVideoInCam) {
-        ctx.filter = filterStr;
+        drawCtx.filter = filterStr;
       }
 
       const cam = resolveFrameCamera(evaluateCameraAtTime(scene, localT), width, height);
-      ctx.translate(width / 2, height / 2);
-      ctx.scale(cam.zoom, cam.zoom);
-      ctx.rotate((cam.tilt * Math.PI) / 180);
-      ctx.translate(-width / 2 + (cam.panX / 100) * width, -height / 2 + (cam.panY / 100) * height);
+      drawCtx.translate(width / 2, height / 2);
+      drawCtx.scale(cam.zoom, cam.zoom);
+      drawCtx.rotate((cam.tilt * Math.PI) / 180);
+      drawCtx.translate(-width / 2 + (cam.panX / 100) * width, -height / 2 + (cam.panY / 100) * height);
 
       const layerAspectById = new Map<string, number>();
 
@@ -1081,31 +1137,31 @@ async function executeRenderJob(
         const finalScaleY = Math.max(0, tr.scale * objTr.scale * (tr.scaleY ?? 1));
         if (finalScaleX <= 0.0005 || finalScaleY <= 0.0005) return;
 
-        ctx.save();
-        ctx.globalAlpha = globalAlpha * tr.opacity * objTr.opacity;
-        ctx.globalCompositeOperation =
+        drawCtx.save();
+        drawCtx.globalAlpha = globalAlpha * tr.opacity * objTr.opacity;
+        drawCtx.globalCompositeOperation =
           layer.blendMode === 'normal' ? 'source-over' : layer.blendMode;
-        ctx.translate(
+        drawCtx.translate(
           ((tr.xPct + objTr.offsetXPct) / 100) * width,
           ((tr.yPct + objTr.offsetYPct) / 100) * height
         );
-        ctx.rotate((tr.rotationDeg * Math.PI) / 180);
-        ctx.scale(finalScaleX, finalScaleY);
+        drawCtx.rotate((tr.rotationDeg * Math.PI) / 180);
+        drawCtx.scale(finalScaleX, finalScaleY);
         if (objTr.clipInset) {
           const [topPct, rightPct, bottomPct, leftPct] = objTr.clipInset;
           const cw = Math.max(0, drawW * (1 - (leftPct + rightPct) / 100));
           const ch = Math.max(0, drawH * (1 - (topPct + bottomPct) / 100));
           const cx = -drawW / 2 + (leftPct / 100) * drawW;
           const cy = -drawH / 2 + (topPct / 100) * drawH;
-          ctx.beginPath();
-          ctx.rect(cx, cy, cw, ch);
-          ctx.clip();
+          drawCtx.beginPath();
+          drawCtx.rect(cx, cy, cw, ch);
+          drawCtx.clip();
         }
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'low';
+        drawCtx.imageSmoothingEnabled = true;
+        drawCtx.imageSmoothingQuality = 'low';
 
         if (baked) {
-          ctx.drawImage(
+          drawCtx.drawImage(
             baked.surface,
             -drawW / 2 - pad,
             -drawH / 2 - pad,
@@ -1116,16 +1172,43 @@ async function executeRenderJob(
           const isFloatingObject =
             layer.layerRole === 'object' ||
             (layer.layerRole === undefined && layer.fitMode === 'contain');
-          if (isFloatingObject) {
-            ctx.shadowColor = 'rgba(2, 6, 23, 0.6)';
-            ctx.shadowBlur = shadowBlur;
-            ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = shadowOffsetY;
+          const vBorder = resolveObjectBorder(layer, borderUnit);
+          if (vBorder.hasFrameEffect) {
+            drawCtx.save();
+            roundedRectPath(drawCtx as any, -drawW / 2, -drawH / 2, drawW, drawH, vBorder.radiusPx);
+            if (vBorder.paddingBgOpacity > 0.01) {
+              applyCanvasShadow(drawCtx, layer.shadow, shadowUnit, { isFloatingLayer: isFloatingObject });
+              drawCtx.fillStyle = vBorder.paddingBgCss;
+              drawCtx.fill();
+              clearCanvasShadow(drawCtx);
+            }
+            drawCtx.clip();
+            const padX = Math.min(drawW * 0.42, vBorder.paddingPx + vBorder.widthPx);
+            const padY = Math.min(drawH * 0.42, vBorder.paddingPx + vBorder.widthPx);
+            drawCtx.drawImage(
+              videoImg,
+              -drawW / 2 + padX,
+              -drawH / 2 + padY,
+              Math.max(2, drawW - padX * 2),
+              Math.max(2, drawH - padY * 2)
+            );
+            drawCtx.restore();
+            if (vBorder.widthPx > 0) {
+              drawCanvasObjectBorder(drawCtx, -drawW / 2, -drawH / 2, drawW, drawH, vBorder.radiusPx, {
+                colorCss: vBorder.colorCss,
+                widthPx: vBorder.widthPx,
+                style: vBorder.style,
+              });
+            }
+          } else {
+            applyCanvasShadow(drawCtx, layer.shadow, shadowUnit, {
+              isFloatingLayer: isFloatingObject,
+            });
+            drawCtx.drawImage(videoImg, -drawW / 2, -drawH / 2, drawW, drawH);
           }
-          ctx.drawImage(videoImg, -drawW / 2, -drawH / 2, drawW, drawH);
         }
 
-        ctx.restore();
+        drawCtx.restore();
       };
 
       // Render background layers inside camera transform
@@ -1136,11 +1219,11 @@ async function executeRenderJob(
 
       // Reset filter before drawing particles/vignette
       if (filterStr && item.hasVideoInCam) {
-        ctx.filter = 'none';
+        drawCtx.filter = 'none';
       }
 
       // Atmospheric field (glow + particles) — same routine as the stage preview
-      drawAtmosphere(ctx, {
+      drawAtmosphere(drawCtx, {
         atmosphere: scene.atmosphere,
         timeSec: localT,
         width,
@@ -1151,11 +1234,11 @@ async function executeRenderJob(
 
       // Radial vignette (pre-baked offscreen)
       if (scene.vignetteIntensity > 0.02) {
-        ctx.drawImage(getVignetteCanvas(scene.vignetteIntensity), 0, 0);
+        drawCtx.drawImage(getVignetteCanvas(scene.vignetteIntensity), 0, 0);
       }
 
       // Kembalikan transformasi kamera & filter warna sebelum menggambar objek melayang, shape, dan judul/subtitle
-      ctx.restore();
+      drawCtx.restore();
 
       // Render camera-isolated floating object layers in stage coordinates
       for (const layer of scene.layers || []) {
@@ -1202,11 +1285,11 @@ async function executeRenderJob(
           const objAlpha = globalAlpha * (linked ? linked.opacity : (shapeKf?.opacity ?? 1) * objTr!.opacity);
           if (objAlpha <= 0.001 || sc <= 0.0005) continue;
 
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, Math.min(1, objAlpha));
-          ctx.translate(cx, cy);
-          ctx.rotate(rot);
-          ctx.scale(sc, sc);
+          drawCtx.save();
+          drawCtx.globalAlpha = Math.max(0, Math.min(1, objAlpha));
+          drawCtx.translate(cx, cy);
+          drawCtx.rotate(rot);
+          drawCtx.scale(sc, sc);
           const activeClip = linked ? linked.clipInset : objTr!.clipInset;
           if (activeClip) {
             const [topPct, rightPct, bottomPct, leftPct] = activeClip;
@@ -1214,67 +1297,143 @@ async function executeRenderJob(
             const ch = Math.max(0, h * (1 - (topPct + bottomPct) / 100));
             const rx = -w / 2 + (leftPct / 100) * w;
             const ry = -h / 2 + (topPct / 100) * h;
-            ctx.beginPath();
-            ctx.rect(rx, ry, cw, ch);
-            ctx.clip();
+            drawCtx.beginPath();
+            drawCtx.rect(rx, ry, cw, ch);
+            drawCtx.clip();
           }
 
           const fillAlpha = Math.max(0, Math.min(1, s.fillOpacity ?? 1));
           const strokeAlpha = Math.max(0, Math.min(1, s.strokeOpacity ?? 1));
           const sw = Math.max(0, s.strokeWidth || 0) * (shortEdge / 720);
           const lw = s.shape === 'line' ? Math.max(2 * (shortEdge / 720), sw) : sw;
+          const strokeStyle = normalizeObjectBorderStyle(s.strokeStyle, 'solid');
+          const shapePadPx = Math.max(0, (s.padding ?? 0) * borderUnit);
+          const innerPadX = Math.min(w * 0.35, shapePadPx);
+          const innerPadY = Math.min(h * 0.35, shapePadPx);
+          const fw = Math.max(2, w - innerPadX * 2);
+          const fh = Math.max(2, h - innerPadY * 2);
 
           if (s.shape === 'rectangle') {
             const rad = Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
             if (fillAlpha > 0.001) {
-              ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
-              roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
-              ctx.fill();
+              applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+              drawCtx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+              roundedRectPath(drawCtx as any, -fw / 2, -fh / 2, fw, fh, Math.max(0, rad - Math.min(innerPadX, innerPadY)));
+              drawCtx.fill();
+              clearCanvasShadow(drawCtx);
             }
             if (sw > 0 && strokeAlpha > 0.001) {
-              ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-              ctx.lineWidth = sw;
-              roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
-              ctx.stroke();
+              if (fillAlpha <= 0.001) applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+              drawCanvasObjectBorder(drawCtx, -w / 2, -h / 2, w, h, rad, {
+                colorCss: hexToRgba(s.strokeColor || '#0F172A', strokeAlpha),
+                widthPx: sw,
+                style: strokeStyle,
+              });
             }
           } else if (s.shape === 'ellipse') {
-            ctx.beginPath();
-            ctx.ellipse(0, 0, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
             if (fillAlpha > 0.001) {
-              ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
-              ctx.fill();
+              applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+              drawCtx.beginPath();
+              drawCtx.ellipse(0, 0, Math.max(1, fw / 2), Math.max(1, fh / 2), 0, 0, Math.PI * 2);
+              drawCtx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+              drawCtx.fill();
+              clearCanvasShadow(drawCtx);
             }
             if (sw > 0 && strokeAlpha > 0.001) {
-              ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-              ctx.lineWidth = sw;
-              ctx.stroke();
+              if (fillAlpha <= 0.001) applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+              drawCtx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+              if (strokeStyle === 'double' && sw >= 2.5) {
+                const bw = Math.max(1, sw * 0.34);
+                drawCtx.lineWidth = bw;
+                drawCtx.setLineDash([]);
+                drawCtx.beginPath();
+                drawCtx.ellipse(0, 0, Math.max(1, w / 2 - bw / 2), Math.max(1, h / 2 - bw / 2), 0, 0, Math.PI * 2);
+                drawCtx.stroke();
+                drawCtx.beginPath();
+                drawCtx.ellipse(0, 0, Math.max(1, w / 2 - sw + bw / 2), Math.max(1, h / 2 - sw + bw / 2), 0, 0, Math.PI * 2);
+                drawCtx.stroke();
+              } else {
+                drawCtx.lineWidth = sw;
+                applyCanvasBorderDash(drawCtx, strokeStyle, sw);
+                drawCtx.beginPath();
+                drawCtx.ellipse(0, 0, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
+                drawCtx.stroke();
+                drawCtx.setLineDash([]);
+              }
             }
           } else if (s.shape === 'triangle') {
-            ctx.beginPath();
-            ctx.moveTo(0, -h * 0.49);
-            ctx.lineTo(w * 0.49, h * 0.49);
-            ctx.lineTo(-w * 0.49, h * 0.49);
-            ctx.closePath();
             if (fillAlpha > 0.001) {
-              ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
-              ctx.fill();
+              applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+              drawCtx.beginPath();
+              drawCtx.moveTo(0, -fh * 0.49);
+              drawCtx.lineTo(fw * 0.49, fh * 0.49);
+              drawCtx.lineTo(-fw * 0.49, fh * 0.49);
+              drawCtx.closePath();
+              drawCtx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
+              drawCtx.fill();
+              clearCanvasShadow(drawCtx);
             }
             if (sw > 0 && strokeAlpha > 0.001) {
-              ctx.lineJoin = 'round';
-              ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-              ctx.lineWidth = sw;
-              ctx.stroke();
+              if (fillAlpha <= 0.001) applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+              drawCtx.lineJoin = 'round';
+              drawCtx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+              if (strokeStyle === 'double' && sw >= 2.5) {
+                const bw = Math.max(1, sw * 0.34);
+                drawCtx.lineWidth = bw;
+                drawCtx.setLineDash([]);
+                drawCtx.beginPath();
+                drawCtx.moveTo(0, -h * 0.49);
+                drawCtx.lineTo(w * 0.49, h * 0.49);
+                drawCtx.lineTo(-w * 0.49, h * 0.49);
+                drawCtx.closePath();
+                drawCtx.stroke();
+                const iw = Math.max(2, w - sw * 1.4);
+                const ih = Math.max(2, h - sw * 1.4);
+                drawCtx.beginPath();
+                drawCtx.moveTo(0, -ih * 0.49);
+                drawCtx.lineTo(iw * 0.49, ih * 0.49);
+                drawCtx.lineTo(-iw * 0.49, ih * 0.49);
+                drawCtx.closePath();
+                drawCtx.stroke();
+              } else {
+                drawCtx.lineWidth = sw;
+                applyCanvasBorderDash(drawCtx, strokeStyle, sw);
+                drawCtx.beginPath();
+                drawCtx.moveTo(0, -h * 0.49);
+                drawCtx.lineTo(w * 0.49, h * 0.49);
+                drawCtx.lineTo(-w * 0.49, h * 0.49);
+                drawCtx.closePath();
+                drawCtx.stroke();
+                drawCtx.setLineDash([]);
+              }
             }
           } else {
-            ctx.beginPath();
-            ctx.moveTo(-w / 2, 0);
-            ctx.lineTo(w / 2, 0);
-            ctx.lineCap = 'round';
-            ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-            ctx.lineWidth = lw || 4;
-            ctx.stroke();
+            applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+            drawCtx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
+            const effLw = lw || 4;
+            if (strokeStyle === 'double' && effLw >= 2.5) {
+              const bw = Math.max(1, effLw * 0.32);
+              drawCtx.lineWidth = bw;
+              drawCtx.setLineDash([]);
+              const dy = effLw * 0.34;
+              drawCtx.beginPath();
+              drawCtx.moveTo(-w / 2, -dy);
+              drawCtx.lineTo(w / 2, -dy);
+              drawCtx.moveTo(-w / 2, dy);
+              drawCtx.lineTo(w / 2, dy);
+              drawCtx.stroke();
+            } else {
+              drawCtx.lineCap = strokeStyle === 'dotted' ? 'round' : 'butt';
+              drawCtx.lineWidth = effLw;
+              applyCanvasBorderDash(drawCtx, strokeStyle, effLw);
+              drawCtx.beginPath();
+              drawCtx.moveTo(-w / 2, 0);
+              drawCtx.lineTo(w / 2, 0);
+              drawCtx.stroke();
+              drawCtx.setLineDash([]);
+            }
           }
-          ctx.restore();
+          drawCtx.restore();
         }
 
         // Judul adegan (legacy) — hanya jika belum dimigrasi ke object text
@@ -1292,7 +1451,7 @@ async function executeRenderJob(
               transitionOut: scene.titleCard.transitionOut,
             });
             const effectiveTitle = titleKf ? ({ ...scene.titleCard, xPct: titleKf.xPct, yPct: titleKf.yPct } as any) : scene.titleCard;
-            drawTitleCanvas(ctx, effectiveTitle, { width, height }, globalAlpha, {
+            drawTitleCanvas(drawCtx, effectiveTitle, { width, height }, globalAlpha, {
               scale: (titleKf?.scale ?? 1) * objTr.scale,
               rotation: titleKf?.rotationDeg ?? 0,
               opacity: (titleKf?.opacity ?? 1) * objTr.opacity,
@@ -1316,7 +1475,7 @@ async function executeRenderJob(
             transitionOut: t.transitionOut,
           });
           const effective = kf ? { ...t, xPct: kf.xPct, yPct: kf.yPct } : t;
-          drawTitleCanvas(ctx, effective, { width, height }, globalAlpha, {
+          drawTitleCanvas(drawCtx, effective, { width, height }, globalAlpha, {
             scale: (kf?.scale ?? 1) * objTr.scale,
             rotation: kf?.rotationDeg ?? 0,
             opacity: (kf?.opacity ?? 1) * objTr.opacity,
@@ -1343,7 +1502,7 @@ async function executeRenderJob(
           const activeTokenStr = subLayout.lineTokens
             ? subLayout.lineTokens.map((row) => row.map((tk) => (tk.isActive ? '1' : '0')).join('')).join('/')
             : '';
-          const subKey = `${scene.id}|${subLayout.lines.join('\n')}|${activeTokenStr}|${subLayout.boxWidth.toFixed(1)}|${subLayout.boxX.toFixed(1)}|${subLayout.boxY.toFixed(1)}`;
+          const subKey = `${scene.id}|${subLayout.lines.join('\n')}|${activeTokenStr}|${subLayout.boxWidth.toFixed(1)}|${subLayout.boxX.toFixed(1)}|${subLayout.boxY.toFixed(1)}|${subLayout.borderStyle}|${subLayout.padX.toFixed(1)}`;
           if (subKey !== cachedSubKey || !cachedSubCanvas) {
             if (!cachedSubCanvas) {
               cachedSubCanvas = createCanvas(width, height);
@@ -1364,12 +1523,12 @@ async function executeRenderJob(
             cachedSubKey = subKey;
           }
           if (globalAlpha >= 0.999) {
-            ctx.drawImage(cachedSubCanvas, 0, 0);
+            drawCtx.drawImage(cachedSubCanvas, 0, 0);
           } else {
-            ctx.save();
-            ctx.globalAlpha = Math.max(0, Math.min(1, globalAlpha));
-            ctx.drawImage(cachedSubCanvas, 0, 0);
-            ctx.restore();
+            drawCtx.save();
+            drawCtx.globalAlpha = Math.max(0, Math.min(1, globalAlpha));
+            drawCtx.drawImage(cachedSubCanvas, 0, 0);
+            drawCtx.restore();
           }
         }
       }
@@ -1456,21 +1615,76 @@ async function executeRenderJob(
             transition.mode,
             Math.max(0, Math.min(1, localT / transitionDuration))
           );
-          await drawTransitionFrame(prevItem, prevItem.durationSec, frame.outgoing, true);
-          await drawTransitionFrame(
-            currentItem,
-            localT,
-            frame.incoming,
-            true,
-            frame.irisRadiusRatio
-          );
+          if (frame.pageTurn) {
+            const pt = frame.pageTurn;
+            await drawTransitionFrame(
+              currentItem,
+              localT,
+              frame.incoming,
+              true
+            );
+            const spineW = Math.max(6, width * 0.036);
+            const spineGrad = ctx.createLinearGradient(0, 0, spineW, 0);
+            spineGrad.addColorStop(0, `rgba(2, 6, 23, ${pt.spineShadowOpacity.toFixed(3)})`);
+            spineGrad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+            ctx.fillStyle = spineGrad;
+            ctx.fillRect(0, 0, spineW, height);
 
-          if (frame.veilOpacity > 0.001) {
-            ctx.save();
-            ctx.globalAlpha = frame.veilOpacity;
-            ctx.fillStyle = frame.veilColor;
-            ctx.fillRect(0, 0, width, height);
-            ctx.restore();
+            const seamX = Math.max(0, Math.min(width, (pt.seamPct / 100) * width));
+            const castW = Math.max(12, width * 0.24);
+            if (pt.castShadowOpacity > 0.01) {
+              const castGrad = ctx.createLinearGradient(seamX, 0, seamX + castW, 0);
+              castGrad.addColorStop(0, `rgba(2, 6, 23, ${pt.castShadowOpacity.toFixed(3)})`);
+              castGrad.addColorStop(0.5, `rgba(2, 6, 23, ${(pt.castShadowOpacity * 0.35).toFixed(3)})`);
+              castGrad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+              ctx.fillStyle = castGrad;
+              ctx.fillRect(seamX, 0, castW, height);
+            }
+
+            if (pt.outgoingScaleX > 0.008 && frame.outgoing.opacity > 0.01) {
+              if (!pageTurnCanvas) pageTurnCanvas = createCanvas(width, height);
+              const ptCtx = pageTurnCanvas.getContext('2d');
+              ptCtx.clearRect(0, 0, width, height);
+              ptCtx.fillStyle = '#141210';
+              ptCtx.fillRect(0, 0, width, height);
+              await drawSceneFrame(prevItem, prevItem.durationSec, 1, true, ptCtx);
+
+              ctx.save();
+              ctx.globalAlpha = frame.outgoing.opacity;
+              ctx.translate(0, height / 2);
+              ctx.scale(pt.outgoingScaleX, pt.liftScaleY);
+              ctx.translate(0, -height / 2);
+              ctx.drawImage(pageTurnCanvas, 0, 0);
+
+              if (pt.pageHighlightOpacity > 0.005) {
+                const curlW = (pt.curlWidthPct / 100) * width;
+                const curlX = Math.max(0, width - curlW * 1.4);
+                const sheen = ctx.createLinearGradient(curlX, 0, width, 0);
+                sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+                sheen.addColorStop(0.65, `rgba(255, 255, 255, ${pt.pageHighlightOpacity.toFixed(3)})`);
+                sheen.addColorStop(1, 'rgba(15, 23, 42, 0.28)');
+                ctx.fillStyle = sheen;
+                ctx.fillRect(curlX, 0, width - curlX, height);
+              }
+              ctx.restore();
+            }
+          } else {
+            await drawTransitionFrame(prevItem, prevItem.durationSec, frame.outgoing, true);
+            await drawTransitionFrame(
+              currentItem,
+              localT,
+              frame.incoming,
+              true,
+              frame.irisRadiusRatio
+            );
+
+            if (frame.veilOpacity > 0.001) {
+              ctx.save();
+              ctx.globalAlpha = frame.veilOpacity;
+              ctx.fillStyle = frame.veilColor;
+              ctx.fillRect(0, 0, width, height);
+              ctx.restore();
+            }
           }
         } else {
           await drawSceneFrame(currentItem, localT, 1, true);

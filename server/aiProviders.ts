@@ -22,6 +22,7 @@ import {
   type SocialCaptionResult,
   type SocialPlatform,
 } from '../src/shared/socialCaption.ts';
+import type { AiSceneCuePlanResult } from '../src/shared/quickShotPlanner.ts';
 import { getNarrationStyle, NARRATION_STYLES } from '../src/shared/narrationStyles.ts';
 import { getProjectMediaDir } from './storage.ts';
 import {
@@ -2698,3 +2699,589 @@ Aturan ketat:
     return fallback;
   }
 }
+
+export interface QuickScriptSceneDraft {
+  title: string;
+  yearLocation: string;
+  narrationText: string;
+  comicCaption: string;
+  visualPrompt: string;
+  atmosphere?: string;
+  transition?: string;
+  cameraMotionPreset?: string;
+  vignetteIntensity?: number;
+  colorGrading?: {
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    temperature?: number;
+    tint?: number;
+  };
+}
+
+/**
+ * Tahap 01 Buat Cepat: menulis naskah cerita, arahan gaya, dan adegan berurutan
+ * terlebih dahulu (tanpa memaksa pembagian shot sebelum audio VO & subtitle terbentuk).
+ */
+export async function generateQuickScriptFromTopic(params: {
+  topic: string;
+  sceneCount: number;
+  style?: string;
+  narrationStyle?: NarrationStyleId;
+  aspectRatio?: AspectRatioMode;
+  visualMode?: VisualSourceMode;
+  ttsVoice?: string;
+  ttsProvider?: TtsProviderId;
+  newsSources?: NewsStoryboardSource[];
+  newsMode?: NewsKronikMode;
+}): Promise<{
+  projectTitle: string;
+  stylePreset?: string;
+  comicStylePrompt?: string;
+  subtitleStyle?: GeneratedSubtitleStyleDraft;
+  projectDirectives?: GeneratedProjectDirectivesDraft;
+  scenes: QuickScriptSceneDraft[];
+}> {
+  if (getApiKeys('GEMINI_API_KEY').length === 0) {
+    throw new Error(
+      'GEMINI_API_KEY belum dikonfigurasi untuk penulis naskah AI. Anda tetap dapat menulis narasi dan membuat gambar dengan Flux gratis secara manual.'
+    );
+  }
+
+  const ruleDirectives = interpretQuickPromptDirectives(params.topic);
+  const resolvedStyle =
+    (typeof params.style === 'string' && params.style.trim() ? params.style.trim() : undefined) ??
+    ruleDirectives.style;
+  const resolvedVisualMode: VisualSourceMode =
+    params.visualMode && params.visualMode !== 'auto'
+      ? params.visualMode
+      : ruleDirectives.visualMode ??
+        (resolvedStyle && /(komik|comic|kartun|cartoon|anime|manga)/i.test(resolvedStyle)
+          ? 'ai-only'
+          : 'auto');
+  const count = Math.max(
+    1,
+    Math.min(12, Math.round(ruleDirectives.sceneCount ?? params.sceneCount ?? 4))
+  );
+  const ratio: AspectRatioMode =
+    (ruleDirectives.aspectRatio ?? params.aspectRatio) === '16:9' ? '16:9' : '9:16';
+  const effectiveNarrationStyleId = ruleDirectives.narrationStyle ?? params.narrationStyle;
+  const narrationStyleDef = effectiveNarrationStyleId
+    ? getNarrationStyle(effectiveNarrationStyleId)
+    : null;
+  const allNarrationStylesList = NARRATION_STYLES.map(
+    (st) => `${st.id} ("${st.label}": ${st.shortDesc})`
+  ).join(', ');
+
+  const rawValidNews = (params.newsSources || []).filter(
+    (n) => n && n.title?.trim() && (n.content?.trim() || n.url?.trim())
+  );
+  const newsMode: NewsKronikMode =
+    params.newsMode === 'chronology' ||
+    params.newsMode === 'multi-perspective' ||
+    params.newsMode === 'daily-digest'
+      ? params.newsMode
+      : 'auto';
+  const selectedNews = rawValidNews.slice(0, 6);
+  const newsBlock =
+    selectedNews.length > 0
+      ? `\nSUMBER BERITA TERVERIFIKASI (WAJIB JADI DASAR FAKTA & KRONOLOGI):
+${selectedNews
+  .map((art, i) => {
+    const dt = art.publishedAt ? art.publishedAt.slice(0, 10) : 'terbaru';
+    return `[${i + 1}] ${art.sourceLabel} (${dt}) — ${art.title}\n${String(art.content || '').slice(0, 2200)}`;
+  })
+  .join('\n\n')}
+Mode berita: ${newsMode}.`
+      : '';
+
+  const response = await generateContentWithModelFallback(async (ai, model) =>
+    ai.models.generateContent({
+      model,
+      contents: `Kamu adalah penulis naskah dokumenter/komik & sutradara AI di Kronik Studio.
+Tugasmu saat ini adalah TAHAP 01: menulis cerita & naskah narasi terlebih dahulu dengan alur yang mengalir enak didengar saat dibacakan Voiceover (VO), sekaligus mengekstrak preferensi teknis dari prompt pengguna.
+Catatan: Pembagian shot & sisipan objek akan direncanakan PADA TAHAP BERIKUTNYA setelah audio Voiceover & pecahan subtitle terbentuk!
+
+Prompt Pengguna: "${params.topic}"
+Target Rasio: ${ratio === '16:9' ? '16:9 Lanskap' : '9:16 Potret'}
+Jumlah Adegan: tepat ${count} adegan bersambung
+${resolvedStyle ? `Gaya Visual/Video: ${resolvedStyle}` : 'Pilih gaya paling cocok (komik jika diminta komik/anime, dokumenter/investigasi untuk topik fakta/sejarah/berita).'}
+${narrationStyleDef ? `Gaya Narasi VO: "${narrationStyleDef.label}" — ${narrationStyleDef.writerInstruction}` : `Pilihan gaya narasi tersedia: ${allNarrationStylesList}.`}
+${newsBlock}
+
+ATURAN PENULISAN NASKAH:
+- Pisahkan instruksi teknis user ("pakai suara pria", "tanpa musik", "buat 9:16", "gaya komik") ke field projectDirectives — JANGAN masukkan kalimat perintah itu ke dalam narrationText!
+- Untuk setiap adegan, tulis narrationText berisi 2–4 kalimat Bahasa Indonesia yang ritmis, jelas tanda bacanya, memikat sejak kalimat pertama, dan kaya referensi kata benda/angka/lokasi/tokoh konkret sehingga tahap berikutnya mudah menyisipkan visual & kotak fakta kontekstual!
+- Untuk subtitleStyle: tentukan 1 gaya seragam untuk seluruh adegan { bgStyle: 'box'|'line', bgColor, bgOpacity, wordByWord, activeWordColor, fontFamily }.
+- Untuk suara AI: "id-ID-ArdiNeural" (pria) / "id-ID-GadisNeural" (wanita) di edge-tts, atau pilih provider sesuai arahan prompt.
+- Variasikan atmosphere ("none"|"dust"|"pollen"|"snow"|"embers"|"sunbeams"|"rain") dan transition ("dissolve"|"fade-black"|"slide-left"|"slide-right"|"zoom"|"whip-pan-left"|"iris"|"page-turn" — gunakan "page-turn" untuk buku/komik/kronik halaman!).`,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            projectTitle: { type: Type.STRING },
+            stylePreset: { type: Type.STRING },
+            comicStylePrompt: { type: Type.STRING },
+            projectDirectives: {
+              type: Type.OBJECT,
+              properties: {
+                aspectRatio: { type: Type.STRING },
+                sceneCount: { type: Type.NUMBER },
+                visualMode: { type: Type.STRING },
+                includeNewsPhotos: { type: Type.BOOLEAN },
+                ttsProvider: { type: Type.STRING },
+                ttsVoice: { type: Type.STRING },
+                voiceGender: { type: Type.STRING },
+                narrationStyle: { type: Type.STRING },
+                bgmEnabled: { type: Type.BOOLEAN },
+                bgmVolume: { type: Type.NUMBER },
+                subtitleEnabled: { type: Type.BOOLEAN },
+                interpretationSummary: { type: Type.STRING },
+              },
+            },
+            subtitleStyle: {
+              type: Type.OBJECT,
+              properties: {
+                bgStyle: { type: Type.STRING },
+                bgColor: { type: Type.STRING },
+                bgOpacity: { type: Type.NUMBER },
+                wordByWord: { type: Type.BOOLEAN },
+                activeWordColor: { type: Type.STRING },
+                fontFamily: { type: Type.STRING },
+              },
+            },
+            scenes: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  yearLocation: { type: Type.STRING },
+                  narrationText: { type: Type.STRING },
+                  comicCaption: { type: Type.STRING },
+                  visualPrompt: { type: Type.STRING },
+                  atmosphere: { type: Type.STRING },
+                  transition: { type: Type.STRING },
+                  cameraMotionPreset: { type: Type.STRING },
+                  vignetteIntensity: { type: Type.NUMBER },
+                  colorGrading: {
+                    type: Type.OBJECT,
+                    properties: {
+                      brightness: { type: Type.NUMBER },
+                      contrast: { type: Type.NUMBER },
+                      saturation: { type: Type.NUMBER },
+                      temperature: { type: Type.NUMBER },
+                      tint: { type: Type.NUMBER },
+                    },
+                  },
+                },
+                required: ['title', 'yearLocation', 'narrationText', 'comicCaption', 'visualPrompt'],
+              },
+            },
+          },
+          required: ['projectTitle', 'scenes'],
+        },
+      },
+    })
+  );
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+    projectTitle?: string;
+    stylePreset?: string;
+    comicStylePrompt?: string;
+    subtitleStyle?: GeneratedSubtitleStyleDraft;
+    projectDirectives?: GeneratedProjectDirectivesDraft;
+    scenes?: QuickScriptSceneDraft[];
+  };
+  if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
+    throw new Error('Model AI tidak menghasilkan naskah cerita yang valid.');
+  }
+
+  const aiDir = parsed.projectDirectives ?? {};
+  const finalVisualMode: VisualSourceMode =
+    params.visualMode && params.visualMode !== 'auto'
+      ? params.visualMode
+      : ruleDirectives.visualMode ??
+        (aiDir.visualMode === 'ai-only' || aiDir.visualMode === 'real-photo-only'
+          ? aiDir.visualMode
+          : resolvedVisualMode);
+
+  return {
+    projectTitle:
+      String(parsed.projectTitle || params.topic || 'Proyek Kronik AI').trim() ||
+      'Proyek Kronik AI',
+    stylePreset: parsed.stylePreset,
+    comicStylePrompt: parsed.comicStylePrompt,
+    subtitleStyle: parsed.subtitleStyle,
+    projectDirectives: {
+      aspectRatio:
+        ruleDirectives.aspectRatio ??
+        (aiDir.aspectRatio === '16:9' || aiDir.aspectRatio === '9:16'
+          ? aiDir.aspectRatio
+          : ratio),
+      sceneCount: ruleDirectives.sceneCount ?? aiDir.sceneCount ?? count,
+      visualMode: finalVisualMode,
+      includeNewsPhotos:
+        finalVisualMode === 'ai-only'
+          ? false
+          : ruleDirectives.includeNewsPhotos ?? aiDir.includeNewsPhotos,
+      ttsProvider:
+        ruleDirectives.ttsProvider ??
+        params.ttsProvider ??
+        (aiDir.ttsProvider as TtsProviderId | undefined) ??
+        'edge-tts',
+      ttsVoice: ruleDirectives.ttsVoice ?? params.ttsVoice ?? aiDir.ttsVoice,
+      voiceGender:
+        ruleDirectives.voiceGender ??
+        (aiDir.voiceGender === 'male' || aiDir.voiceGender === 'female'
+          ? aiDir.voiceGender
+          : undefined),
+      narrationStyle:
+        ruleDirectives.narrationStyle ??
+        (aiDir.narrationStyle as NarrationStyleId | undefined) ??
+        params.narrationStyle,
+      bgmEnabled: ruleDirectives.bgmEnabled ?? aiDir.bgmEnabled,
+      bgmVolume: ruleDirectives.bgmVolume ?? aiDir.bgmVolume,
+      subtitleEnabled: ruleDirectives.subtitleEnabled ?? aiDir.subtitleEnabled,
+      interpretationSummary:
+        [ruleDirectives.interpretationSummary, aiDir.interpretationSummary]
+          .filter((s) => typeof s === 'string' && s.trim().length > 0)
+          .join(' · ') || undefined,
+    },
+    scenes: parsed.scenes,
+  };
+}
+
+export interface CuePlanningSceneInput {
+  sceneIndex: number;
+  sceneId: string;
+  title: string;
+  yearLocation?: string;
+  narrationText: string;
+  durationSec: number;
+  cues: Array<{ cueIndex: number; start: number; end: number; text: string }>;
+}
+
+function buildFallbackCuePlanForScene(
+  sc: CuePlanningSceneInput,
+  visualMode: VisualSourceMode
+): AiSceneCuePlanResult {
+  const cueCount = sc.cues.length;
+  const fallbackVisualType = visualMode === 'ai-only' ? 'comic_panel' : 'real_photo';
+  if (cueCount === 0) {
+    return {
+      sceneIndex: sc.sceneIndex,
+      sceneId: sc.sceneId,
+      shots: [
+        {
+          startCueIndex: 0,
+          endCueIndex: 0,
+          visualPrompt: sc.narrationText || sc.title,
+          visualType: fallbackVisualType,
+          cameraMovement: 'slow_zoom_in',
+          motionPreset: 'ken-zoom-in',
+          transitionOut: 'fade',
+        },
+      ],
+      overlayObjects: [],
+      textOverlays: [],
+      shapes: [],
+    };
+  }
+
+  const shots: AiSceneCuePlanResult['shots'] = [];
+  let idx = 0;
+  let shotIdx = 0;
+  while (idx < cueCount) {
+    // Kelompokkan 2–3 cue (atau minimal durasi ~2.2 detik) agar pergantian shot tidak balapan & tidak memotong frasa
+    let endIdx = idx;
+    const groupStart = sc.cues[idx].start;
+    while (
+      endIdx + 1 < cueCount &&
+      (endIdx - idx + 1 < 2 || sc.cues[endIdx].end - groupStart < 2.2) &&
+      endIdx - idx + 1 < 3
+    ) {
+      endIdx += 1;
+    }
+    const sliceText = sc.cues
+      .slice(idx, endIdx + 1)
+      .map((c) => c.text)
+      .join(' ');
+    shots.push({
+      startCueIndex: idx,
+      endCueIndex: endIdx,
+      visualPrompt: `${sc.title}: ${sliceText}`.trim(),
+      visualType: fallbackVisualType,
+      cameraMovement: shotIdx % 2 === 0 ? 'slow_zoom_in' : 'pan_right',
+      motionPreset: shotIdx % 2 === 0 ? 'ken-zoom-in' : 'pan-right',
+      transitionOut: 'fade',
+    });
+    idx = endIdx + 1;
+    shotIdx += 1;
+  }
+
+  // Pilih kata/frasa penting (angka/tahun/nama kapital) untuk 1 kotak fakta kontekstual tepat di cue-nya
+  const textOverlays: NonNullable<AiSceneCuePlanResult['textOverlays']> = [];
+  const factCue = sc.cues.find((c) => /\d+|[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}/.test(c.text));
+  if (factCue) {
+    textOverlays.push({
+      cueIndex: factCue.cueIndex,
+      endCueIndex: Math.min(cueCount - 1, factCue.cueIndex + 1),
+      anchorPhrase: factCue.text,
+      kicker: sc.yearLocation || 'FAKTA KUNCI',
+      text: factCue.text,
+      widthPct: 72,
+      fontSize: 28,
+      borderWidth: 2,
+      borderStyle: 'solid',
+      padding: 16,
+    });
+  }
+
+  return {
+    sceneIndex: sc.sceneIndex,
+    sceneId: sc.sceneId,
+    shots,
+    overlayObjects: [],
+    textOverlays,
+    shapes: [],
+  };
+}
+
+/**
+ * Tahap 04 Buat Cepat: AI menentukan titik pergantian shot (`startCueIndex`..`endCueIndex`)
+ * serta kapan & di mana objek sisipan (overlayObjects, textOverlays, shapes) tampil mengikuti
+ * pecahan subtitle (`cues[]`) yang waktunya sudah dikunci ke audio Voiceover asli.
+ */
+export async function planShotsAndInsertsFromCues(params: {
+  topic: string;
+  style?: string;
+  aspectRatio?: AspectRatioMode;
+  visualMode?: VisualSourceMode;
+  scenes: CuePlanningSceneInput[];
+}): Promise<{ scenes: AiSceneCuePlanResult[] }> {
+  const visualMode: VisualSourceMode =
+    params.visualMode === 'ai-only' || params.visualMode === 'real-photo-only'
+      ? params.visualMode
+      : 'auto';
+  const ratio: AspectRatioMode = params.aspectRatio === '16:9' ? '16:9' : '9:16';
+
+  const fallbackResult = {
+    scenes: params.scenes.map((sc) => buildFallbackCuePlanForScene(sc, visualMode)),
+  };
+
+  if (getApiKeys('GEMINI_API_KEY').length === 0 || params.scenes.length === 0) {
+    return fallbackResult;
+  }
+
+  const cueDossier = params.scenes
+    .map((sc) => {
+      const cuesList = sc.cues
+        .map(
+          (c) =>
+            `  - cueIndex ${c.cueIndex} [${c.start.toFixed(2)}s - ${c.end.toFixed(2)}s]: "${c.text}"`
+        )
+        .join('\n');
+      return `ADEGAN ${sc.sceneIndex} (sceneId: "${sc.sceneId}", durasi VO: ${sc.durationSec.toFixed(2)}s, judul: "${sc.title}", latar: "${sc.yearLocation || '-'}"):
+Narasi penuh: "${sc.narrationText}"
+Daftar pecahan subtitle bernomor (cueIndex 0..${Math.max(0, sc.cues.length - 1)}):
+${cuesList}`;
+    })
+    .join('\n\n');
+
+  const visualRule =
+    visualMode === 'ai-only'
+      ? 'Semua shots & overlayObjects WAJIB memakai visualType "comic_panel" | "ai_illustration" | "historical_illustration" (DILARANG pakai foto asli).'
+      : visualMode === 'real-photo-only'
+        ? 'Semua shots & overlayObjects WAJIB memakai visualType "real_photo" | "archival_photography" | "documentary_photography" | "news_photo".'
+        : 'Gunakan foto nyata ("real_photo"|"archival_photography"|"news_photo") untuk tokoh/lokasi/fakta nyata, atau "animated_map"|"data_infographic"|"historical_illustration" untuk konsep abstrak/rekonstruksi.';
+
+  try {
+    const response = await generateContentWithModelFallback(async (ai, model) =>
+      ai.models.generateContent({
+        model,
+        contents: `Kamu adalah Sutradara Video & Motion Editor profesional di Kronik Studio.
+Suara Voiceover dan pecahan subtitle bernomor (` + '`cueIndex`' + `) di bawah ini SUDAH MEMILIKI TIMING NYATA dari audio suara asli!
+
+Topik Proyek: "${params.topic}"
+Rasio Layar: ${ratio}
+Gaya: ${params.style || 'Otomatis'}
+Aturan Visual: ${visualRule}
+
+DATA TIMING SUBTITLE AKTUAL PER ADEGAN:
+${cueDossier}
+
+TUGAS UTAMA (WAJIB PRESISI):
+1. PEMBAGIAN SHOT BERBASIS PECAHAN SUBTITLE (` + '`shots[]`' + `):
+   - Bagi seluruh rentang ` + '`cueIndex`' + ` dari ` + '`0`' + ` hingga cue terakhir di tiap adegan ke dalam shot yang BERURUTAN, RAPI, dan TANPA CELAH.
+   - Shot pertama wajib mulai dari ` + '`startCueIndex: 0`' + `, shot berikutnya harus menyambung tepat di ` + '`endCueIndex(prev) + 1`' + `, dan shot terakhir harus berhenti di ` + '`cues.length - 1`' + `.
+   - RITME & PACING KETAT: Setiap shot idealnya mencakup **2 hingga 4 cue (±2.5 hingga 6.5 detik)** — pergantian shot hanya boleh terjadi pada batas kalimat/klausa antar-cue yang masuk akal, TIDAK BOLEH terlalu cepat/balapan (<1.5 detik kecuali adegan sangat pendek) dan TIDAK BOLEH terlalu lambat/monoton, sehingga visual selaras tepat tanpa memotong narasi!
+   - Setiap shot wajib mengisi ` + '`visualPrompt`' + ` (Bahasa Inggris lengkap menyebut tokoh/lokasi/konteks tanpa kata ganti ambigu), ` + '`searchKeywords`' + ` (2–4 kata konkret untuk pencarian foto), ` + '`visualType`' + `, ` + '`motionPreset`' + ` ("ken-zoom-in"|"ken-zoom-out"|"pan-left"|"pan-right"), dan ` + '`transitionOut`' + ` ("fade"|"dissolve"|"slide-left").
+
+2. PENENTUAN SISIPAN OBJEK KONTEKSTUAL (` + '`overlayObjects[]`' + `, ` + '`textOverlays[]`' + `, ` + '`shapes[]`' + `):
+   - Analisis kata-kata spesifik di dalam masing-masing cue! Tentukan **di adegan mana (` + '`sceneIndex`' + `) dan pada subtitle mana (` + '`cueIndex`..`endCueIndex`' + `) serta untuk frasa apa (` + '`anchorPhrase`' + `)** objek sisipan paling tepat ditampilkan!
+   - ` + '`overlayObjects[]`' + `: 1–3 gambar/potret/bukti/peta sisipan yang muncul PERSIS saat tokoh/benda/tempat dalam ` + '`anchorPhrase`' + ` disebut pada ` + '`cueIndex`' + ` tersebut! Sertakan ` + '`borderEnabled: true, borderStyle: "solid"|"dashed"|"double", padding: 6`' + ` bila cocok seperti kartu bukti/bingkai majalah. ` + '`y`' + ` antara 24..56, ` + '`x`' + ` 24..76, ` + '`scale`' + ` 0.32..0.52.
+   - ` + '`textOverlays[]`' + `: kartu teks/fakta/angka/tanggal dengan kotak (` + '`kicker`' + `, ` + '`text`' + `, ` + '`cueIndex`' + `, ` + '`endCueIndex`' + `, ` + '`anchorPhrase`' + `, ` + '`borderStyle`: "solid"|"dashed"|"double"' + `, ` + '`padding`: 16' + `) yang muncul tepat saat fakta/angka/istilah tersebut diucapkan!
+     * Jika hanya ada 1 kotak fakta pada saat yang sama, atur ` + '`widthPct`' + ` 68..75 agar tampil besar & jelas!
+     * Jika ada 2–3 kotak fakta berdampingan di rentang cue yang sama, jaga isi teksnya seimbang supaya bisa dijajarkan rapi mendatar dengan tinggi sama atau grid 2 baris!
+     * Jaga seluruh sisipan berada di zona aman ` + '`yPct: 16..62`' + ` agar TIDAK menutupi subtitle di bawah!`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              scenes: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sceneIndex: { type: Type.NUMBER },
+                    sceneId: { type: Type.STRING },
+                    shots: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          startCueIndex: { type: Type.NUMBER },
+                          endCueIndex: { type: Type.NUMBER },
+                          visualPrompt: { type: Type.STRING },
+                          searchKeywords: { type: Type.STRING },
+                          visualType: { type: Type.STRING },
+                          cameraMovement: { type: Type.STRING },
+                          motionPreset: { type: Type.STRING },
+                          transitionOut: { type: Type.STRING },
+                        },
+                        required: ['startCueIndex', 'endCueIndex', 'visualPrompt', 'searchKeywords'],
+                      },
+                    },
+                    overlayObjects: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          cueIndex: { type: Type.NUMBER },
+                          endCueIndex: { type: Type.NUMBER },
+                          anchorPhrase: { type: Type.STRING },
+                          contextReason: { type: Type.STRING },
+                          name: { type: Type.STRING },
+                          visualPrompt: { type: Type.STRING },
+                          searchKeywords: { type: Type.STRING },
+                          visualType: { type: Type.STRING },
+                          x: { type: Type.NUMBER },
+                          y: { type: Type.NUMBER },
+                          scale: { type: Type.NUMBER },
+                          motionPreset: { type: Type.STRING },
+                          transitionIn: { type: Type.STRING },
+                          transitionOut: { type: Type.STRING },
+                          borderEnabled: { type: Type.BOOLEAN },
+                          borderColor: { type: Type.STRING },
+                          borderWidth: { type: Type.NUMBER },
+                          borderStyle: { type: Type.STRING },
+                          padding: { type: Type.NUMBER },
+                        },
+                        required: ['cueIndex', 'anchorPhrase', 'visualPrompt', 'searchKeywords'],
+                      },
+                    },
+                    textOverlays: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          cueIndex: { type: Type.NUMBER },
+                          endCueIndex: { type: Type.NUMBER },
+                          anchorPhrase: { type: Type.STRING },
+                          kicker: { type: Type.STRING },
+                          text: { type: Type.STRING },
+                          xPct: { type: Type.NUMBER },
+                          yPct: { type: Type.NUMBER },
+                          widthPct: { type: Type.NUMBER },
+                          fontSize: { type: Type.NUMBER },
+                          accentColor: { type: Type.STRING },
+                          bgColor: { type: Type.STRING },
+                          bgOpacity: { type: Type.NUMBER },
+                          borderColor: { type: Type.STRING },
+                          borderWidth: { type: Type.NUMBER },
+                          borderStyle: { type: Type.STRING },
+                          padding: { type: Type.NUMBER },
+                        },
+                        required: ['cueIndex', 'anchorPhrase', 'text'],
+                      },
+                    },
+                    shapes: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          cueIndex: { type: Type.NUMBER },
+                          endCueIndex: { type: Type.NUMBER },
+                          anchorPhrase: { type: Type.STRING },
+                          name: { type: Type.STRING },
+                          purpose: { type: Type.STRING },
+                          shape: { type: Type.STRING },
+                          xPct: { type: Type.NUMBER },
+                          yPct: { type: Type.NUMBER },
+                          widthPct: { type: Type.NUMBER },
+                          heightPct: { type: Type.NUMBER },
+                          strokeColor: { type: Type.STRING },
+                          strokeWidth: { type: Type.NUMBER },
+                          strokeStyle: { type: Type.STRING },
+                          fillColor: { type: Type.STRING },
+                          fillOpacity: { type: Type.NUMBER },
+                        },
+                      },
+                    },
+                  },
+                  required: ['sceneIndex', 'shots'],
+                },
+              },
+            },
+            required: ['scenes'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      scenes?: AiSceneCuePlanResult[];
+    };
+    const aiScenes = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+    const merged = params.scenes.map((inputSc) => {
+      const match =
+        aiScenes.find((s) => s.sceneId && s.sceneId === inputSc.sceneId) ??
+        aiScenes.find((s) => s.sceneIndex === inputSc.sceneIndex) ??
+        aiScenes[inputSc.sceneIndex];
+      if (!match || !Array.isArray(match.shots) || match.shots.length === 0) {
+        return buildFallbackCuePlanForScene(inputSc, visualMode);
+      }
+      if (visualMode === 'ai-only') {
+        return {
+          ...match,
+          shots: match.shots.map((sh) => ({
+            ...sh,
+            visualType: /(real_photo|archival_photography|documentary_photography|evidence_photo|news_photo)/i.test(
+              String(sh.visualType || '')
+            )
+              ? 'comic_panel'
+              : sh.visualType || 'comic_panel',
+          })),
+          overlayObjects: (match.overlayObjects || []).map((ov) => ({
+            ...ov,
+            visualType: /(real_photo|archival_photography|documentary_photography|evidence_photo|news_photo)/i.test(
+              String(ov.visualType || '')
+            )
+              ? 'comic_panel'
+              : ov.visualType || 'comic_panel',
+          })),
+        };
+      }
+      return match;
+    });
+    return { scenes: merged };
+  } catch {
+    return fallbackResult;
+  }
+}
+

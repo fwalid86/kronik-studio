@@ -9,6 +9,14 @@ import {
 } from '../shared/subtitleLayout';
 import { drawTitleCanvas } from '../shared/titleLayout';
 import { isVideoSrc } from '../shared/layerMedia';
+import { applyCanvasShadow, clearCanvasShadow, getShadowScaleUnit } from '../shared/objectShadow';
+import {
+  applyCanvasBorderDash,
+  drawCanvasObjectBorder,
+  getBorderScaleUnit,
+  normalizeObjectBorderStyle,
+  resolveObjectBorder,
+} from '../shared/objectBorder';
 
 function loadImg(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -58,6 +66,7 @@ export async function renderSceneFramePng(
   ctx.fillStyle = '#0F172A';
   ctx.fillRect(0, 0, width, height);
 
+  const shadowUnit = getShadowScaleUnit(width, height);
   const layerAspectById = new Map<string, number>();
 
   for (const layer of scene.layers) {
@@ -101,9 +110,48 @@ export async function renderSceneFramePng(
       ctx.translate((tr.xPct / 100) * width, (tr.yPct / 100) * height);
       ctx.rotate((tr.rotationDeg * Math.PI) / 180);
       ctx.scale(finalScaleX, finalScaleY);
+      const isFloatingLayer =
+        layer.layerRole === 'object' ||
+        (layer.layerRole === undefined && layer.fitMode === 'contain');
+      const border = resolveObjectBorder(layer, getBorderScaleUnit(width, height));
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(media as CanvasImageSource, -drawW / 2, -drawH / 2, drawW, drawH);
+
+      if (border.hasFrameEffect) {
+        const compCanvas = document.createElement('canvas');
+        compCanvas.width = Math.max(2, Math.round(drawW));
+        compCanvas.height = Math.max(2, Math.round(drawH));
+        const compCtx = compCanvas.getContext('2d');
+        if (compCtx) {
+          const padX = Math.min(drawW * 0.42, border.paddingPx + border.widthPx);
+          const padY = Math.min(drawH * 0.42, border.paddingPx + border.widthPx);
+          const innerW = Math.max(2, drawW - padX * 2);
+          const innerH = Math.max(2, drawH - padY * 2);
+          compCtx.save();
+          roundedRectPath(compCtx as any, 0, 0, drawW, drawH, border.radiusPx);
+          compCtx.clip();
+          if (border.paddingBgOpacity > 0.01) {
+            compCtx.fillStyle = border.paddingBgCss;
+            compCtx.fillRect(0, 0, drawW, drawH);
+          }
+          compCtx.imageSmoothingEnabled = true;
+          compCtx.imageSmoothingQuality = 'high';
+          compCtx.drawImage(media as CanvasImageSource, padX, padY, innerW, innerH);
+          compCtx.restore();
+          if (border.widthPx > 0) {
+            drawCanvasObjectBorder(compCtx, 0, 0, drawW, drawH, border.radiusPx, {
+              colorCss: border.colorCss,
+              widthPx: border.widthPx,
+              style: border.style,
+            });
+          }
+          applyCanvasShadow(ctx, layer.shadow, shadowUnit, { isFloatingLayer });
+          ctx.drawImage(compCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+        }
+      } else {
+        applyCanvasShadow(ctx, layer.shadow, shadowUnit, { isFloatingLayer });
+        ctx.drawImage(media as CanvasImageSource, -drawW / 2, -drawH / 2, drawW, drawH);
+      }
       ctx.restore();
     } catch {
       // skip broken image
@@ -144,55 +192,132 @@ export async function renderSceneFramePng(
       const strokeAlpha = Math.max(0, Math.min(1, s.strokeOpacity ?? 1));
       const sw = Math.max(0, s.strokeWidth || 0) * (shortEdge / 720);
       const lw = s.shape === 'line' ? Math.max(2 * (shortEdge / 720), sw) : sw;
+      const strokeStyle = normalizeObjectBorderStyle(s.strokeStyle, 'solid');
+      const padPx = Math.max(0, (s.padding ?? 0) * getBorderScaleUnit(width, height));
+      const innerPadX = Math.min(w * 0.35, padPx);
+      const innerPadY = Math.min(h * 0.35, padPx);
+      const fw = Math.max(2, w - innerPadX * 2);
+      const fh = Math.max(2, h - innerPadY * 2);
+
       if (s.shape === 'rectangle') {
         const rad = Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
         if (fillAlpha > 0.001) {
+          applyCanvasShadow(ctx, s.shadow, shadowUnit);
           ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
-          roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
+          roundedRectPath(ctx as any, -fw / 2, -fh / 2, fw, fh, Math.max(0, rad - Math.min(innerPadX, innerPadY)));
           ctx.fill();
+          clearCanvasShadow(ctx);
         }
         if (sw > 0 && strokeAlpha > 0.001) {
-          ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-          ctx.lineWidth = sw;
-          roundedRectPath(ctx as any, -w / 2, -h / 2, w, h, rad);
-          ctx.stroke();
+          if (fillAlpha <= 0.001) applyCanvasShadow(ctx, s.shadow, shadowUnit);
+          drawCanvasObjectBorder(ctx, -w / 2, -h / 2, w, h, rad, {
+            colorCss: hexToRgba(s.strokeColor || '#0F172A', strokeAlpha),
+            widthPx: sw,
+            style: strokeStyle,
+          });
         }
       } else if (s.shape === 'ellipse') {
-        ctx.beginPath();
-        ctx.ellipse(0, 0, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
         if (fillAlpha > 0.001) {
+          applyCanvasShadow(ctx, s.shadow, shadowUnit);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, Math.max(1, fw / 2), Math.max(1, fh / 2), 0, 0, Math.PI * 2);
           ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
           ctx.fill();
+          clearCanvasShadow(ctx);
         }
         if (sw > 0 && strokeAlpha > 0.001) {
+          if (fillAlpha <= 0.001) applyCanvasShadow(ctx, s.shadow, shadowUnit);
           ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-          ctx.lineWidth = sw;
-          ctx.stroke();
+          if (strokeStyle === 'double' && sw >= 2.5) {
+            const bw = Math.max(1, sw * 0.34);
+            ctx.lineWidth = bw;
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, Math.max(1, w / 2 - bw / 2), Math.max(1, h / 2 - bw / 2), 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.ellipse(0, 0, Math.max(1, w / 2 - sw + bw / 2), Math.max(1, h / 2 - sw + bw / 2), 0, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.lineWidth = sw;
+            applyCanvasBorderDash(ctx, strokeStyle, sw);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
         }
       } else if (s.shape === 'triangle') {
-        ctx.beginPath();
-        ctx.moveTo(0, -h * 0.49);
-        ctx.lineTo(w * 0.49, h * 0.49);
-        ctx.lineTo(-w * 0.49, h * 0.49);
-        ctx.closePath();
         if (fillAlpha > 0.001) {
+          applyCanvasShadow(ctx, s.shadow, shadowUnit);
+          ctx.beginPath();
+          ctx.moveTo(0, -fh * 0.49);
+          ctx.lineTo(fw * 0.49, fh * 0.49);
+          ctx.lineTo(-fw * 0.49, fh * 0.49);
+          ctx.closePath();
           ctx.fillStyle = hexToRgba(s.fillColor || '#6366F1', fillAlpha);
           ctx.fill();
+          clearCanvasShadow(ctx);
         }
         if (sw > 0 && strokeAlpha > 0.001) {
+          if (fillAlpha <= 0.001) applyCanvasShadow(ctx, s.shadow, shadowUnit);
           ctx.lineJoin = 'round';
           ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-          ctx.lineWidth = sw;
-          ctx.stroke();
+          if (strokeStyle === 'double' && sw >= 2.5) {
+            const bw = Math.max(1, sw * 0.34);
+            ctx.lineWidth = bw;
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(0, -h * 0.49);
+            ctx.lineTo(w * 0.49, h * 0.49);
+            ctx.lineTo(-w * 0.49, h * 0.49);
+            ctx.closePath();
+            ctx.stroke();
+            const iw = Math.max(2, w - sw * 1.4);
+            const ih = Math.max(2, h - sw * 1.4);
+            ctx.beginPath();
+            ctx.moveTo(0, -ih * 0.49);
+            ctx.lineTo(iw * 0.49, ih * 0.49);
+            ctx.lineTo(-iw * 0.49, ih * 0.49);
+            ctx.closePath();
+            ctx.stroke();
+          } else {
+            ctx.lineWidth = sw;
+            applyCanvasBorderDash(ctx, strokeStyle, sw);
+            ctx.beginPath();
+            ctx.moveTo(0, -h * 0.49);
+            ctx.lineTo(w * 0.49, h * 0.49);
+            ctx.lineTo(-w * 0.49, h * 0.49);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
         }
       } else {
-        ctx.beginPath();
-        ctx.moveTo(-w / 2, 0);
-        ctx.lineTo(w / 2, 0);
-        ctx.lineCap = 'round';
+        applyCanvasShadow(ctx, s.shadow, shadowUnit);
         ctx.strokeStyle = hexToRgba(s.strokeColor || '#0F172A', strokeAlpha);
-        ctx.lineWidth = lw || 4;
-        ctx.stroke();
+        const effLw = lw || 4;
+        if (strokeStyle === 'double' && effLw >= 2.5) {
+          const bw = Math.max(1, effLw * 0.32);
+          ctx.lineWidth = bw;
+          ctx.setLineDash([]);
+          const dy = effLw * 0.34;
+          ctx.beginPath();
+          ctx.moveTo(-w / 2, -dy);
+          ctx.lineTo(w / 2, -dy);
+          ctx.moveTo(-w / 2, dy);
+          ctx.lineTo(w / 2, dy);
+          ctx.stroke();
+        } else {
+          ctx.lineCap = strokeStyle === 'dotted' ? 'round' : 'butt';
+          ctx.lineWidth = effLw;
+          applyCanvasBorderDash(ctx, strokeStyle, effLw);
+          ctx.beginPath();
+          ctx.moveTo(-w / 2, 0);
+          ctx.lineTo(w / 2, 0);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
       }
       ctx.restore();
     }

@@ -11,6 +11,8 @@ import type {
 import { createLeningradSeedProject } from '../src/shared/defaultProject.ts';
 import { ensureShotPlaceholders } from '../src/shared/storyBlueprint.ts';
 import { resolveObjectTransition } from '../src/shared/sceneTransitions.ts';
+import { normalizeOptionalObjectShadow } from '../src/shared/objectShadow.ts';
+import { normalizeObjectBorderStyle } from '../src/shared/objectBorder.ts';
 
 export const ROOT_DIR = process.cwd();
 export const DATA_DIR = path.resolve(ROOT_DIR, 'data');
@@ -164,9 +166,11 @@ function normalizeSubtitle(raw: any, sceneIndex: number): SubtitleConfig {
     bgStyle: s.bgStyle === 'line' ? 'line' : 'box',
     borderColor: typeof s.borderColor === 'string' ? s.borderColor : base.borderColor,
     borderWidth: asNum(s.borderWidth, 1),
+    borderStyle: normalizeObjectBorderStyle(s.borderStyle, 'solid'),
     borderEnabled: typeof s.borderEnabled === 'boolean' ? s.borderEnabled : undefined,
     borderOpacity: asNum(s.borderOpacity, 0.16),
     borderRadius: asNum(s.borderRadius, 6),
+    padding: s.padding == null ? base.padding : clamp(asNum(s.padding, 12), 0, 160),
     wordByWord: typeof s.wordByWord === 'boolean' ? s.wordByWord : false,
     maxWordsPerLine: asNum(s.maxWordsPerLine, 0),
     activeWordColor: typeof s.activeWordColor === 'string' ? s.activeWordColor : '#FACC15',
@@ -268,9 +272,24 @@ function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number)
     bgOpacity: asNum(raw.bgOpacity, 0),
     borderColor: typeof raw.borderColor === 'string' ? raw.borderColor : base.borderColor,
     borderWidth: asNum(raw.borderWidth, 0),
+    borderStyle: normalizeObjectBorderStyle(raw.borderStyle, 'solid'),
     borderEnabled: typeof raw.borderEnabled === 'boolean' ? raw.borderEnabled : undefined,
     borderOpacity: asNum(raw.borderOpacity, 0.35),
     borderRadius: asNum(raw.borderRadius, 12),
+    ...(raw.padding == null ? {} : { padding: clamp(asNum(raw.padding, 16), 0, 160) }),
+    ...(typeof raw.minHeightPct === 'number' && Number.isFinite(raw.minHeightPct)
+      ? { minHeightPct: clamp(raw.minHeightPct, 0, 100) }
+      : {}),
+    ...(typeof raw.cueIndex === 'number' && Number.isFinite(raw.cueIndex)
+      ? { cueIndex: Math.max(0, Math.floor(raw.cueIndex)) }
+      : {}),
+    ...(typeof raw.endCueIndex === 'number' && Number.isFinite(raw.endCueIndex)
+      ? { endCueIndex: Math.max(0, Math.floor(raw.endCueIndex)) }
+      : {}),
+    ...(typeof raw.anchorPhrase === 'string' ? { anchorPhrase: raw.anchorPhrase } : {}),
+    ...(normalizeOptionalObjectShadow(raw.shadow)
+      ? { shadow: normalizeOptionalObjectShadow(raw.shadow) }
+      : {}),
     keyframes: Array.isArray(raw.keyframes) && raw.keyframes.length > 0
       ? raw.keyframes.map((k: any, i: number) => ({
           id: typeof k?.id === 'string' && k.id.trim() ? k.id : `kf-${i}`,
@@ -427,6 +446,12 @@ function normalizeProject(p: ComicProject): ComicProject {
                     typeof s.placeholderLayerId === 'string' && s.placeholderLayerId.trim()
                       ? s.placeholderLayerId
                       : undefined,
+                  ...(typeof s.startCueIndex === 'number' && Number.isFinite(s.startCueIndex)
+                    ? { startCueIndex: Math.max(0, Math.floor(s.startCueIndex)) }
+                    : {}),
+                  ...(typeof s.endCueIndex === 'number' && Number.isFinite(s.endCueIndex)
+                    ? { endCueIndex: Math.max(0, Math.floor(s.endCueIndex)) }
+                    : {}),
                 };
               }),
           }
@@ -465,6 +490,8 @@ function normalizeProject(p: ComicProject): ComicProject {
         ? {
             shapes: sc.shapes.map((sh: any) => ({
               ...sh,
+              strokeStyle: normalizeObjectBorderStyle(sh?.strokeStyle, 'solid'),
+              padding: sh?.padding == null ? 0 : clamp(asNum(sh.padding, 0), 0, 160),
               visibleFromSec: typeof sh?.visibleFromSec === 'number' ? sh.visibleFromSec : 0,
               visibleToSec: typeof sh?.visibleToSec === 'number' ? sh.visibleToSec : null,
               ...(sh?.transitionIn && typeof sh.transitionIn === 'object'
@@ -472,6 +499,9 @@ function normalizeProject(p: ComicProject): ComicProject {
                 : {}),
               ...(sh?.transitionOut && typeof sh.transitionOut === 'object'
                 ? { transitionOut: resolveObjectTransition(sh.transitionOut as ObjectTransitionConfig) }
+                : {}),
+              ...(normalizeOptionalObjectShadow(sh?.shadow)
+                ? { shadow: normalizeOptionalObjectShadow(sh.shadow) }
                 : {}),
             })),
           }
@@ -485,11 +515,27 @@ function normalizeProject(p: ComicProject): ComicProject {
           mediaType: l.mediaType ?? (/(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(l.imageSrc || '') ? 'video' : 'image'),
           visibleFromSec: typeof l.visibleFromSec === 'number' ? l.visibleFromSec : 0,
           visibleToSec: typeof l.visibleToSec === 'number' ? l.visibleToSec : null,
+          ...(typeof l.borderEnabled === 'boolean' ? { borderEnabled: l.borderEnabled } : {}),
+          ...(typeof l.borderColor === 'string' ? { borderColor: l.borderColor } : {}),
+          ...(l.borderWidth == null ? {} : { borderWidth: clamp(asNum(l.borderWidth, 0), 0, 48) }),
+          ...(l.borderStyle == null
+            ? {}
+            : { borderStyle: normalizeObjectBorderStyle(l.borderStyle, 'solid') }),
+          ...(l.borderOpacity == null ? {} : { borderOpacity: clamp(asNum(l.borderOpacity, 1), 0, 1) }),
+          ...(l.borderRadius == null ? {} : { borderRadius: clamp(asNum(l.borderRadius, 0), 0, 240) }),
+          ...(l.padding == null ? {} : { padding: clamp(asNum(l.padding, 0), 0, 160) }),
+          ...(typeof l.paddingBgColor === 'string' ? { paddingBgColor: l.paddingBgColor } : {}),
+          ...(l.paddingBgOpacity == null
+            ? {}
+            : { paddingBgOpacity: clamp(asNum(l.paddingBgOpacity, 0), 0, 1) }),
           ...(l.transitionIn && typeof l.transitionIn === 'object'
             ? { transitionIn: resolveObjectTransition(l.transitionIn as ObjectTransitionConfig) }
             : {}),
           ...(l.transitionOut && typeof l.transitionOut === 'object'
             ? { transitionOut: resolveObjectTransition(l.transitionOut as ObjectTransitionConfig) }
+            : {}),
+          ...(normalizeOptionalObjectShadow(l.shadow)
+            ? { shadow: normalizeOptionalObjectShadow(l.shadow) }
             : {}),
           keyframes: (l.keyframes || []).map((k: any) => ({
             ...k,

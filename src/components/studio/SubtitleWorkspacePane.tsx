@@ -25,7 +25,9 @@ import {
   Underline,
   X,
 } from 'lucide-react';
-import type { ComicProject, ComicScene, SubtitleConfig } from '../../shared/comicTypes';
+import type { ComicProject, ComicScene, ObjectBorderStyle, SubtitleConfig } from '../../shared/comicTypes';
+import { OBJECT_BORDER_STYLE_OPTIONS } from '../../shared/objectBorder';
+import { extractSubtitleStyleProps, syncSubtitleStyleAcrossScenes } from '../../shared/subtitleSync';
 import {
   buildSentenceCuesFromText,
   getSubtitleCueClipboard,
@@ -198,34 +200,12 @@ export function SubtitleWorkspacePane({
   };
 
   const handleApplyStyleToAll = () => {
-    const style = scene.subtitle;
     onUpdateProject({
-      scenes: project.scenes.map((s) => ({
-        ...s,
-        subtitle: {
-          ...s.subtitle,
-          fontFamily: style.fontFamily,
-          textAlign: style.textAlign,
-          textColor: style.textColor,
-          bgColor: style.bgColor,
-          bgOpacity: style.bgOpacity,
-          bgStyle: style.bgStyle,
-          fontSize: style.fontSize,
-          titleFontSize: style.titleFontSize,
-          bold: style.bold,
-          italic: style.italic,
-          underline: style.underline,
-          strikethrough: style.strikethrough,
-          borderEnabled: style.borderEnabled,
-          borderColor: style.borderColor,
-          borderWidth: style.borderWidth,
-          borderOpacity: style.borderOpacity,
-          borderRadius: style.borderRadius,
-          wordByWord: style.wordByWord,
-          maxWordsPerLine: style.maxWordsPerLine,
-          activeWordColor: style.activeWordColor,
-        },
-      })),
+      globalSubtitleEnabled: true,
+      scenes: syncSubtitleStyleAcrossScenes(
+        project.scenes,
+        extractSubtitleStyleProps(scene.subtitle)
+      ),
     });
   };
 
@@ -1188,6 +1168,41 @@ export function SubtitleWorkspacePane({
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">Gaya Border</label>
+                    <select
+                      value={scene.subtitle.borderStyle ?? 'solid'}
+                      onChange={(e) =>
+                        onUpdateSubtitle({ borderStyle: e.target.value as ObjectBorderStyle })
+                      }
+                      className="h-8 w-full rounded border border-[#242938] bg-[#0B0D12] px-2 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                    >
+                      {OBJECT_BORDER_STYLE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px] text-slate-400">
+                      <span>Padding Dalam</span>
+                      <span className="font-mono tabular-nums text-slate-200">
+                        {Math.round(scene.subtitle.padding ?? 18)}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={64}
+                      step={2}
+                      value={scene.subtitle.padding ?? 18}
+                      onChange={(e) =>
+                        onUpdateSubtitle({ padding: parseFloat(e.target.value) })
+                      }
+                      className="mt-1.5 w-full accent-[#6366F1]"
+                    />
+                  </div>
                   <div>
                     <label className="mb-1 block text-[11px] text-slate-400">Warna Border</label>
                     <input

@@ -440,8 +440,8 @@ export function SceneRail({
           <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-indigo-950">
             {typeof busyPercent === 'number' ? (
               <div
-                className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
-                style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+                className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-150 will-change-transform"
+                style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, busyPercent / 100))})` }}
               />
             ) : (
               <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
@@ -1693,8 +1693,8 @@ export function SceneRail({
                 <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-indigo-950">
                   {typeof assetBusyPercent === 'number' ? (
                     <div
-                      className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
-                      style={{ width: `${Math.max(4, Math.min(100, assetBusyPercent))}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-150 will-change-transform"
+                      style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, assetBusyPercent / 100))})` }}
                     />
                   ) : (
                     <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />

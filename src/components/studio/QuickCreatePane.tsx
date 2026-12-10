@@ -9,6 +9,7 @@ import {
   Download,
   FileText,
   Film,
+  Layers,
   Loader2,
   Mic,
   Music,
@@ -40,6 +41,7 @@ export type QuickPipelineStageId =
   | 'narration'
   | 'voiceover'
   | 'subtitle'
+  | 'shots'
   | 'animation'
   | 'audio';
 
@@ -188,6 +190,8 @@ function StageIcon({ id }: { id: QuickPipelineStageId }) {
       return <Mic className="h-4 w-4" />;
     case 'subtitle':
       return <Captions className="h-4 w-4" />;
+    case 'shots':
+      return <Layers className="h-4 w-4" />;
     case 'animation':
       return <Clapperboard className="h-4 w-4" />;
     case 'audio':
@@ -873,7 +877,7 @@ export function QuickCreatePane({
                           ? `${activeStage.order}. ${activeStage.title}`
                           : hasStarted
                             ? 'Proses Dihentikan'
-                            : 'Siap Memproses 5 Tahap'}
+                            : `Siap Memproses ${stages.length} Tahap`}
                   </h2>
                 </div>
 
@@ -897,14 +901,14 @@ export function QuickCreatePane({
 
               <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[#090B10]">
                 <div
-                  className={`h-full rounded-full transition-[width] duration-300 ${
+                  className={`h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform ${
                     errorMessage
                       ? 'bg-rose-500'
                       : previewReady || resultVideoUrl
                         ? 'bg-emerald-500'
                         : 'bg-[#6366F1]'
                   }`}
-                  style={{ width: `${Math.max(hasStarted ? 3 : 0, Math.min(100, overallPercent))}%` }}
+                  style={{ transform: `scaleX(${Math.max(hasStarted ? 0.03 : 0, Math.min(1, overallPercent / 100))})` }}
                 />
               </div>
 
@@ -919,7 +923,7 @@ export function QuickCreatePane({
               )}
             </div>
 
-            {/* 5-Stage Stepper */}
+            {/* 6-Stage Stepper */}
             <div className="divide-y divide-[#242938]">
               {stages.map((stage) => {
                 const isRunning = stage.status === 'running';
@@ -1053,7 +1057,7 @@ export function QuickCreatePane({
                       className="mt-2.5 ml-[46px] h-1.5 overflow-hidden rounded-full border border-[#1E2331] bg-[#090B10]"
                     >
                       <div
-                        className={`h-full rounded-full transition-[width] duration-300 ${
+                        className={`h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform ${
                           isDone
                             ? 'bg-emerald-500'
                             : isRunning
@@ -1064,7 +1068,7 @@ export function QuickCreatePane({
                                   ? 'bg-amber-500'
                                   : 'bg-slate-700/40'
                         }`}
-                        style={{ width: `${barWidth}%` }}
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, barWidth / 100))})` }}
                       />
                     </div>
                   </div>
@@ -1317,8 +1321,8 @@ export function QuickCreatePane({
                           </div>
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#090B10]">
                             <div
-                              className="h-full rounded-full bg-[#6366F1] transition-[width] duration-200"
-                              style={{ width: `${Math.max(5, Math.min(100, renderProgress))}%` }}
+                              className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-200 will-change-transform"
+                              style={{ transform: `scaleX(${Math.max(0.05, Math.min(1, renderProgress / 100))})` }}
                             />
                           </div>
                         </div>

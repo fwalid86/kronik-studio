@@ -99,7 +99,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -146,7 +152,13 @@
                 "scale": 0.48,
                 "rotation": -3,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-ocs1-2",
@@ -156,7 +168,13 @@
                 "scale": 0.45,
                 "rotation": -1.5,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -185,6 +203,14 @@
             "transitionIn": {
               "mode": "zoom-in",
               "durationSec": 0.3
+            },
+            "shadow": {
+              "enabled": false,
+              "color": "#020617",
+              "opacity": 0.6,
+              "blur": 24,
+              "offsetX": 0,
+              "offsetY": 10
             }
           }
         ],
@@ -223,7 +249,13 @@
                 "scale": 0.85,
                 "rotation": 0,
                 "opacity": 0,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "tc1-1",
@@ -233,9 +265,65 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
-            ]
+            ],
+            "shadow": {
+              "enabled": false,
+              "color": "#020617",
+              "opacity": 0.6,
+              "blur": 24,
+              "offsetX": 0,
+              "offsetY": 10
+            }
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "TAG",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 71,
+            "widthPct": 40,
+            "fontSize": 28,
+            "fontFamily": "mono",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "borderEnabled": false,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 71,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "tag"
           },
           {
             "id": "txt-cs1-stat",
@@ -287,7 +375,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -445,7 +539,47 @@
               "end": 5.445416
             }
           ]
-        }
+        },
+        "titleCard": {
+          "enabled": false,
+          "kicker": "ADEGAN 01",
+          "text": "Pembukaan Berkas 305",
+          "visibleFromSec": 0,
+          "visibleToSec": null,
+          "xPct": 50,
+          "yPct": 19,
+          "widthPct": 86,
+          "fontSize": 38,
+          "fontFamily": "serif",
+          "textAlign": "left",
+          "textColor": "#F7F4EE",
+          "accentColor": "#E9A23B",
+          "bgColor": "#141210",
+          "bgOpacity": 0,
+          "borderColor": "#E9A23B",
+          "borderWidth": 0,
+          "borderOpacity": 0.35,
+          "borderRadius": 12,
+          "keyframes": [
+            {
+              "id": "kf-0",
+              "time": 0,
+              "x": 50,
+              "y": 19,
+              "scale": 1,
+              "rotation": 0,
+              "opacity": 1,
+              "easing": "easeInOut",
+              "bezierCp": [
+                0.42,
+                0,
+                0.58,
+                1
+              ]
+            }
+          ]
+        },
+        "markers": []
       },
       {
         "id": "cooper-short-s2",
@@ -502,7 +636,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -545,7 +685,13 @@
                 "scale": 0.26,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs2a2",
@@ -555,7 +701,13 @@
                 "scale": 0.26,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -598,7 +750,13 @@
                 "scale": 0.26,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs2b2",
@@ -608,7 +766,13 @@
                 "scale": 0.26,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -651,7 +815,13 @@
                 "scale": 0.26,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs2c2",
@@ -661,7 +831,13 @@
                 "scale": 0.26,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -765,6 +941,89 @@
         ],
         "textOverlays": [
           {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 02",
+            "text": "Deretan 3 Bukti & Tebusan",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 38,
+            "fontFamily": "serif",
+            "textAlign": "left",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "title"
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "TAG",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 71,
+            "widthPct": 40,
+            "fontSize": 28,
+            "fontFamily": "mono",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "borderEnabled": false,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 71,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "tag"
+          },
+          {
             "id": "txt-cs2-hdr",
             "enabled": true,
             "kicker": "BERKAS PENERBANGAN 305",
@@ -814,7 +1073,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -868,7 +1133,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -922,7 +1193,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -976,7 +1253,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -1123,7 +1406,48 @@
               "end": 5.06275
             }
           ]
-        }
+        },
+        "titleCard": {
+          "enabled": false,
+          "kicker": "ADEGAN 02",
+          "text": "Deretan 3 Bukti & Tebusan",
+          "visibleFromSec": 0,
+          "visibleToSec": null,
+          "xPct": 50,
+          "yPct": 19,
+          "widthPct": 86,
+          "fontSize": 38,
+          "fontFamily": "serif",
+          "textAlign": "left",
+          "textColor": "#F7F4EE",
+          "accentColor": "#E9A23B",
+          "bgColor": "#141210",
+          "bgOpacity": 0,
+          "borderColor": "#E9A23B",
+          "borderWidth": 0,
+          "borderOpacity": 0.35,
+          "borderRadius": 12,
+          "keyframes": [
+            {
+              "id": "kf-0",
+              "time": 0,
+              "x": 50,
+              "y": 19,
+              "scale": 1,
+              "rotation": 0,
+              "opacity": 1,
+              "easing": "easeInOut",
+              "bezierCp": [
+                0.42,
+                0,
+                0.58,
+                1
+              ]
+            }
+          ]
+        },
+        "audioObjects": [],
+        "markers": []
       },
       {
         "id": "cooper-short-s3",
@@ -1209,7 +1533,13 @@
                 "scale": 1.04,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -1251,7 +1581,13 @@
                 "scale": 0.49,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs3-2",
@@ -1261,7 +1597,13 @@
                 "scale": 0.52,
                 "rotation": 1.2,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -1320,6 +1662,89 @@
         ],
         "textOverlays": [
           {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 03",
+            "text": "Terjun di Tengah Badai",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 38,
+            "fontFamily": "serif",
+            "textAlign": "left",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "title"
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "TAG",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 71,
+            "widthPct": 40,
+            "fontSize": 28,
+            "fontFamily": "mono",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "borderEnabled": false,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 71,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "tag"
+          },
+          {
             "id": "txt-cs3-a",
             "enabled": true,
             "kicker": "WAKTU LOMPAT",
@@ -1369,7 +1794,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -1423,7 +1854,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -1570,7 +2007,48 @@
               "end": 5.075540999999999
             }
           ]
-        }
+        },
+        "titleCard": {
+          "enabled": false,
+          "kicker": "ADEGAN 03",
+          "text": "Terjun di Tengah Badai",
+          "visibleFromSec": 0,
+          "visibleToSec": null,
+          "xPct": 50,
+          "yPct": 19,
+          "widthPct": 86,
+          "fontSize": 38,
+          "fontFamily": "serif",
+          "textAlign": "left",
+          "textColor": "#F7F4EE",
+          "accentColor": "#E9A23B",
+          "bgColor": "#141210",
+          "bgOpacity": 0,
+          "borderColor": "#E9A23B",
+          "borderWidth": 0,
+          "borderOpacity": 0.35,
+          "borderRadius": 12,
+          "keyframes": [
+            {
+              "id": "kf-0",
+              "time": 0,
+              "x": 50,
+              "y": 19,
+              "scale": 1,
+              "rotation": 0,
+              "opacity": 1,
+              "easing": "easeInOut",
+              "bezierCp": [
+                0.42,
+                0,
+                0.58,
+                1
+              ]
+            }
+          ]
+        },
+        "audioObjects": [],
+        "markers": []
       },
       {
         "id": "cooper-short-s4",
@@ -1627,7 +2105,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -1653,7 +2137,13 @@
                 "scale": 0.06,
                 "rotation": 0,
                 "opacity": 0,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4a1",
@@ -1663,7 +2153,13 @@
                 "scale": 0.31,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4a2",
@@ -1673,7 +2169,13 @@
                 "scale": 0.25,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4a3",
@@ -1683,7 +2185,13 @@
                 "scale": 0.25,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -1709,7 +2217,13 @@
                 "scale": 0.06,
                 "rotation": 0,
                 "opacity": 0,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4b1",
@@ -1719,7 +2233,13 @@
                 "scale": 0.25,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4b2",
@@ -1729,7 +2249,13 @@
                 "scale": 0.31,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4b3",
@@ -1739,7 +2265,13 @@
                 "scale": 0.25,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4b4",
@@ -1749,7 +2281,13 @@
                 "scale": 0.25,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -1775,7 +2313,13 @@
                 "scale": 0.06,
                 "rotation": 0,
                 "opacity": 0,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4c1",
@@ -1785,7 +2329,13 @@
                 "scale": 0.25,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4c2",
@@ -1795,7 +2345,13 @@
                 "scale": 0.31,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs4c3",
@@ -1805,7 +2361,13 @@
                 "scale": 0.25,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -1889,6 +2451,89 @@
         ],
         "textOverlays": [
           {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 04",
+            "text": "Tiga Temuan Lapangan FBI",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 38,
+            "fontFamily": "serif",
+            "textAlign": "left",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "title"
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "TAG",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 71,
+            "widthPct": 40,
+            "fontSize": 28,
+            "fontFamily": "mono",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "borderEnabled": false,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 71,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "tag"
+          },
+          {
             "id": "txt-cs4-hdr",
             "enabled": true,
             "kicker": "HASIL INVESTIGASI 1971–1980",
@@ -1938,7 +2583,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -1992,7 +2643,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -2046,7 +2703,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -2100,7 +2763,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -2247,7 +2916,48 @@
               "end": 6.8229999999999995
             }
           ]
-        }
+        },
+        "titleCard": {
+          "enabled": false,
+          "kicker": "ADEGAN 04",
+          "text": "Tiga Temuan Lapangan FBI",
+          "visibleFromSec": 0,
+          "visibleToSec": null,
+          "xPct": 50,
+          "yPct": 19,
+          "widthPct": 86,
+          "fontSize": 38,
+          "fontFamily": "serif",
+          "textAlign": "left",
+          "textColor": "#F7F4EE",
+          "accentColor": "#E9A23B",
+          "bgColor": "#141210",
+          "bgOpacity": 0,
+          "borderColor": "#E9A23B",
+          "borderWidth": 0,
+          "borderOpacity": 0.35,
+          "borderRadius": 12,
+          "keyframes": [
+            {
+              "id": "kf-0",
+              "time": 0,
+              "x": 50,
+              "y": 19,
+              "scale": 1,
+              "rotation": 0,
+              "opacity": 1,
+              "easing": "easeInOut",
+              "bezierCp": [
+                0.42,
+                0,
+                0.58,
+                1
+              ]
+            }
+          ]
+        },
+        "audioObjects": [],
+        "markers": []
       },
       {
         "id": "cooper-short-s5",
@@ -2304,7 +3014,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -2330,7 +3046,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 0.52,
-                "easing": "linear"
+                "easing": "linear",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -2372,7 +3094,13 @@
                 "scale": 0.48,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               },
               {
                 "id": "kf-cs5-2",
@@ -2382,7 +3110,13 @@
                 "scale": 0.46,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeInOut"
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -2415,6 +3149,89 @@
           }
         ],
         "textOverlays": [
+          {
+            "id": "__title_card__",
+            "enabled": false,
+            "kicker": "ADEGAN 05",
+            "text": "Arsip Ditutup Tanpa Tersangka",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 19,
+            "widthPct": 86,
+            "fontSize": 38,
+            "fontFamily": "serif",
+            "textAlign": "left",
+            "textColor": "#F7F4EE",
+            "accentColor": "#E9A23B",
+            "bgColor": "#141210",
+            "bgOpacity": 0,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0.35,
+            "borderRadius": 12,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 19,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "title"
+          },
+          {
+            "id": "__title_tag__",
+            "enabled": false,
+            "kicker": "",
+            "text": "TAG",
+            "visibleFromSec": 0,
+            "visibleToSec": null,
+            "xPct": 50,
+            "yPct": 71,
+            "widthPct": 40,
+            "fontSize": 28,
+            "fontFamily": "mono",
+            "textAlign": "center",
+            "textColor": "#F8FAFC",
+            "accentColor": "#F8FAFC",
+            "bgColor": "#000000",
+            "bgOpacity": 0.35,
+            "borderColor": "#E9A23B",
+            "borderWidth": 0,
+            "borderOpacity": 0,
+            "borderRadius": 8,
+            "borderEnabled": false,
+            "keyframes": [
+              {
+                "id": "kf-0",
+                "time": 0,
+                "x": 50,
+                "y": 71,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeInOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              }
+            ],
+            "__kind": "tag"
+          },
           {
             "id": "txt-cs5-a",
             "enabled": true,
@@ -2465,7 +3282,29 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
+              },
+              {
+                "id": "kf-1796925288628-f6w",
+                "time": 4.2,
+                "x": 28.1,
+                "y": 57,
+                "scale": 1,
+                "rotation": 0,
+                "opacity": 1,
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           },
@@ -2519,7 +3358,13 @@
                 "scale": 1,
                 "rotation": 0,
                 "opacity": 1,
-                "easing": "easeOut"
+                "easing": "easeOut",
+                "bezierCp": [
+                  0.42,
+                  0,
+                  0.58,
+                  1
+                ]
               }
             ]
           }
@@ -2661,10 +3506,51 @@
               "end": 5.777041
             }
           ]
-        }
+        },
+        "titleCard": {
+          "enabled": false,
+          "kicker": "ADEGAN 05",
+          "text": "Arsip Ditutup Tanpa Tersangka",
+          "visibleFromSec": 0,
+          "visibleToSec": null,
+          "xPct": 50,
+          "yPct": 19,
+          "widthPct": 86,
+          "fontSize": 38,
+          "fontFamily": "serif",
+          "textAlign": "left",
+          "textColor": "#F7F4EE",
+          "accentColor": "#E9A23B",
+          "bgColor": "#141210",
+          "bgOpacity": 0,
+          "borderColor": "#E9A23B",
+          "borderWidth": 0,
+          "borderOpacity": 0.35,
+          "borderRadius": 12,
+          "keyframes": [
+            {
+              "id": "kf-0",
+              "time": 0,
+              "x": 50,
+              "y": 19,
+              "scale": 1,
+              "rotation": 0,
+              "opacity": 1,
+              "easing": "easeInOut",
+              "bezierCp": [
+                0.42,
+                0,
+                0.58,
+                1
+              ]
+            }
+          ]
+        },
+        "audioObjects": [],
+        "markers": []
       }
     ],
-    "updatedAt": "2026-12-09T10:38:03.127Z"
+    "updatedAt": "2026-12-10T18:03:34.282Z"
   },
   {
     "id": "kronik-berkas-305-investigasi",

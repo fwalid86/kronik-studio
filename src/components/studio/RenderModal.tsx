@@ -420,14 +420,14 @@ export function RenderModal({
             </div>
             <div className="h-2 w-full overflow-hidden rounded bg-slate-800">
               <div
-                className={`h-full transition-all duration-200 ${
+                className={`h-full w-full origin-left transition-transform duration-200 will-change-transform ${
                   job.status === 'error'
                     ? 'bg-red-600'
                     : job.status === 'done'
                       ? 'bg-emerald-500'
                       : 'bg-[#4F46E5]'
                 }`}
-                style={{ width: `${job.progress}%` }}
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, job.progress / 100))})` }}
               />
             </div>
 

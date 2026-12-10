@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -7,9 +8,12 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   CircleDashed,
   Copy,
+  Eye,
   FileAudio,
   FileSearch,
   FileText,
@@ -18,6 +22,7 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutTemplate,
+  Maximize2,
   Mic,
   Music,
   Newspaper,
@@ -39,12 +44,14 @@ import {
 } from 'lucide-react';
 import type {
   AiImageProviderId,
+  AspectRatioMode,
   ComicProject,
   ComicScene,
   FreeImageProviderId,
   NarrationStyleId,
   ProviderStatus,
 } from '../../shared/comicTypes';
+import { formatCssBorder, resolveObjectBorder } from '../../shared/objectBorder';
 import { NARRATION_STYLES } from '../../shared/narrationStyles';
 import { isVideoSrc } from '../../shared/layerMedia';
 import { getEffectiveSceneDuration } from '../../shared/motionEngine';
@@ -123,7 +130,13 @@ interface Props {
       audioOnly?: boolean;
     }
   ) => void;
-  objectTemplates?: Array<{ id: string; name: string; objectCount: number }>;
+  objectTemplates?: Array<{
+    id: string;
+    name: string;
+    objectCount: number;
+    aspectRatio?: AspectRatioMode;
+    previewObjects?: Array<{ kind: 'layer' | 'text' | 'shape'; data: any }>;
+  }>;
   onUploadCueVisualObject?: (
     sceneId: string,
     file: File,
@@ -292,6 +305,23 @@ export function PrepWorkspacePane({
   const [startingResearchJob, setStartingResearchJob] = useState(false);
   const [researchError, setResearchError] = useState<string | null>(null);
   const [showGapReport, setShowGapReport] = useState(false);
+  const [selectedTemplateIdByCue, setSelectedTemplateIdByCue] = useState<Record<string, string>>({});
+  const [floatingPreview, setFloatingPreview] = useState<
+    | { kind: 'image'; title: string; subtitle?: string; src: string }
+    | { kind: 'video'; title: string; subtitle?: string; src: string }
+    | { kind: 'audio'; title: string; subtitle?: string; src: string; badge?: string }
+    | {
+        kind: 'template';
+        title: string;
+        subtitle?: string;
+        templateId: string;
+        objectCount: number;
+        aspectRatio: AspectRatioMode;
+        previewObjects: Array<{ kind: 'layer' | 'text' | 'shape'; data: any }>;
+        targetCue?: { sceneId: string; cueId: string; cueStart: number; cueEnd: number };
+      }
+    | null
+  >(null);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const cueStopCheckRef = useRef<number | null>(null);
 
@@ -451,6 +481,75 @@ export function PrepWorkspacePane({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!floatingPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFloatingPreview(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [floatingPreview]);
+
+  const stopInlineAudio = () => {
+    clearCueStopCheck();
+    if (audioPreviewRef.current) {
+      audioPreviewRef.current.pause();
+    }
+    setPlayingAudioSceneId(null);
+  };
+
+  const openMediaModal = (
+    title: string,
+    src: string,
+    mediaType?: 'image' | 'video',
+    subtitle?: string
+  ) => {
+    stopInlineAudio();
+    const isVid = mediaType === 'video' || isVideoSrc(src);
+    setFloatingPreview({
+      kind: isVid ? 'video' : 'image',
+      title,
+      subtitle,
+      src,
+    });
+  };
+
+  const openAudioModal = (
+    title: string,
+    src: string,
+    badge?: string,
+    subtitle?: string
+  ) => {
+    stopInlineAudio();
+    setFloatingPreview({
+      kind: 'audio',
+      title,
+      subtitle,
+      src,
+      badge,
+    });
+  };
+
+  const openTemplateModal = (
+    tpl: NonNullable<Props['objectTemplates']>[number],
+    targetCue?: { sceneId: string; cueId: string; cueStart: number; cueEnd: number },
+    subtitle?: string
+  ) => {
+    stopInlineAudio();
+    setFloatingPreview({
+      kind: 'template',
+      title: tpl.name,
+      subtitle: subtitle || `${tpl.objectCount} objek tersimpan`,
+      templateId: tpl.id,
+      objectCount: tpl.objectCount,
+      aspectRatio: tpl.aspectRatio || (project.aspectRatio === '16:9' ? '16:9' : '9:16'),
+      previewObjects: tpl.previewObjects || [],
+      targetCue,
+    });
+  };
 
   const ensureAudioPreview = () => {
     if (!audioPreviewRef.current) {
@@ -856,7 +955,8 @@ export function PrepWorkspacePane({
     mediaType: 'image' | 'video' | undefined,
     isPlaceholder: boolean,
     label: string,
-    sizeClass = 'h-24 w-36'
+    sizeClass = 'h-24 w-36',
+    subtitle?: string
   ) => {
     if (!src || isPlaceholder || brokenMediaUrls[src]) {
       return (
@@ -884,8 +984,12 @@ export function PrepWorkspacePane({
 
     if (mediaType === 'video' || isVideoSrc(src)) {
       return (
-        <div
-          className={`relative ${sizeClass} shrink-0 overflow-hidden rounded-md border border-[#242938] bg-[#090B10]`}
+        <button
+          type="button"
+          onClick={() => openMediaModal(label, src, 'video', subtitle)}
+          aria-label={`Pratinjau ${label}`}
+          title={`Klik untuk pratinjau video ${label}`}
+          className={`group relative ${sizeClass} shrink-0 overflow-hidden rounded-md border border-[#242938] bg-[#090B10] text-left transition-colors hover:border-[#6366F1]/70`}
         >
           <video
             src={src}
@@ -897,13 +1001,21 @@ export function PrepWorkspacePane({
           <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
             VIDEO
           </span>
-        </div>
+          <span className="pointer-events-none absolute top-1 left-1 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-slate-100 opacity-85 transition-opacity group-hover:opacity-100">
+            <Maximize2 className="h-2.5 w-2.5 text-indigo-300" />
+            <span>Pratinjau</span>
+          </span>
+        </button>
       );
     }
 
     return (
-      <div
-        className={`${sizeClass} shrink-0 overflow-hidden rounded-md border border-[#242938] bg-[#090B10]`}
+      <button
+        type="button"
+        onClick={() => openMediaModal(label, src, 'image', subtitle)}
+        aria-label={`Pratinjau ${label}`}
+        title={`Klik untuk pratinjau gambar ${label}`}
+        className={`group relative ${sizeClass} shrink-0 overflow-hidden rounded-md border border-[#242938] bg-[#090B10] text-left transition-colors hover:border-[#6366F1]/70`}
       >
         <img
           src={src}
@@ -921,7 +1033,11 @@ export function PrepWorkspacePane({
           onError={() => setBrokenMediaUrls((prev) => ({ ...prev, [src]: true }))}
           className="h-full w-full object-cover"
         />
-      </div>
+        <span className="pointer-events-none absolute top-1 left-1 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-slate-100 opacity-0 transition-opacity group-hover:opacity-100">
+          <Maximize2 className="h-2.5 w-2.5 text-indigo-300" />
+          <span>Pratinjau</span>
+        </span>
+      </button>
     );
   };
 
@@ -943,13 +1059,13 @@ export function PrepWorkspacePane({
             <div className="mt-2 flex flex-wrap items-center gap-4">
               <div className="h-1.5 w-44 overflow-hidden rounded-sm bg-[#181C27] sm:w-56">
                 <div
-                  className={`h-full transition-all ${
+                  className={`h-full w-full origin-left transition-transform duration-200 will-change-transform ${
                     progressPct === 100 ? 'bg-emerald-500' : 'bg-[#6366F1]'
                   }`}
-                  style={{ width: `${progressPct}%` }}
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
                 />
               </div>
-              <div className="flex items-center gap-2 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                 <Music className="h-3.5 w-3.5 text-slate-500" />
                 <span>
                   BGM:{' '}
@@ -958,6 +1074,22 @@ export function PrepWorkspacePane({
                       (project.audioSettings.bgmSrc ? 'Terpasang' : 'Belum ada')}
                   </strong>
                 </span>
+                {project.audioSettings.bgmSrc && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAudioModal(
+                        project.audioSettings.bgmName || 'Musik Latar (BGM)',
+                        project.audioSettings.bgmSrc!,
+                        'BGM Proyek'
+                      )
+                    }
+                    className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-emerald-200 hover:border-emerald-500/60 hover:text-white whitespace-nowrap"
+                  >
+                    <Eye className="h-3 w-3 text-emerald-300" />
+                    <span>Pratinjau BGM</span>
+                  </button>
+                )}
                 <label className="cursor-pointer font-medium text-indigo-300 hover:text-indigo-200 whitespace-nowrap">
                   {project.audioSettings.bgmSrc ? 'Ganti BGM' : 'Unggah BGM'}
                   <input
@@ -971,6 +1103,19 @@ export function PrepWorkspacePane({
                     }}
                   />
                 </label>
+                {objectTemplates.length > 0 && (
+                  <>
+                    <span className="text-slate-700" aria-hidden="true">|</span>
+                    <button
+                      type="button"
+                      onClick={() => openTemplateModal(objectTemplates[0])}
+                      className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-amber-200 hover:border-amber-500/60 hover:text-white whitespace-nowrap"
+                    >
+                      <LayoutTemplate className="h-3 w-3 text-amber-300" />
+                      <span>Pratinjau Template ({objectTemplates.length})</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1136,8 +1281,8 @@ export function PrepWorkspacePane({
                 </div>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-emerald-950/80">
                   <div
-                    className="h-full rounded-full bg-emerald-400 transition-all duration-150"
-                    style={{ width: `${Math.max(4, Math.min(100, researchJob.progress))}%` }}
+                    className="h-full w-full origin-left rounded-full bg-emerald-400 transition-transform duration-150 will-change-transform"
+                    style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, researchJob.progress / 100))})` }}
                   />
                 </div>
               </div>
@@ -1229,8 +1374,8 @@ export function PrepWorkspacePane({
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-indigo-950/80">
                   {typeof busyPercent === 'number' ? (
                     <div
-                      className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
-                      style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-150 will-change-transform"
+                      style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, busyPercent / 100))})` }}
                     />
                   ) : (
                     <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
@@ -2233,6 +2378,23 @@ export function PrepWorkspacePane({
                           </button>
                           <button
                             type="button"
+                            onClick={() =>
+                              openAudioModal(
+                                `VO Adegan ${selectedAudit.sceneIndex + 1}`,
+                                selectedScene.audio.src!,
+                                'Voiceover',
+                                selectedScene.title
+                              )
+                            }
+                            aria-label={`Pratinjau modal audio VO Adegan ${selectedAudit.sceneIndex + 1}`}
+                            title="Pratinjau audio voiceover di modal melayang"
+                            className="inline-flex h-8 items-center gap-1 rounded-md border border-[#242938] bg-[#181C27] px-2.5 text-xs font-medium text-emerald-200 hover:border-emerald-500/60 hover:text-white"
+                          >
+                            <Eye className="h-3.5 w-3.5 text-emerald-300" />
+                            <span>Pratinjau</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
                               if (
                                 playingAudioSceneId === selectedScene.id &&
@@ -3037,19 +3199,35 @@ export function PrepWorkspacePane({
                                           key={layerObj.id}
                                           className="inline-flex items-center gap-1.5 rounded border border-[#2A3042] bg-[#181C27] px-2 py-1 text-[11px] text-slate-200"
                                         >
-                                          {layerObj.mediaType === 'video' ||
-                                          isVideoSrc(layerObj.imageSrc) ? (
-                                            <Film className="h-3 w-3 shrink-0 text-indigo-300" />
-                                          ) : (
-                                            <img
-                                              src={layerObj.imageSrc}
-                                              alt={layerObj.name}
-                                              className="h-4 w-4 rounded-sm object-cover"
-                                            />
-                                          )}
-                                          <span className="max-w-[130px] truncate font-medium">
-                                            {layerObj.name}
-                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openMediaModal(
+                                                layerObj.name,
+                                                layerObj.imageSrc,
+                                                layerObj.mediaType,
+                                                `Sisipan Pecahan #${cueIdx + 1}`
+                                              )
+                                            }
+                                            title={`Pratinjau ${layerObj.name}`}
+                                            aria-label={`Pratinjau ${layerObj.name}`}
+                                            className="inline-flex items-center gap-1.5 text-left hover:text-indigo-200"
+                                          >
+                                            {layerObj.mediaType === 'video' ||
+                                            isVideoSrc(layerObj.imageSrc) ? (
+                                              <Film className="h-3 w-3 shrink-0 text-indigo-300" />
+                                            ) : (
+                                              <img
+                                                src={layerObj.imageSrc}
+                                                alt={layerObj.name}
+                                                className="h-4 w-4 rounded-sm object-cover"
+                                              />
+                                            )}
+                                            <span className="max-w-[130px] truncate font-medium">
+                                              {layerObj.name}
+                                            </span>
+                                            <Eye className="h-3 w-3 shrink-0 text-indigo-300" />
+                                          </button>
                                           <button
                                             type="button"
                                             onClick={() =>
@@ -3089,9 +3267,25 @@ export function PrepWorkspacePane({
                                                 <Play className="h-3 w-3" />
                                               )}
                                             </button>
-                                            <span className="max-w-[130px] truncate font-medium">
-                                              {audioObj.name}
-                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openAudioModal(
+                                                  audioObj.name,
+                                                  audioObj.src,
+                                                  'Suara / SFX',
+                                                  `Sisipan Pecahan #${cueIdx + 1}`
+                                                )
+                                              }
+                                              title={`Pratinjau ${audioObj.name}`}
+                                              aria-label={`Pratinjau ${audioObj.name}`}
+                                              className="inline-flex items-center gap-1 hover:text-white"
+                                            >
+                                              <span className="max-w-[130px] truncate font-medium">
+                                                {audioObj.name}
+                                              </span>
+                                              <Eye className="h-3 w-3 shrink-0 text-emerald-300" />
+                                            </button>
                                             <button
                                               type="button"
                                               onClick={() =>
@@ -3110,31 +3304,64 @@ export function PrepWorkspacePane({
                                         );
                                       })}
 
-                                      {attached.groups.map(({ group, memberCount }) => (
-                                        <div
-                                          key={group.id}
-                                          className="inline-flex items-center gap-1.5 rounded border border-amber-600/40 bg-amber-950/30 px-2 py-1 text-[11px] text-amber-200"
-                                        >
-                                          <Layers className="h-3 w-3 shrink-0 text-amber-300" />
-                                          <span className="max-w-[150px] truncate font-medium">
-                                            Grup: {group.name} ({memberCount})
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              onRemoveCueAttachment?.(
-                                                selectedScene.id,
-                                                'group',
-                                                group.id
-                                              )
-                                            }
-                                            title="Hapus template grup dari adegan"
-                                            className="ml-0.5 text-amber-300/70 hover:text-red-400"
+                                      {attached.groups.map(({ group, memberCount }) => {
+                                        const groupPreviewObjs = [
+                                          ...selectedScene.layers
+                                            .filter((l) => l.groupId === group.id)
+                                            .map((l) => ({ kind: 'layer' as const, data: l })),
+                                          ...(selectedScene.textOverlays || [])
+                                            .filter((t) => t.groupId === group.id)
+                                            .map((t) => ({ kind: 'text' as const, data: t })),
+                                          ...(selectedScene.shapes || [])
+                                            .filter((s) => s.groupId === group.id)
+                                            .map((s) => ({ kind: 'shape' as const, data: s })),
+                                        ];
+                                        return (
+                                          <div
+                                            key={group.id}
+                                            className="inline-flex items-center gap-1.5 rounded border border-amber-600/40 bg-amber-950/30 px-2 py-1 text-[11px] text-amber-200"
                                           >
-                                            <X className="h-3 w-3" />
-                                          </button>
-                                        </div>
-                                      ))}
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setFloatingPreview({
+                                                  kind: 'template',
+                                                  title: `Grup: ${group.name}`,
+                                                  subtitle: `${memberCount} objek pada Pecahan #${cueIdx + 1}`,
+                                                  templateId: group.id,
+                                                  objectCount: memberCount,
+                                                  aspectRatio:
+                                                    project.aspectRatio === '16:9' ? '16:9' : '9:16',
+                                                  previewObjects: groupPreviewObjs,
+                                                })
+                                              }
+                                              title={`Pratinjau grup ${group.name}`}
+                                              aria-label={`Pratinjau grup ${group.name}`}
+                                              className="inline-flex items-center gap-1 hover:text-white"
+                                            >
+                                              <Layers className="h-3 w-3 shrink-0 text-amber-300" />
+                                              <span className="max-w-[150px] truncate font-medium">
+                                                Grup: {group.name} ({memberCount})
+                                              </span>
+                                              <Eye className="h-3 w-3 shrink-0 text-amber-300" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onRemoveCueAttachment?.(
+                                                  selectedScene.id,
+                                                  'group',
+                                                  group.id
+                                                )
+                                              }
+                                              title="Hapus template grup dari adegan"
+                                              className="ml-0.5 text-amber-300/70 hover:text-red-400"
+                                            >
+                                              <X className="h-3 w-3" />
+                                            </button>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
                                   )}
 
@@ -3251,40 +3478,80 @@ export function PrepWorkspacePane({
                                         </button>
                                       </div>
 
-                                      {objectTemplates.length > 0 && (
-                                        <div className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#141824] px-2">
-                                          <LayoutTemplate className="h-3 w-3 shrink-0 text-amber-300" />
-                                          <select
-                                            aria-label={`Sisipkan template grup untuk pecahan ${cueIdx + 1}`}
-                                            value=""
-                                            onChange={(e) => {
-                                              const tplId = e.target.value;
-                                              if (!tplId) return;
-                                              onInsertObjectTemplateForCue?.(
-                                                selectedScene.id,
-                                                tplId,
-                                                cue.id,
-                                                cue.start,
-                                                cue.end
-                                              );
-                                            }}
-                                            className="h-full max-w-[175px] bg-transparent text-[11px] font-medium text-slate-200 focus:outline-none"
-                                          >
-                                            <option value="" className="bg-[#11141C]">
-                                              Template Grup…
-                                            </option>
-                                            {objectTemplates.map((tpl) => (
-                                              <option
-                                                key={tpl.id}
-                                                value={tpl.id}
-                                                className="bg-[#11141C]"
+                                      {objectTemplates.length > 0 && (() => {
+                                        const activeTplId =
+                                          selectedTemplateIdByCue[cue.id] || objectTemplates[0].id;
+                                        const activeTpl =
+                                          objectTemplates.find((t) => t.id === activeTplId) ||
+                                          objectTemplates[0];
+                                        return (
+                                          <div className="inline-flex h-7 items-center overflow-hidden rounded border border-[#242938] bg-[#141824]">
+                                            <div className="inline-flex h-full items-center gap-1 px-2">
+                                              <LayoutTemplate className="h-3 w-3 shrink-0 text-amber-300" />
+                                              <select
+                                                aria-label={`Pilih template grup untuk pecahan ${cueIdx + 1}`}
+                                                value={activeTpl.id}
+                                                onChange={(e) => {
+                                                  const tplId = e.target.value;
+                                                  setSelectedTemplateIdByCue((prev) => ({
+                                                    ...prev,
+                                                    [cue.id]: tplId,
+                                                  }));
+                                                }}
+                                                className="h-full max-w-[160px] bg-transparent text-[11px] font-medium text-slate-200 focus:outline-none"
                                               >
-                                                {tpl.name} ({tpl.objectCount})
-                                              </option>
-                                            ))}
-                                          </select>
-                                        </div>
-                                      )}
+                                                {objectTemplates.map((tpl) => (
+                                                  <option
+                                                    key={tpl.id}
+                                                    value={tpl.id}
+                                                    className="bg-[#11141C]"
+                                                  >
+                                                    {tpl.name} ({tpl.objectCount})
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openTemplateModal(
+                                                  activeTpl,
+                                                  {
+                                                    sceneId: selectedScene.id,
+                                                    cueId: cue.id,
+                                                    cueStart: cue.start,
+                                                    cueEnd: cue.end,
+                                                  },
+                                                  `${activeTpl.objectCount} objek · Pecahan #${cueIdx + 1}`
+                                                )
+                                              }
+                                              title="Pratinjau template grup di modal melayang"
+                                              aria-label={`Pratinjau template ${activeTpl.name}`}
+                                              className="inline-flex h-full items-center gap-1 border-l border-[#242938] px-2 text-[11px] font-medium text-amber-200 hover:bg-[#1E2433] hover:text-white whitespace-nowrap"
+                                            >
+                                              <Eye className="h-3 w-3" />
+                                              <span>Pratinjau</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onInsertObjectTemplateForCue?.(
+                                                  selectedScene.id,
+                                                  activeTpl.id,
+                                                  cue.id,
+                                                  cue.start,
+                                                  cue.end
+                                                )
+                                              }
+                                              title="Sisipkan template grup ke pecahan ini"
+                                              className="inline-flex h-full items-center gap-1 border-l border-[#242938] px-2 text-[11px] font-medium text-indigo-200 hover:bg-[#1E2433] hover:text-white whitespace-nowrap"
+                                            >
+                                              <Plus className="h-3 w-3" />
+                                              <span>Sisipkan</span>
+                                            </button>
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                   )}
                                 </div>
@@ -3301,6 +3568,336 @@ export function PrepWorkspacePane({
           ) : null}
         </div>
       )}
+
+      {/* Floating Preview Modal (Gambar / Video / Suara / Template) */}
+      {floatingPreview &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pratinjau: ${floatingPreview.title}`}
+            onClick={() => setFloatingPreview(null)}
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[#2A3042] bg-[#11141C] text-slate-100 shadow-2xl"
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between gap-3 border-b border-[#242938] bg-[#141824] px-4 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded border border-[#2A3042] bg-[#181C27] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-indigo-300">
+                      {floatingPreview.kind === 'image'
+                        ? 'Gambar'
+                        : floatingPreview.kind === 'video'
+                          ? 'Video'
+                          : floatingPreview.kind === 'audio'
+                            ? floatingPreview.badge || 'Audio'
+                            : 'Template Grup'}
+                    </span>
+                    <h3 className="truncate text-sm font-semibold text-white">
+                      {floatingPreview.title}
+                    </h3>
+                  </div>
+                  {floatingPreview.subtitle && (
+                    <p className="mt-0.5 truncate text-xs text-slate-400">
+                      {floatingPreview.subtitle}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFloatingPreview(null)}
+                  aria-label="Tutup modal pratinjau"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#242938] bg-[#181C27] text-slate-300 hover:border-slate-500 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div className="studio-scroll flex-1 overflow-y-auto bg-[#090B10] p-4 sm:p-5">
+                {floatingPreview.kind === 'image' && (
+                  <div className="flex items-center justify-center rounded-lg border border-[#242938] bg-black/50 p-2">
+                    <img
+                      src={floatingPreview.src}
+                      alt={floatingPreview.title}
+                      referrerPolicy="no-referrer"
+                      className="max-h-[68vh] w-auto max-w-full rounded object-contain"
+                    />
+                  </div>
+                )}
+
+                {floatingPreview.kind === 'video' && (
+                  <div className="flex items-center justify-center rounded-lg border border-[#242938] bg-black p-2">
+                    <video
+                      src={floatingPreview.src}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="max-h-[68vh] w-full rounded bg-black object-contain"
+                    />
+                  </div>
+                )}
+
+                {floatingPreview.kind === 'audio' && (
+                  <div className="flex flex-col items-center gap-4 rounded-lg border border-[#242938] bg-[#11141C] p-6">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+                      <Volume2 className="h-7 w-7" />
+                    </div>
+                    <div className="text-center">
+                      <p className="text-sm font-semibold text-white">{floatingPreview.title}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {floatingPreview.badge || 'Pratinjau Audio'}
+                      </p>
+                    </div>
+                    <audio
+                      key={floatingPreview.src}
+                      src={floatingPreview.src}
+                      controls
+                      autoPlay
+                      className="w-full max-w-md"
+                    />
+                  </div>
+                )}
+
+                {floatingPreview.kind === 'template' && (
+                  <div className="space-y-4">
+                    {/* Miniature Stage Canvas Preview */}
+                    <div className="flex justify-center">
+                      <div
+                        className={`relative w-full overflow-hidden rounded-lg border border-[#2A3042] bg-[#11141C] shadow-inner ${
+                          floatingPreview.aspectRatio === '9:16'
+                            ? 'max-w-[270px] aspect-[9/16]'
+                            : 'max-w-[540px] aspect-video'
+                        }`}
+                      >
+                        <div
+                          className="pointer-events-none absolute inset-0 opacity-20"
+                          style={{
+                            backgroundImage:
+                              'radial-gradient(circle, rgba(148,163,184,0.35) 1px, transparent 1px)',
+                            backgroundSize: '18px 18px',
+                          }}
+                        />
+                        {floatingPreview.previewObjects.length === 0 ? (
+                          <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                            Template kosong ({floatingPreview.objectCount} objek)
+                          </div>
+                        ) : (
+                          floatingPreview.previewObjects.map((obj, idx) => {
+                            if (obj.kind === 'layer') {
+                              const l = obj.data;
+                              const b = resolveObjectBorder(l, 0.5);
+                              const cssBorder = b.enabled ? formatCssBorder(b.widthPx, b.style, b.colorCss) : undefined;
+                              return (
+                                <div
+                                  key={`tpl-l-${idx}`}
+                                  style={{
+                                    left: `${l.xPct ?? 50}%`,
+                                    top: `${l.yPct ?? 50}%`,
+                                    width: `${l.widthPct ?? 40}%`,
+                                    height: `${l.heightPct ?? 40}%`,
+                                    transform: `translate(-50%, -50%) rotate(${l.rotationDeg ?? 0}deg)`,
+                                    opacity: l.opacity ?? 1,
+                                    boxSizing: 'border-box',
+                                    padding: b.paddingPx > 0 ? `${b.paddingPx}px` : undefined,
+                                    backgroundColor: b.paddingBgOpacity > 0 ? b.paddingBgCss : undefined,
+                                    border: cssBorder,
+                                    borderRadius: b.radiusPx > 0 ? `${b.radiusPx}px` : undefined,
+                                  }}
+                                  className="absolute overflow-hidden"
+                                >
+                                  {l.mediaType === 'video' || isVideoSrc(l.imageSrc) ? (
+                                    <video
+                                      src={l.imageSrc}
+                                      muted
+                                      playsInline
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : l.imageSrc ? (
+                                    <img
+                                      src={l.imageSrc}
+                                      alt={l.name || 'Objek'}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="flex h-full w-full items-center justify-center bg-[#181C27] text-[10px] text-slate-400">
+                                      {l.name || 'Gambar'}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            }
+                            if (obj.kind === 'shape') {
+                              const s = obj.data;
+                              const bStyle = s.strokeStyle || 'solid';
+                              const pad = Math.max(0, Math.round((s.padding || 0) * 0.5));
+                              return (
+                                <div
+                                  key={`tpl-s-${idx}`}
+                                  style={{
+                                    left: `${s.xPct ?? 50}%`,
+                                    top: `${s.yPct ?? 50}%`,
+                                    width: `${s.widthPct ?? 30}%`,
+                                    height: `${s.heightPct ?? 20}%`,
+                                    transform: `translate(-50%, -50%) rotate(${s.rotationDeg ?? 0}deg)`,
+                                    opacity: s.opacity ?? 1,
+                                    padding: pad ? `${pad}px` : undefined,
+                                    boxSizing: 'border-box',
+                                  }}
+                                  className="absolute"
+                                >
+                                  <div
+                                    style={{
+                                      width: '100%',
+                                      height: '100%',
+                                      backgroundColor:
+                                        (s.fillOpacity ?? 1) > 0 ? s.fillColor : 'transparent',
+                                      border:
+                                        (s.strokeWidth ?? 0) > 0
+                                          ? `${Math.max(1, Math.round(s.strokeWidth * 0.55))}px ${bStyle} ${s.strokeColor}`
+                                          : undefined,
+                                      borderRadius:
+                                        s.shapeType === 'ellipse'
+                                          ? '9999px'
+                                          : s.cornerRadius
+                                            ? `${Math.round(s.cornerRadius * 0.55)}px`
+                                            : undefined,
+                                    }}
+                                  />
+                                </div>
+                              );
+                            }
+                            const t = obj.data;
+                            const bStyle = t.borderStyle || 'solid';
+                            const pad = Math.max(2, Math.round((t.padding ?? 8) * 0.45));
+                            return (
+                              <div
+                                key={`tpl-t-${idx}`}
+                                style={{
+                                  left: `${t.xPct ?? 50}%`,
+                                  top: `${t.yPct ?? 50}%`,
+                                  width: `${t.maxWidthPct ?? 60}%`,
+                                  transform: 'translate(-50%, -50%)',
+                                  backgroundColor:
+                                    (t.bgOpacity ?? 0) > 0 ? t.bgColor || '#090B10' : 'transparent',
+                                  color: t.color || '#F8FAFC',
+                                  border:
+                                    (t.borderWidth ?? 0) > 0
+                                      ? `${Math.max(1, Math.round(t.borderWidth * 0.55))}px ${bStyle} ${t.borderColor || '#E5A93C'}`
+                                      : undefined,
+                                  borderRadius: t.borderRadius ? `${Math.round(t.borderRadius * 0.55)}px` : '4px',
+                                  padding: `${pad}px`,
+                                  textAlign: t.align || 'center',
+                                }}
+                                className="absolute text-[10px] leading-tight font-medium shadow"
+                              >
+                                {t.text || 'Teks'}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Itemized object breakdown */}
+                    {floatingPreview.previewObjects.length > 0 && (
+                      <div className="rounded-lg border border-[#242938] bg-[#11141C] p-3">
+                        <p className="mb-2 text-[11px] font-semibold text-slate-300">
+                          Isi Template ({floatingPreview.previewObjects.length} objek)
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {floatingPreview.previewObjects.map((obj, idx) => (
+                            <span
+                              key={`tpl-item-${idx}`}
+                              className="inline-flex items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 py-1 text-[11px] text-slate-200"
+                            >
+                              <span className="font-mono text-[10px] uppercase text-indigo-300">
+                                {obj.kind}
+                              </span>
+                              <span className="max-w-[160px] truncate">
+                                {obj.kind === 'text'
+                                  ? obj.data.text || 'Teks'
+                                  : obj.data.name || obj.data.shapeType || 'Objek'}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#242938] bg-[#141824] px-4 py-2.5">
+                <span className="text-[11px] text-slate-500">Tekan Esc atau klik luar untuk menutup</span>
+                <div className="flex items-center gap-2">
+                  {floatingPreview.kind === 'template' && objectTemplates.length > 1 && (() => {
+                    const idx = objectTemplates.findIndex(
+                      (t) => t.id === floatingPreview.templateId
+                    );
+                    if (idx < 0) return null;
+                    const prevTpl =
+                      objectTemplates[(idx - 1 + objectTemplates.length) % objectTemplates.length];
+                    const nextTpl = objectTemplates[(idx + 1) % objectTemplates.length];
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openTemplateModal(prevTpl, floatingPreview.targetCue)}
+                          className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-xs text-slate-200 hover:border-[#6366F1]/60"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                          <span>Prev</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openTemplateModal(nextTpl, floatingPreview.targetCue)}
+                          className="inline-flex h-7 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-xs text-slate-200 hover:border-[#6366F1]/60"
+                        >
+                          <span>Next</span>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    );
+                  })()}
+                  {floatingPreview.kind === 'template' && floatingPreview.targetCue && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = floatingPreview.targetCue!;
+                        onInsertObjectTemplateForCue?.(
+                          target.sceneId,
+                          floatingPreview.templateId,
+                          target.cueId,
+                          target.cueStart,
+                          target.cueEnd
+                        );
+                        setFloatingPreview(null);
+                      }}
+                      className="inline-flex h-7 items-center gap-1 rounded bg-[#6366F1] px-3 text-xs font-semibold text-white hover:bg-[#4F46E5]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Sisipkan ke Pecahan Ini</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setFloatingPreview(null)}
+                    className="inline-flex h-7 items-center rounded border border-[#242938] bg-[#181C27] px-3 text-xs font-medium text-slate-200 hover:text-white"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

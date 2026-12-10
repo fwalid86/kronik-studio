@@ -44,6 +44,8 @@ import type {
   LayerKeyframe,
   LayerMotionPreset,
   NarrationStyleId,
+  ObjectBorderStyle,
+  ObjectShadowConfig,
   ObjectTransitionConfig,
   ObjectTransitionMode,
   ProviderStatus,
@@ -55,10 +57,24 @@ import type {
   SubtitleConfig,
   TitleConfig,
 } from '../../shared/comicTypes';
+import {
+  DEFAULT_FLOATING_IMAGE_SHADOW,
+  DEFAULT_OBJECT_SHADOW,
+  resolveObjectShadow,
+} from '../../shared/objectShadow';
+import {
+  OBJECT_BORDER_STYLE_OPTIONS,
+  resolveObjectBorder,
+} from '../../shared/objectBorder';
+import {
+  extractSubtitleStyleProps,
+  syncSubtitleStyleAcrossScenes,
+} from '../../shared/subtitleSync';
 import { getNarrationStyle, NARRATION_STYLES } from '../../shared/narrationStyles';
 import { resolveLayerMediaType } from '../../shared/layerMedia';
 import { evaluateCameraAtTime, evaluateKeyframesAtTime } from '../../shared/motionEngine';
 import {
+  BOOK_PAGE_TURN_PRESET,
   MAX_OBJECT_TRANSITION_SEC,
   MAX_SCENE_TRANSITION_SEC,
   MIN_OBJECT_TRANSITION_SEC,
@@ -229,6 +245,271 @@ function ObjectTransitionFields({
         </div>
       )}
     </div>
+  );
+}
+
+/** Kontrol bayangan (drop shadow) yang konsisten untuk Layer, Teks, dan Bentuk. */
+function ObjectShadowFields({
+  shadow,
+  isFloatingLayer = false,
+  onChange,
+}: {
+  shadow?: ObjectShadowConfig;
+  isFloatingLayer?: boolean;
+  onChange: (next: ObjectShadowConfig) => void;
+}) {
+  const defaultCfg = isFloatingLayer ? DEFAULT_FLOATING_IMAGE_SHADOW : DEFAULT_OBJECT_SHADOW;
+  const cfg = resolveObjectShadow(shadow, { isFloatingLayer });
+  const update = (patch: Partial<ObjectShadowConfig>) => {
+    onChange({ ...cfg, ...patch });
+  };
+  return (
+    <InspectorSection
+      title="Bayangan (Shadow)"
+      action={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onChange({ ...defaultCfg })}
+            title="Reset pengaturan bayangan"
+            className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 transition-colors hover:border-slate-600"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>Reset</span>
+          </button>
+          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+            <input
+              type="checkbox"
+              aria-label="Aktifkan bayangan"
+              checked={cfg.enabled}
+              onChange={(e) => update({ enabled: e.target.checked })}
+              className="accent-[#6366F1]"
+            />
+            <span>Aktif</span>
+          </label>
+        </div>
+      }
+    >
+      {cfg.enabled ? (
+        <>
+          <div className="grid grid-cols-[1fr_auto] items-center gap-2.5">
+            <label className="text-[11px] text-slate-400">Warna Bayangan</label>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                {cfg.color}
+              </span>
+              <input
+                type="color"
+                aria-label="Warna bayangan"
+                value={cfg.color}
+                onChange={(e) => update({ color: e.target.value })}
+                className="h-7 w-10 cursor-pointer rounded border border-[#242938] bg-[#090B10]"
+              />
+            </div>
+          </div>
+          <PropertySliderField
+            label="Opasitas Bayangan"
+            value={Math.round(cfg.opacity * 100)}
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            defaultValue={Math.round(defaultCfg.opacity * 100)}
+            onChange={(v) => update({ opacity: v / 100 })}
+          />
+          <PropertySliderField
+            label="Blur Bayangan"
+            value={cfg.blur}
+            min={0}
+            max={80}
+            step={1}
+            unit="px"
+            defaultValue={defaultCfg.blur}
+            onChange={(v) => update({ blur: v })}
+          />
+          <PropertySliderField
+            label="Geser X Bayangan"
+            value={cfg.offsetX}
+            min={-60}
+            max={60}
+            step={1}
+            unit="px"
+            defaultValue={defaultCfg.offsetX}
+            onChange={(v) => update({ offsetX: v })}
+          />
+          <PropertySliderField
+            label="Geser Y Bayangan"
+            value={cfg.offsetY}
+            min={-60}
+            max={60}
+            step={1}
+            unit="px"
+            defaultValue={defaultCfg.offsetY}
+            onChange={(v) => update({ offsetY: v })}
+          />
+        </>
+      ) : (
+        <p className="text-[10px] leading-snug text-slate-500">
+          Bayangan nonaktif. Centang &ldquo;Aktif&rdquo; untuk menambahkan drop shadow pada objek ini.
+        </p>
+      )}
+    </InspectorSection>
+  );
+}
+
+/** Kontrol border, gaya garis, warna, sudut, dan padding untuk Layer Media/Objek. */
+function ObjectBorderFields({
+  layer,
+  onChange,
+}: {
+  layer: SceneLayer;
+  onChange: (patch: Partial<SceneLayer>) => void;
+}) {
+  const cfg = resolveObjectBorder(layer);
+  return (
+    <InspectorSection
+      title="Border & Padding"
+      action={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                borderEnabled: false,
+                borderWidth: 0,
+                borderStyle: 'solid',
+                borderColor: '#F8FAFC',
+                borderOpacity: 1,
+                borderRadius: 0,
+                padding: 0,
+                paddingBgOpacity: 0,
+              })
+            }
+            title="Reset border dan padding"
+            className="inline-flex h-6 items-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 transition-colors hover:border-slate-600"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>Reset</span>
+          </button>
+          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+            <input
+              type="checkbox"
+              aria-label="Aktifkan border layer"
+              checked={cfg.enabled}
+              onChange={(e) =>
+                onChange({
+                  borderEnabled: e.target.checked,
+                  borderWidth: e.target.checked ? Math.max(2, cfg.widthRefPx || 4) : 0,
+                })
+              }
+              className="accent-[#6366F1]"
+            />
+            <span>Border</span>
+          </label>
+        </div>
+      }
+    >
+      {cfg.enabled && (
+        <>
+          <div className="grid grid-cols-[1fr_auto] items-center gap-2.5">
+            <label className="text-[11px] text-slate-400">Warna Border</label>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-[10px] text-slate-400 tabular-nums">{cfg.color}</span>
+              <input
+                type="color"
+                aria-label="Warna border layer"
+                value={cfg.color}
+                onChange={(e) => onChange({ borderColor: e.target.value })}
+                className="h-7 w-10 cursor-pointer rounded border border-[#242938] bg-[#090B10]"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Gaya Border</label>
+            <select
+              value={cfg.style}
+              onChange={(e) => onChange({ borderStyle: e.target.value as ObjectBorderStyle })}
+              className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+            >
+              {OBJECT_BORDER_STYLE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <PropertySliderField
+            label="Ketebalan Border"
+            value={cfg.widthRefPx}
+            min={0}
+            max={32}
+            step={1}
+            unit="px"
+            defaultValue={4}
+            onChange={(v) => onChange({ borderWidth: v, borderEnabled: v > 0 })}
+          />
+          <PropertySliderField
+            label="Opasitas Border"
+            value={Math.round(cfg.opacity * 100)}
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            defaultValue={100}
+            onChange={(v) => onChange({ borderOpacity: v / 100 })}
+          />
+        </>
+      )}
+      <PropertySliderField
+        label="Radius Sudut"
+        value={cfg.radiusRefPx}
+        min={0}
+        max={120}
+        step={1}
+        unit="px"
+        defaultValue={0}
+        onChange={(v) => onChange({ borderRadius: v })}
+      />
+      <PropertySliderField
+        label="Padding Dalam"
+        value={cfg.paddingRefPx}
+        min={0}
+        max={120}
+        step={2}
+        unit="px"
+        defaultValue={0}
+        onChange={(v) => onChange({ padding: v })}
+      />
+      {(cfg.paddingRefPx > 0 || cfg.paddingBgOpacity > 0.01) && (
+        <>
+          <div className="grid grid-cols-[1fr_auto] items-center gap-2.5">
+            <label className="text-[11px] text-slate-400">Warna Latar Padding</label>
+            <input
+              type="color"
+              aria-label="Warna latar padding"
+              value={cfg.paddingBgColor}
+              onChange={(e) =>
+                onChange({
+                  paddingBgColor: e.target.value,
+                  paddingBgOpacity: Math.max(0.25, cfg.paddingBgOpacity),
+                })
+              }
+              className="h-7 w-10 cursor-pointer rounded border border-[#242938] bg-[#090B10]"
+            />
+          </div>
+          <PropertySliderField
+            label="Opasitas Latar Padding"
+            value={Math.round(cfg.paddingBgOpacity * 100)}
+            min={0}
+            max={100}
+            step={5}
+            unit="%"
+            defaultValue={0}
+            onChange={(v) => onChange({ paddingBgOpacity: v / 100 })}
+          />
+        </>
+      )}
+    </InspectorSection>
   );
 }
 
@@ -915,8 +1196,10 @@ export function InspectorPanel({
             <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-indigo-950">
               {typeof busyPercent === 'number' ? (
                 <div
-                  className="h-full rounded-full bg-[#6366F1] transition-all duration-150"
-                  style={{ width: `${Math.max(4, Math.min(100, busyPercent))}%` }}
+                  className="h-full w-full origin-left rounded-full bg-[#6366F1] transition-transform duration-150 will-change-transform"
+                  style={{
+                    transform: `scaleX(${Math.max(0.04, Math.min(1, busyPercent / 100))})`,
+                  }}
                 />
               ) : (
                 <div className="h-full w-2/5 animate-pulse rounded-full bg-[#6366F1]" />
@@ -1033,6 +1316,19 @@ export function InspectorPanel({
                       </option>
                     ))}
                   </select>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateScene({ transition: { ...BOOK_PAGE_TURN_PRESET } })}
+                    className={`rounded border px-2 py-1 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      transition.mode === 'page-turn'
+                        ? 'border-[#6366F1] bg-[#6366F1]/20 text-indigo-200'
+                        : 'border-[#242938] bg-[#090B10] text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    Preset: Buka Halaman Buku
+                  </button>
                 </div>
                 <PropertySliderField
                   label="Durasi Transisi"
@@ -2393,6 +2689,23 @@ export function InspectorPanel({
                           }
                         />
                       </InspectorSection>
+
+                      <ObjectBorderFields
+                        layer={selectedLayer}
+                        onChange={(patch) => onUpdateLayer(selectedLayer.id, patch)}
+                      />
+
+                      <ObjectShadowFields
+                        shadow={selectedLayer.shadow}
+                        isFloatingLayer={
+                          selectedLayer.layerRole === 'object' ||
+                          (selectedLayer.layerRole === undefined &&
+                            selectedLayer.fitMode === 'contain')
+                        }
+                        onChange={(nextShadow) =>
+                          onUpdateLayer(selectedLayer.id, { shadow: nextShadow })
+                        }
+                      />
                     </>
                   )}
 
@@ -2909,6 +3222,26 @@ export function InspectorPanel({
                       >
                         <div>
                           <label className="mb-1 block text-[11px] text-slate-400">
+                            Gaya Border
+                          </label>
+                          <select
+                            value={selectedText.borderStyle ?? 'solid'}
+                            onChange={(e) =>
+                              onUpdateTextOverlay(selectedText.id, {
+                                borderStyle: e.target.value as ObjectBorderStyle,
+                              })
+                            }
+                            className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                          >
+                            {OBJECT_BORDER_STYLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">
                             Warna Border
                           </label>
                           <input
@@ -2957,7 +3290,26 @@ export function InspectorPanel({
                             onUpdateTextOverlay(selectedText.id, { borderRadius: v })
                           }
                         />
+                        <PropertySliderField
+                          label="Padding Dalam"
+                          value={selectedText.padding ?? 16}
+                          min={0}
+                          max={80}
+                          step={2}
+                          unit="px"
+                          defaultValue={16}
+                          onChange={(v) =>
+                            onUpdateTextOverlay(selectedText.id, { padding: v })
+                          }
+                        />
                       </InspectorSection>
+
+                      <ObjectShadowFields
+                        shadow={selectedText.shadow}
+                        onChange={(nextShadow) =>
+                          onUpdateTextOverlay(selectedText.id, { shadow: nextShadow })
+                        }
+                      />
                     </>
                   )}
 
@@ -3370,7 +3722,27 @@ export function InspectorPanel({
                         />
                       </InspectorSection>
 
-                      <InspectorSection title="Garis Luar (Stroke)">
+                      <InspectorSection title="Garis Luar (Border & Padding)">
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">
+                            Gaya Garis
+                          </label>
+                          <select
+                            value={selectedShape.strokeStyle ?? 'solid'}
+                            onChange={(e) =>
+                              onUpdateShape?.(selectedShape.id, {
+                                strokeStyle: e.target.value as ObjectBorderStyle,
+                              })
+                            }
+                            className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                          >
+                            {OBJECT_BORDER_STYLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                         <div>
                           <label className="mb-1 block text-[11px] text-slate-400">
                             Warna Garis
@@ -3408,6 +3780,20 @@ export function InspectorPanel({
                             onUpdateShape?.(selectedShape.id, { strokeOpacity: v / 100 })
                           }
                         />
+                        {selectedShape.shape !== 'line' && (
+                          <PropertySliderField
+                            label="Padding Dalam"
+                            value={selectedShape.padding ?? 0}
+                            min={0}
+                            max={80}
+                            step={2}
+                            unit="px"
+                            defaultValue={0}
+                            onChange={(v) =>
+                              onUpdateShape?.(selectedShape.id, { padding: Math.max(0, v) })
+                            }
+                          />
+                        )}
                       </InspectorSection>
 
                       {selectedShape.shape === 'rectangle' && (
@@ -3426,6 +3812,13 @@ export function InspectorPanel({
                           />
                         </InspectorSection>
                       )}
+
+                      <ObjectShadowFields
+                        shadow={selectedShape.shadow}
+                        onChange={(nextShadow) =>
+                          onUpdateShape?.(selectedShape.id, { shadow: nextShadow })
+                        }
+                      />
                     </>
                   )}
 
@@ -4636,6 +5029,24 @@ export function InspectorPanel({
 
                     <div>
                       <label className="mb-1 block text-[11px] text-slate-400">
+                        Gaya Border
+                      </label>
+                      <select
+                        value={scene.subtitle.borderStyle ?? 'solid'}
+                        onChange={(e) =>
+                          onUpdateSubtitle({ borderStyle: e.target.value as ObjectBorderStyle })
+                        }
+                        className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                      >
+                        {OBJECT_BORDER_STYLE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
                         Warna Border
                       </label>
                       <input
@@ -4677,33 +5088,26 @@ export function InspectorPanel({
                       defaultValue={8}
                       onChange={(v) => onUpdateSubtitle({ borderRadius: v })}
                     />
+                    <PropertySliderField
+                      label="Padding Dalam"
+                      value={scene.subtitle.padding ?? 18}
+                      min={0}
+                      max={64}
+                      step={2}
+                      unit="px"
+                      defaultValue={18}
+                      onChange={(v) => onUpdateSubtitle({ padding: v })}
+                    />
 
                     <button
                       type="button"
                       onClick={() => {
-                        const style = scene.subtitle;
                         onUpdateProject({
-                          scenes: project.scenes.map((s) => ({
-                            ...s,
-                            subtitle: {
-                              ...s.subtitle,
-                              fontFamily: style.fontFamily,
-                              textAlign: style.textAlign,
-                              textColor: style.textColor,
-                              bgColor: style.bgColor,
-                              bgOpacity: style.bgOpacity,
-                              bgStyle: style.bgStyle,
-                              fontSize: style.fontSize,
-                              titleFontSize: style.titleFontSize,
-                              borderColor: style.borderColor,
-                              borderWidth: style.borderWidth,
-                              borderOpacity: style.borderOpacity,
-                              borderRadius: style.borderRadius,
-                              wordByWord: style.wordByWord,
-                              maxWordsPerLine: style.maxWordsPerLine,
-                              activeWordColor: style.activeWordColor,
-                            },
-                          })),
+                          globalSubtitleEnabled: true,
+                          scenes: syncSubtitleStyleAcrossScenes(
+                            project.scenes,
+                            extractSubtitleStyleProps(scene.subtitle)
+                          ),
                         });
                       }}
                       className="flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded border border-[#242938] bg-[#181C27] px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-[#6366F1]/60"

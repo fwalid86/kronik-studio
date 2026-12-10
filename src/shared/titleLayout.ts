@@ -1,4 +1,4 @@
-import type { TitleConfig } from './comicTypes';
+import type { ObjectBorderStyle, TitleConfig } from './comicTypes';
 import {
   hexToRgba,
   roundedRectPath,
@@ -8,6 +8,8 @@ import {
   type SubtitleTextMeasurer,
   wrapSubtitleLines,
 } from './subtitleLayout.ts';
+import { applyCanvasShadow, clearCanvasShadow, getShadowScaleUnit } from './objectShadow.ts';
+import { drawCanvasObjectBorder, normalizeObjectBorderStyle } from './objectBorder.ts';
 
 /**
  * Judul adegan adalah elemen terpisah dari subtitle: posisinya sendiri,
@@ -42,8 +44,10 @@ export interface TitleLayout {
   /** Padding dalam kotak latar; 0 bila latar dan border tidak aktif. */
   padX: number;
   padY: number;
+  contentHeight: number;
   hasFrame: boolean;
   borderPx: number;
+  borderStyle: ObjectBorderStyle;
   radiusPx: number;
   bgColorCss: string;
   borderColorCss: string;
@@ -96,9 +100,22 @@ export function layoutTitleCard(
   const borderOpacity = Math.max(0, Math.min(1, title.borderOpacity ?? 0.35));
   const borderEnabled = title.borderEnabled ?? ((title.borderWidth ?? 0) > 0);
   const borderPx = borderEnabled ? Math.max(0, round(unit * (title.borderWidth ?? 0), 2)) : 0;
-  const hasFrame = bgOpacity > 0.01 || borderPx > 0;
-  const padX = hasFrame ? round(Math.max(fontPx * 0.36, unit * 16), 2) : 0;
-  const padY = hasFrame ? round(Math.max(fontPx * 0.26, unit * 12), 2) : 0;
+  const borderStyle = normalizeObjectBorderStyle(title.borderStyle, 'solid');
+  const explicitPad =
+    typeof title.padding === 'number' && Number.isFinite(title.padding) && title.padding >= 0
+      ? round(unit * Math.min(160, title.padding), 2)
+      : null;
+  const hasFrame = bgOpacity > 0.01 || borderPx > 0 || (explicitPad !== null && explicitPad > 0);
+  const padX = hasFrame
+    ? explicitPad !== null
+      ? explicitPad
+      : round(Math.max(fontPx * 0.36, unit * 16), 2)
+    : 0;
+  const padY = hasFrame
+    ? explicitPad !== null
+      ? round(explicitPad * 0.8, 2)
+      : round(Math.max(fontPx * 0.26, unit * 12), 2)
+    : 0;
 
   const frameWidth = Math.max(1, ((title.widthPct ?? 86) / 100) * stage.width);
   const textWidth = Math.max(1, Math.min(frameWidth, stage.width - padX * 2));
@@ -108,7 +125,11 @@ export function layoutTitleCard(
     (kickerText ? kickerLineHeightPx + accentGapPx + accentHeight : 0) +
     lines.length * lineHeightPx;
   const boxWidth = Math.min(stage.width, textWidth + padX * 2);
-  const boxHeight = contentHeight + padY * 2;
+  const minHeightPx =
+    typeof title.minHeightPct === 'number' && Number.isFinite(title.minHeightPct) && title.minHeightPct > 0
+      ? round((title.minHeightPct / 100) * stage.height, 2)
+      : 0;
+  const boxHeight = Math.max(contentHeight + padY * 2, minHeightPx);
 
   const centerX = ((title.xPct ?? 50) / 100) * stage.width;
   const centerY = ((title.yPct ?? 18) / 100) * stage.height;
@@ -147,8 +168,10 @@ export function layoutTitleCard(
     lines,
     padX,
     padY,
+    contentHeight,
     hasFrame,
     borderPx,
+    borderStyle,
     radiusPx: Math.max(0, round(unit * (title.borderRadius ?? 12), 2)),
     bgColorCss: hexToRgba(title.bgColor || '#0F172A', bgOpacity),
     borderColorCss: hexToRgba(title.borderColor || '#818CF8', borderOpacity),
@@ -162,6 +185,8 @@ interface TitleCanvasContext extends SubtitleCanvasContext {
   fillStyle: unknown;
   shadowColor: string;
   shadowBlur: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
   globalAlpha: number;
 }
 
@@ -223,8 +248,16 @@ export function drawTitleCanvas(
     (ctx as any).clip();
   }
 
+  const shadowUnit = getShadowScaleUnit(stage.width, stage.height);
+  const hasExplicitShadow = title.shadow !== undefined;
+
   if (layout.hasFrame) {
     if ((title.bgOpacity ?? 0) > 0.01) {
+      if (hasExplicitShadow) {
+        applyCanvasShadow(ctx, title.shadow, shadowUnit);
+      } else {
+        clearCanvasShadow(ctx);
+      }
       ctx.fillStyle = layout.bgColorCss;
       roundedRectPath(
         ctx,
@@ -235,29 +268,45 @@ export function drawTitleCanvas(
         layout.radiusPx
       );
       ctx.fill();
+      clearCanvasShadow(ctx);
     }
     if (layout.borderPx > 0) {
-      const inset = layout.borderPx / 2;
-      ctx.strokeStyle = layout.borderColorCss;
-      ctx.lineWidth = layout.borderPx;
-      roundedRectPath(
+      if (hasExplicitShadow && (title.bgOpacity ?? 0) <= 0.01) {
+        applyCanvasShadow(ctx, title.shadow, shadowUnit);
+      }
+      drawCanvasObjectBorder(
         ctx,
-        layout.boxX + inset,
-        layout.boxY + inset,
-        layout.boxWidth - layout.borderPx,
-        layout.boxHeight - layout.borderPx,
-        Math.max(0, layout.radiusPx - inset)
+        layout.boxX,
+        layout.boxY,
+        layout.boxWidth,
+        layout.boxHeight,
+        layout.radiusPx,
+        {
+          colorCss: layout.borderColorCss,
+          widthPx: layout.borderPx,
+          style: layout.borderStyle,
+        }
       );
-      ctx.stroke();
+      clearCanvasShadow(ctx);
     }
   }
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = layout.textAlign;
-  ctx.shadowColor = 'rgba(8, 7, 6, 0.72)';
-  ctx.shadowBlur = Math.max(2, layout.fontPx * 0.18);
+  if (hasExplicitShadow) {
+    if (layout.hasFrame) {
+      clearCanvasShadow(ctx);
+    } else {
+      applyCanvasShadow(ctx, title.shadow, shadowUnit);
+    }
+  } else {
+    ctx.shadowColor = 'rgba(8, 7, 6, 0.72)';
+    ctx.shadowBlur = Math.max(2, layout.fontPx * 0.18);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+  }
 
-  let top = layout.boxY + layout.padY;
+  let top = layout.boxY + Math.max(layout.padY, (layout.boxHeight - layout.contentHeight) / 2);
   const accentX =
     layout.textAlign === 'center'
       ? layout.anchorX - layout.accentWidth / 2
