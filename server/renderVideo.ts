@@ -51,6 +51,15 @@ import {
   resolveObjectBorder,
   serializeObjectBorderKey,
 } from '../src/shared/objectBorder.ts';
+import {
+  drawObjectFrameEffect,
+  hasActiveFrameEffect,
+} from '../src/shared/frameEffects.ts';
+import {
+  drawPresentationShapeOnCanvas,
+  isAnimatedPresentationShape,
+  isPresentationShapeKind,
+} from '../src/shared/presentationShapes.ts';
 import { RENDERS_DIR, resolveLocalAssetPath } from './storage.ts';
 
 export type VideoFormat = 'mp4' | 'webm';
@@ -745,7 +754,7 @@ async function executeRenderJob(
       const borderUnit = getBorderScaleUnit(width, height);
       const border = resolveObjectBorder(layer, borderUnit);
       if (layer.fitMode === 'cover') {
-        if (border.hasFrameEffect) {
+        if (border.hasFrameEffect || hasActiveFrameEffect(layer.frameEffect)) {
           baseW = width;
           baseH = height;
         } else {
@@ -958,7 +967,11 @@ async function executeRenderJob(
         return null;
       }
 
-      const cam = resolveFrameCamera(evaluateCameraAtTime(scene, localT), width, height);
+      const cam = resolveFrameCamera(
+        evaluateCameraAtTime(scene, localT, item.durationSec),
+        width,
+        height
+      );
       const parts: string[] = [
         scene.id,
         `${cam.zoom.toFixed(4)},${cam.panX.toFixed(3)},${cam.panY.toFixed(3)},${cam.tilt.toFixed(3)}`,
@@ -969,6 +982,7 @@ async function executeRenderJob(
         const vf = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
         const vt = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
         if (localT < vf || (vt !== null && localT > vt)) continue;
+        if (hasActiveFrameEffect(layer.frameEffect)) return null;
         const tr = evaluateLayerAtTime(layer, scene, localT, item.durationSec);
         const objTr = evaluateObjectTransitionAtTime({
           timeSec: localT,
@@ -995,6 +1009,7 @@ async function executeRenderJob(
         const vf = typeof s.visibleFromSec === 'number' ? s.visibleFromSec : 0;
         const vt = typeof s.visibleToSec === 'number' ? s.visibleToSec : null;
         if (!linked && (localT < vf || (vt !== null && localT > vt))) continue;
+        if (hasActiveFrameEffect(s.frameEffect) || isAnimatedPresentationShape(s)) return null;
         const shapeKfs = s.keyframes || [];
         const shapeKf = !linked && shapeKfs.length > 0 ? evaluateKeyframesAtTime(shapeKfs, localT) : null;
         const objTr = !linked
@@ -1017,11 +1032,16 @@ async function executeRenderJob(
         );
       }
 
+      let hasAnimatedTextFx = false;
       const checkTextItem = (tag: string, t: any) => {
         if (!t) return;
         const vf = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
         const vt = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
         if (localT < vf || (vt !== null && localT > vt)) return;
+        if (hasActiveFrameEffect(t.frameEffect)) {
+          hasAnimatedTextFx = true;
+          return;
+        }
         const kf = t.keyframes && t.keyframes.length > 0 ? evaluateKeyframesAtTime(t.keyframes, localT) : null;
         const objTr = evaluateObjectTransitionAtTime({
           timeSec: localT,
@@ -1040,6 +1060,7 @@ async function executeRenderJob(
         checkTextItem('TC', scene.titleCard);
       }
       (scene.textOverlays || []).forEach((t: any, idx: number) => checkTextItem(`TO${idx}`, t));
+      if (hasAnimatedTextFx) return null;
 
       const subDur = getSubtitleDisplayDurationSec(scene.durationSec, scene.audio?.durationSec);
       const voStart = resolveVoiceoverStartSec(scene);
@@ -1085,7 +1106,11 @@ async function executeRenderJob(
         drawCtx.filter = filterStr;
       }
 
-      const cam = resolveFrameCamera(evaluateCameraAtTime(scene, localT), width, height);
+      const cam = resolveFrameCamera(
+        evaluateCameraAtTime(scene, localT, item.durationSec),
+        width,
+        height
+      );
       drawCtx.translate(width / 2, height / 2);
       drawCtx.scale(cam.zoom, cam.zoom);
       drawCtx.rotate((cam.tilt * Math.PI) / 180);
@@ -1135,7 +1160,7 @@ async function executeRenderJob(
           layerAspectById.set(layer.id, imgRatio);
           const drawBorderCheck = resolveObjectBorder(layer, borderUnit);
           if (layer.fitMode === 'cover') {
-            if (drawBorderCheck.hasFrameEffect) {
+            if (drawBorderCheck.hasFrameEffect || hasActiveFrameEffect(layer.frameEffect)) {
               drawW = width;
               drawH = height;
             } else {
@@ -1235,6 +1260,24 @@ async function executeRenderJob(
           }
         }
 
+        if (hasActiveFrameEffect(layer.frameEffect)) {
+          const fxBorder = resolveObjectBorder(layer, borderUnit);
+          drawObjectFrameEffect(
+            drawCtx,
+            {
+              x: -drawW / 2,
+              y: -drawH / 2,
+              width: drawW,
+              height: drawH,
+              radiusPx: fxBorder.hasFrameEffect ? fxBorder.radiusPx : 0,
+              shape: 'rect',
+            },
+            localT,
+            borderUnit,
+            layer.frameEffect
+          );
+        }
+
         drawCtx.restore();
       };
 
@@ -1256,6 +1299,7 @@ async function executeRenderJob(
         width,
         height,
         particles,
+        intensity: scene.atmosphereIntensity ?? 1,
         opacity: globalAlpha,
       });
 
@@ -1340,7 +1384,11 @@ async function executeRenderJob(
           const fw = Math.max(2, w - innerPadX * 2);
           const fh = Math.max(2, h - innerPadY * 2);
 
-          if (s.shape === 'rectangle') {
+          if (isPresentationShapeKind(s.shape)) {
+            applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
+            drawPresentationShapeOnCanvas(drawCtx, s, w, h, localT, item.durationSec);
+            clearCanvasShadow(drawCtx);
+          } else if (s.shape === 'rectangle') {
             const rad = Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
             if (fillAlpha > 0.001) {
               applyCanvasShadow(drawCtx, s.shadow, shadowUnit);
@@ -1460,6 +1508,33 @@ async function executeRenderJob(
               drawCtx.setLineDash([]);
             }
           }
+
+          if (hasActiveFrameEffect(s.frameEffect)) {
+            const fxShape =
+              s.shape === 'ellipse' ? 'ellipse' : s.shape === 'triangle' ? 'triangle' : 'rect';
+            const fxRad =
+              s.shape === 'stat-pill'
+                ? h / 2
+                : s.shape === 'ellipse' || s.shape === 'triangle'
+                  ? 0
+                  : isPresentationShapeKind(s.shape)
+                    ? Math.max(
+                        0,
+                        Math.min(
+                          Math.min(w, h) * 0.48,
+                          (s.borderRadius ?? 16) * (Math.min(w, h) / 240)
+                        )
+                      )
+                    : Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
+            drawObjectFrameEffect(
+              drawCtx,
+              { x: -w / 2, y: -h / 2, width: w, height: h, radiusPx: fxRad, shape: fxShape },
+              localT,
+              borderUnit,
+              s.frameEffect
+            );
+          }
+
           drawCtx.restore();
         }
 
@@ -1485,6 +1560,7 @@ async function executeRenderJob(
               offsetX: (objTr.offsetXPct / 100) * width,
               offsetY: (objTr.offsetYPct / 100) * height,
               clipInset: objTr.clipInset,
+              timeSec: localT,
             });
           }
         }
@@ -1509,6 +1585,7 @@ async function executeRenderJob(
             offsetX: (objTr.offsetXPct / 100) * width,
             offsetY: (objTr.offsetYPct / 100) * height,
             clipInset: objTr.clipInset,
+            timeSec: localT,
           });
         });
 

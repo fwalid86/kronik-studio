@@ -13,6 +13,7 @@ import { getNarrationStyle, NARRATION_STYLES } from '../../shared/narrationStyle
 import { getEffectiveSceneDuration } from '../../shared/motionEngine';
 import { isVideoSrc } from '../../shared/layerMedia';
 import { countShotPlaceholders } from '../../shared/narrationHelpers';
+import { getPresentationShapePresetMeta } from '../../shared/presentationShapes';
 
 const ALL_ASSET_FOLDERS = '__all__';
 const NO_ASSET_FOLDER = '__none__';
@@ -1316,14 +1317,8 @@ export function SceneRail({
                                 <span className="min-w-0 flex-1 truncate">
                                   {shape.name || 'Bentuk'}
                                 </span>
-                                <span className="shrink-0 font-mono text-[9px] text-slate-500">
-                                  {shape.shape === 'ellipse'
-                                    ? 'ELIPS'
-                                    : shape.shape === 'triangle'
-                                      ? 'SEGITIGA'
-                                      : shape.shape === 'line'
-                                        ? 'GARIS'
-                                        : 'KOTAK'}
+                                <span className="max-w-[82px] shrink-0 truncate font-mono text-[9px] text-slate-500">
+                                  {getPresentationShapePresetMeta(shape.shape).label}
                                 </span>
                               </button>
                             );

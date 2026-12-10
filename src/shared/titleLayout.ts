@@ -9,7 +9,12 @@ import {
   wrapSubtitleLines,
 } from './subtitleLayout.ts';
 import { applyCanvasShadow, clearCanvasShadow, getShadowScaleUnit } from './objectShadow.ts';
-import { drawCanvasObjectBorder, normalizeObjectBorderStyle } from './objectBorder.ts';
+import {
+  drawCanvasObjectBorder,
+  getBorderScaleUnit,
+  normalizeObjectBorderStyle,
+} from './objectBorder.ts';
+import { drawObjectFrameEffect, hasActiveFrameEffect } from './frameEffects.ts';
 
 /**
  * Judul adegan adalah elemen terpisah dari subtitle: posisinya sendiri,
@@ -208,6 +213,7 @@ export function drawTitleCanvas(
     offsetX?: number;
     offsetY?: number;
     clipInset?: [number, number, number, number] | null;
+    timeSec?: number;
   }
 ): void {
   const ctx = rawCtx as TitleCanvasContext;
@@ -334,6 +340,23 @@ export function drawTitleCanvas(
   layout.lines.forEach((line, index) => {
     ctx.fillText(line, layout.anchorX, top + layout.lineHeightPx * (index + 0.5));
   });
+
+  if (hasActiveFrameEffect(title.frameEffect)) {
+    drawObjectFrameEffect(
+      ctx,
+      {
+        x: layout.boxX,
+        y: layout.boxY,
+        width: layout.boxWidth,
+        height: layout.boxHeight,
+        radiusPx: layout.hasFrame ? layout.radiusPx : 0,
+        shape: 'rect',
+      },
+      transform?.timeSec ?? 0,
+      getBorderScaleUnit(stage.width, stage.height),
+      title.frameEffect
+    );
+  }
 
   ctx.restore();
 }

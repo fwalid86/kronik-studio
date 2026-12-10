@@ -121,44 +121,144 @@ export function evaluateKeyframesAtTime(
   return { xPct: 50, yPct: 50, scale: 1, scaleX: 1, scaleY: 1, rotationDeg: 0, opacity: 1 };
 }
 
+export function normalizeMotionPresetId(rawPreset: unknown): string {
+  const raw = String(rawPreset ?? 'none');
+  switch (raw) {
+    case 'slow-zoom-in':
+    case 'zoom-in':
+      return 'ken-zoom-in';
+    case 'slow-zoom-out':
+    case 'zoom-out':
+      return 'ken-zoom-out';
+    case 'slow-pan-left':
+      return 'pan-left';
+    case 'slow-pan-right':
+      return 'pan-right';
+    case 'slow-pan-up':
+      return 'pan-up';
+    default:
+      return raw || 'none';
+  }
+}
+
+export function evaluateMotionPresetDelta(
+  rawPreset: unknown,
+  rawIntensity: number | undefined,
+  timeSec: number,
+  durationSec: number
+): { dxPct: number; dyPct: number; scale: number; rotationDeg: number } {
+  const preset = normalizeMotionPresetId(rawPreset);
+  if (!preset || preset === 'none') {
+    return { dxPct: 0, dyPct: 0, scale: 1, rotationDeg: 0 };
+  }
+  const intensity = Number.isFinite(rawIntensity) ? Math.max(0.05, Math.min(3, rawIntensity as number)) : 1;
+  const duration = Math.max(0.5, durationSec || 6);
+  const progress = Math.max(0, Math.min(1, timeSec / duration));
+  const smooth = 0.5 * progress + 0.25 * (1 - Math.cos(Math.PI * progress));
+
+  let dxPct = 0;
+  let dyPct = 0;
+  let scale = 1;
+  let rotationDeg = 0;
+
+  switch (preset) {
+    case 'ken-zoom-in':
+      scale = 1 + 0.18 * intensity * smooth;
+      dxPct = -2.2 * intensity * smooth;
+      dyPct = -2.2 * intensity * smooth;
+      break;
+    case 'ken-zoom-out':
+      scale = 1 + 0.18 * intensity * (1 - smooth);
+      dxPct = 1.2 * intensity * (smooth - 0.5);
+      dyPct = 1.2 * intensity * (smooth - 0.5);
+      break;
+    case 'pan-left':
+      scale = Math.max(1.06, 1 + 0.08 * intensity);
+      dxPct = (4 - 8 * smooth) * intensity;
+      break;
+    case 'pan-right':
+      scale = Math.max(1.06, 1 + 0.08 * intensity);
+      dxPct = (-4 + 8 * smooth) * intensity;
+      break;
+    case 'pan-up':
+      scale = Math.max(1.06, 1 + 0.08 * intensity);
+      dyPct = (4 - 8 * smooth) * intensity;
+      break;
+    case 'float':
+      scale = 1 + 0.02 * intensity;
+      dyPct = Math.sin(progress * Math.PI * 2) * 3.2 * intensity;
+      dxPct = Math.cos(progress * Math.PI * 2) * 1.6 * intensity;
+      break;
+    case 'sway':
+      scale = Math.max(1.05, 1 + 0.06 * intensity);
+      rotationDeg = Math.sin(progress * Math.PI * 2) * 3.2 * intensity;
+      dxPct = Math.sin(progress * Math.PI * 2) * 2.4 * intensity;
+      break;
+    default:
+      break;
+  }
+
+  return { dxPct, dyPct, scale, rotationDeg };
+}
+
 export function evaluateCameraAtTime(
   scene: ComicScene,
-  timeSec: number
+  timeSec: number,
+  sceneDurationSec?: number
 ): CameraRig {
   const base: CameraRig = scene.camera ?? { panX: 0, panY: 0, zoom: 1, tilt: 0 };
+  let rig: CameraRig = { ...base };
+
   const kfs = scene.cameraKeyframes;
-  if (!kfs || kfs.length === 0) {
-    return base;
-  }
-
-  const sorted = [...kfs].sort((a, b) => a.time - b.time);
-  if (timeSec <= sorted[0].time) {
-    const k = sorted[0];
-    return { panX: k.panX, panY: k.panY, zoom: k.zoom, tilt: k.tilt };
-  }
-
-  const last = sorted[sorted.length - 1];
-  if (timeSec >= last.time) {
-    return { panX: last.panX, panY: last.panY, zoom: last.zoom, tilt: last.tilt };
-  }
-
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const a = sorted[i];
-    const b = sorted[i + 1];
-    if (timeSec >= a.time && timeSec <= b.time) {
-      const span = Math.max(0.0001, b.time - a.time);
-      const rawT = (timeSec - a.time) / span;
-      const e = applyEasing(rawT, b.easing, b.bezierCp);
-      return {
-        panX: a.panX + (b.panX - a.panX) * e,
-        panY: a.panY + (b.panY - a.panY) * e,
-        zoom: a.zoom + (b.zoom - a.zoom) * e,
-        tilt: a.tilt + (b.tilt - a.tilt) * e,
-      };
+  if (kfs && kfs.length > 0) {
+    const sorted = [...kfs].sort((a, b) => a.time - b.time);
+    if (timeSec <= sorted[0].time) {
+      const k = sorted[0];
+      rig = { panX: k.panX, panY: k.panY, zoom: k.zoom, tilt: k.tilt };
+    } else if (timeSec >= sorted[sorted.length - 1].time) {
+      const last = sorted[sorted.length - 1];
+      rig = { panX: last.panX, panY: last.panY, zoom: last.zoom, tilt: last.tilt };
+    } else {
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const a = sorted[i];
+        const b = sorted[i + 1];
+        if (timeSec >= a.time && timeSec <= b.time) {
+          const span = Math.max(0.0001, b.time - a.time);
+          const rawT = (timeSec - a.time) / span;
+          const e = applyEasing(rawT, b.easing, b.bezierCp);
+          rig = {
+            panX: a.panX + (b.panX - a.panX) * e,
+            panY: a.panY + (b.panY - a.panY) * e,
+            zoom: a.zoom + (b.zoom - a.zoom) * e,
+            tilt: a.tilt + (b.tilt - a.tilt) * e,
+          };
+          break;
+        }
+      }
     }
   }
 
-  return base;
+  // Terapkan preset gerak kamera adegan (Ken Burns / Pan / Float / Sway) secara langsung
+  // pada rig kamera sehingga perubahan preset atau intensitas selalu terlihat pada adegan.
+  const duration = Math.max(0.5, sceneDurationSec ?? scene.durationSec ?? 6);
+  const delta = evaluateMotionPresetDelta(
+    scene.cameraMotionPreset,
+    scene.cameraMotionIntensity ?? 1,
+    timeSec,
+    duration
+  );
+
+  // Sapuan kamera manual (cameraSweepX/Y) sepanjang durasi adegan.
+  const sweepProg = Math.max(0, Math.min(1, timeSec / duration)) - 0.5;
+  const sweepDx = (scene.cameraSweepX || 0) * sweepProg * 12;
+  const sweepDy = (scene.cameraSweepY || 0) * sweepProg * 12;
+
+  return {
+    panX: rig.panX + delta.dxPct + sweepDx,
+    panY: rig.panY + delta.dyPct + sweepDy,
+    zoom: Math.max(0.1, rig.zoom * delta.scale),
+    tilt: rig.tilt + delta.rotationDeg,
+  };
 }
 
 export function evaluateLayerAtTime(
@@ -194,94 +294,18 @@ export function evaluateLayerAtTime(
     }
   }
 
-  // Durasi efektif adegan (auto-fit audio) bisa lebih panjang dari durationSec;
-  // pakai itu agar gerakan preset tidak berhenti sebelum adegan selesai.
+  // Preset gerak kamera adegan sekarang diterapkan di evaluateCameraAtTime,
+  // sehingga layer hanya memakai motionPreset miliknya sendiri (tidak dobel).
   const duration = Math.max(0.5, sceneDurationSec ?? scene.durationSec);
-  const progress = Math.max(0, Math.min(1, timeSec / duration));
-  // Campuran setengah linear + setengah kosinus: kecepatan di awal/akhir adegan
-  // tidak turun sampai nol, jadi gerakan Ken Burns terasa mengalir, bukan
-  // "diam lalu bergerak" yang terlihat kaku/terputus.
-  const smooth = 0.5 * progress + 0.25 * (1 - Math.cos(Math.PI * progress));
-  // Preset gerak per-layer lebih spesifik: kalau layer punya preset sendiri,
-  // pakai itu. Khusus layer background, fallback ke preset kamera adegan;
-  // layer objek melayang ('object' / 'contain') tidak ikut mewarisi gerak kamera
-  // agar keyframe dan bentuk bingkai tetap sinkron.
   const layerPreset = (layer as any).motionPreset;
-  const isFloatingObj =
-    layer.layerRole === 'object' ||
-    (layer.layerRole === undefined && layer.fitMode === 'contain');
-  const rawPreset =
-    layerPreset && layerPreset !== 'none'
-      ? String(layerPreset)
-      : isFloatingObj
-        ? 'none'
-        : String(scene.cameraMotionPreset ?? 'none');
-  // Alias nama preset lama agar proyek lama tetap bergerak.
-  const scenePreset = (() => {
-    switch (rawPreset) {
-      case 'slow-zoom-in':
-      case 'zoom-in':
-        return 'ken-zoom-in';
-      case 'slow-zoom-out':
-      case 'zoom-out':
-        return 'ken-zoom-out';
-      case 'slow-pan-left':
-        return 'pan-left';
-      case 'slow-pan-right':
-        return 'pan-right';
-      case 'slow-pan-up':
-        return 'pan-up';
-      default:
-        return rawPreset;
-    }
-  })();
-  const intensity =
-    layerPreset && layerPreset !== 'none'
-      ? ((layer as any).motionIntensity ?? 1)
-      : (scene.cameraMotionIntensity ?? (layer as any).motionIntensity ?? 1);
+  const layerIntensity = (layer as any).motionIntensity ?? 1;
+  const { dxPct, dyPct, scale: dScale, rotationDeg: dRot } = evaluateMotionPresetDelta(
+    layerPreset,
+    layerIntensity,
+    timeSec,
+    duration
+  );
 
-  let dxPct = 0;
-  let dyPct = 0;
-  let dScale = 1;
-  let dRot = 0;
-
-  switch (scenePreset) {
-    case 'ken-zoom-in':
-      dScale = 1 + 0.18 * intensity * smooth;
-      dxPct = -2.2 * intensity * smooth;
-      dyPct = -2.2 * intensity * smooth;
-      break;
-    case 'ken-zoom-out':
-      dScale = 1.18 * intensity - 0.16 * intensity * smooth;
-      dxPct = 1.2 * intensity * smooth;
-      dyPct = 1.2 * intensity * smooth;
-      break;
-    case 'pan-left':
-      dScale = 1.1;
-      dxPct = (4 - 8 * smooth) * intensity;
-      break;
-    case 'pan-right':
-      dScale = 1.1;
-      dxPct = (-4 + 8 * smooth) * intensity;
-      break;
-    case 'pan-up':
-      dScale = 1.1;
-      dyPct = (4 - 8 * smooth) * intensity;
-      break;
-    case 'float':
-      dyPct = Math.sin(progress * Math.PI * 2) * 3.2 * intensity;
-      dxPct = Math.cos(progress * Math.PI * 2) * 1.6 * intensity;
-      break;
-    case 'sway':
-      dRot = Math.sin(progress * Math.PI * 2) * 3.2 * intensity;
-      dxPct = Math.sin(progress * Math.PI * 2) * 2.4 * intensity;
-      break;
-    case 'none':
-    default:
-      break;
-  }
-
-  const sweepProgress = progress - 0.5; // -0.5 -> +0.5
   const cameraDx = 0;
   const cameraDy = 0;
 

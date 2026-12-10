@@ -44,6 +44,8 @@ import {
   Bot,
   MessageCircle,
   Redo2,
+  Repeat,
+  Repeat1,
   RotateCcw,
   Save,
   Shapes,
@@ -74,6 +76,7 @@ import type {
   SceneGroup,
   SceneLayer,
   SceneMarker,
+  SceneShapeKind,
   SceneShapeOverlay,
   SceneShapePurpose,
   SceneTextOverlay,
@@ -83,6 +86,11 @@ import type {
   VisualSourceMode,
   VisualStoryContext,
 } from './shared/comicTypes';
+import { resolveObjectFirstVisibleTimeSec } from './shared/objectTimeline';
+import {
+  createShapeOverlayFromPreset,
+  isAnimatedPresentationShape,
+} from './shared/presentationShapes';
 import { isVideoSrc } from './shared/layerMedia';
 import { normalizeOptionalObjectShadow } from './shared/objectShadow';
 import { MASTER_AI_PROMPT } from './shared/masterPrompt';
@@ -1777,30 +1785,42 @@ export default function App() {
     handleScrubGlobal(activeSpan.startSec + Math.max(0, Math.min(activeSpan.durationSec, localSec)));
   };
 
-  const handleSelectScene = (idx: number) => {
-    setActiveSceneIndex(idx);
-    // Pindah adegan = tidak ada objek yang sedang dipilih di inspector.
-    setSelectedLayerId(null);
-    setSelectedTextId(null);
-    setSelectedAudioId(null);
-    setSelectedShapeId(null);
-    setSelectedGroupId(null);
-    setSelectedCameraKfId(null);
-    setMultiSelection([]);
-    const sp = spans[idx];
-    if (sp) {
-      globalTimeRef.current = sp.startSec;
-      lastTickRef.current = performance.now();
-      setGlobalTimeSec(sp.startSec);
-      if (isPlaying) {
-        void gaplessAudio.startFromTimelinePosition(
-          activeProject,
-          sp.startSec,
-          playbackRateRef.current
-        );
+  const selectSceneAtLocalTime = useCallback(
+    (idx: number, localSec = 0) => {
+      setActiveSceneIndex(idx);
+      // Pindah adegan = tidak ada objek yang sedang dipilih di inspector.
+      setSelectedLayerId(null);
+      setSelectedTextId(null);
+      setSelectedAudioId(null);
+      setSelectedShapeId(null);
+      setSelectedGroupId(null);
+      setSelectedCameraKfId(null);
+      setMultiSelection([]);
+      const sp = spans[idx];
+      if (sp) {
+        const clampedLocal = Math.max(0, Math.min(sp.durationSec, localSec));
+        const nextGlobal = Math.max(0, Math.min(totalDurationSec, sp.startSec + clampedLocal));
+        globalTimeRef.current = nextGlobal;
+        lastTickRef.current = performance.now();
+        setGlobalTimeSec(nextGlobal);
+        if (isPlaying) {
+          void gaplessAudio.startFromTimelinePosition(
+            activeProject,
+            nextGlobal,
+            playbackRateRef.current
+          );
+        }
       }
-    }
-  };
+    },
+    [spans, totalDurationSec, isPlaying, activeProject]
+  );
+
+  const handleSelectScene = useCallback(
+    (idx: number) => {
+      selectSceneAtLocalTime(idx, 0);
+    },
+    [selectSceneAtLocalTime]
+  );
 
   // Navigasi treeview adegan: pilih adegan lalu tampilkan properti elemen yang diklik.
   const handleSelectSceneDetail = useCallback((idx: number) => {
@@ -1810,14 +1830,21 @@ export default function App() {
 
   const handleSelectLayerInScene = useCallback(
     (sceneIdx: number, layerId: string) => {
-      handleSelectScene(sceneIdx);
+      const targetScene = activeProject.scenes[sceneIdx];
+      const sp = spans[sceneIdx];
+      const firstVisible = resolveObjectFirstVisibleTimeSec(
+        targetScene,
+        { kind: 'layer', id: layerId },
+        sp?.durationSec
+      );
+      selectSceneAtLocalTime(sceneIdx, firstVisible);
       setSelectedLayerId(layerId);
       setSelectedTextId(null);
       setSelectedShapeId(null);
       setMultiSelection([]);
       setActiveTab('layers');
     },
-    [handleSelectScene]
+    [activeProject.scenes, spans, selectSceneAtLocalTime]
   );
 
   const handleSelectSubtitleInScene = useCallback(
@@ -1833,14 +1860,21 @@ export default function App() {
 
   const handleSelectAudioInScene = useCallback(
     (sceneIdx: number, audioId: string) => {
-      handleSelectScene(sceneIdx);
+      const targetScene = activeProject.scenes[sceneIdx];
+      const sp = spans[sceneIdx];
+      const firstVisible = resolveObjectFirstVisibleTimeSec(
+        targetScene,
+        { kind: 'audio', id: audioId },
+        sp?.durationSec
+      );
+      selectSceneAtLocalTime(sceneIdx, firstVisible);
       setSelectedLayerId(null);
       setSelectedTextId(null);
       setSelectedShapeId(null);
       setSelectedAudioId(audioId);
       setActiveTab('audio');
     },
-    [handleSelectScene]
+    [activeProject.scenes, spans, selectSceneAtLocalTime]
   );
 
   // Pratinjau transisi: mulai tepat di awal adegan aktif agar animasi transisi masuk terlihat utuh.
@@ -3009,14 +3043,21 @@ export default function App() {
 
   const handleSelectTextInScene = useCallback(
     (sceneIdx: number, textId: string) => {
-      handleSelectScene(sceneIdx);
+      const targetScene = activeProject.scenes[sceneIdx];
+      const sp = spans[sceneIdx];
+      const firstVisible = resolveObjectFirstVisibleTimeSec(
+        targetScene,
+        { kind: 'text', id: textId },
+        sp?.durationSec
+      );
+      selectSceneAtLocalTime(sceneIdx, firstVisible);
       setSelectedTextId(textId);
       setSelectedLayerId(null);
       setSelectedShapeId(null);
       setMultiSelection([]);
       setActiveTab('text');
     },
-    [handleSelectScene]
+    [activeProject.scenes, spans, selectSceneAtLocalTime]
   );
 
   const handleUpdateTextOverlay = (textId: string, patch: Partial<TitleConfig>) => {
@@ -3034,44 +3075,49 @@ export default function App() {
     if (selectedTextId === textId) setSelectedTextId(next[0]?.id ?? null);
   };
 
-  const handleAddShapeOverlay = (sceneIdx?: number) => {
+  const handleAddShapePreset = (kind: SceneShapeKind, sceneIdx?: number) => {
     const targetIdx = sceneIdx ?? activeSceneIndex;
     const targetScene = activeProject.scenes[targetIdx];
     if (!targetScene) return;
-    const shape: SceneShapeOverlay = {
-      id: `shape-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: 'Bentuk',
-      shape: 'rectangle',
-      xPct: 50,
-      yPct: 50,
-      widthPct: 32,
-      heightPct: 22,
-      rotationDeg: 0,
-      scale: 1,
-      fillColor: '#4F46E5',
-      fillOpacity: 0.9,
-      strokeColor: '#0F172A',
-      strokeWidth: 0,
-      strokeOpacity: 1,
-      borderRadius: 16,
-    };
+    const shape = createShapeOverlayFromPreset(kind);
     updateActiveProject((proj) => ({
       ...proj,
       scenes: proj.scenes.map((sc, idx) =>
         idx === targetIdx ? { ...sc, shapes: [...(sc.shapes || []), shape] } : sc
       ),
     }));
-    setActiveSceneIndex(targetIdx);
+    const dur = spans[targetIdx]?.durationSec || targetScene.durationSec || 6;
+    const curLocal =
+      targetIdx === activeSceneIndex
+        ? Math.max(0, globalTimeSec - (spans[targetIdx]?.startSec ?? 0))
+        : 0;
+    if (isAnimatedPresentationShape(shape) && curLocal < 0.12) {
+      selectSceneAtLocalTime(targetIdx, Math.min(Math.max(0.7, dur * 0.4), 1.6));
+    } else if (targetIdx !== activeSceneIndex) {
+      selectSceneAtLocalTime(targetIdx, 0);
+    }
     setSelectedShapeId(shape.id);
     setSelectedLayerId(null);
     setSelectedTextId(null);
     setSelectedAudioId(null);
+    setSelectedGroupId(null);
     setActiveTab('shape');
+  };
+
+  const handleAddShapeOverlay = (sceneIdx?: number) => {
+    handleAddShapePreset('rectangle', sceneIdx);
   };
 
   const handleSelectShapeInScene = useCallback(
     (sceneIdx: number, shapeId: string) => {
-      handleSelectScene(sceneIdx);
+      const targetScene = activeProject.scenes[sceneIdx];
+      const sp = spans[sceneIdx];
+      const firstVisible = resolveObjectFirstVisibleTimeSec(
+        targetScene,
+        { kind: 'shape', id: shapeId },
+        sp?.durationSec
+      );
+      selectSceneAtLocalTime(sceneIdx, firstVisible);
       setSelectedShapeId(shapeId);
       setSelectedLayerId(null);
       setSelectedTextId(null);
@@ -3079,7 +3125,7 @@ export default function App() {
       setMultiSelection([]);
       setActiveTab('shape');
     },
-    [handleSelectScene]
+    [activeProject.scenes, spans, selectSceneAtLocalTime]
   );
 
   const handleUpdateShape = (shapeId: string, patch: Partial<SceneShapeOverlay>) => {
@@ -3124,7 +3170,14 @@ export default function App() {
 
   const handleSelectGroupInScene = useCallback(
     (sceneIdx: number, groupId: string) => {
-      handleSelectScene(sceneIdx);
+      const targetScene = activeProject.scenes[sceneIdx];
+      const sp = spans[sceneIdx];
+      const firstVisible = resolveObjectFirstVisibleTimeSec(
+        targetScene,
+        { kind: 'group', id: groupId },
+        sp?.durationSec
+      );
+      selectSceneAtLocalTime(sceneIdx, firstVisible);
       setSelectedGroupId(groupId);
       setSelectedLayerId(null);
       setSelectedTextId(null);
@@ -3132,7 +3185,7 @@ export default function App() {
       setSelectedShapeId(null);
       setActiveTab('group');
     },
-    [handleSelectScene]
+    [activeProject.scenes, spans, selectSceneAtLocalTime]
   );
 
   const handleUpdateGroup = (groupId: string, patch: Partial<SceneGroup>) => {
@@ -9706,6 +9759,9 @@ export default function App() {
                   if (action.patch.atmosphere) {
                     sc.atmosphere = normalizeAtmosphere(action.patch.atmosphere, sc.atmosphere);
                   }
+                  if (typeof (action.patch as any).atmosphereIntensity === 'number') {
+                    sc.atmosphereIntensity = Math.max(0.1, Math.min(2.5, (action.patch as any).atmosphereIntensity));
+                  }
                   if (action.patch.transition) {
                     const nextMode = normalizeSceneTransitionMode(action.patch.transition, 'dissolve');
                     sc.transition = {
@@ -9782,6 +9838,9 @@ export default function App() {
                 }
                 if (patch.atmosphere) {
                   next.atmosphere = normalizeAtmosphere(patch.atmosphere, sc.atmosphere);
+                }
+                if (typeof (patch as any).atmosphereIntensity === 'number') {
+                  next.atmosphereIntensity = Math.max(0.1, Math.min(2.5, (patch as any).atmosphereIntensity));
                 }
                 if (patch.transition) {
                   const nextMode = normalizeSceneTransitionMode(patch.transition, 'dissolve');
@@ -11579,6 +11638,7 @@ export default function App() {
               onAddTextOverlay={handleAddTextOverlay}
               onDeleteTextOverlay={handleDeleteTextOverlay}
               onAddShapeOverlay={handleAddShapeOverlay}
+              onAddShapePreset={handleAddShapePreset}
               onUpdateShape={handleUpdateShape}
               onDeleteShape={handleDeleteShape}
               onAddGroup={handleAddGroup}
@@ -12505,17 +12565,34 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-                <select
-                  value={loopMode}
-                  onChange={(e) => setLoopMode(e.target.value as 'off' | 'scene' | 'all')}
-                  aria-label="Mode ulang"
-                  title="Mode pengulangan pemutaran"
-                  className="h-7 rounded border border-[#242938] bg-[#181C27] px-1.5 text-[10px] font-medium text-slate-200 focus:border-[#6366F1] focus:outline-none"
+                <button
+                  type="button"
+                  onClick={() => setLoopMode((prev) => (prev === 'scene' ? 'off' : 'scene'))}
+                  aria-pressed={loopMode === 'scene'}
+                  title="Ulangi pemutaran adegan ini terus-menerus"
+                  className={`inline-flex h-7 shrink-0 items-center gap-1 rounded border px-2 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                    loopMode === 'scene'
+                      ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-200'
+                      : 'border-[#242938] bg-[#181C27] text-slate-300 hover:border-slate-600 hover:text-white'
+                  }`}
                 >
-                  <option value="off">Loop: Off</option>
-                  <option value="scene">Loop: Adegan</option>
-                  <option value="all">Loop: Semua</option>
-                </select>
+                  <Repeat1 className="h-3.5 w-3.5" />
+                  <span>Loop Adegan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLoopMode((prev) => (prev === 'all' ? 'off' : 'all'))}
+                  aria-pressed={loopMode === 'all'}
+                  title="Ulangi pemutaran seluruh adegan proyek"
+                  className={`inline-flex h-7 shrink-0 items-center gap-1 rounded border px-2 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                    loopMode === 'all'
+                      ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-200'
+                      : 'border-[#242938] bg-[#181C27] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                  }`}
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  <span>Loop Semua</span>
+                </button>
                 <select
                   value={playbackRate}
                   onChange={(e) => handleChangePlaybackRate(Number(e.target.value))}
@@ -12782,6 +12859,8 @@ export default function App() {
                 }
                 showAllTracks={timelineShowAllTracks}
                 onToggleShowAllTracks={() => setTimelineShowAllTracks((v) => !v)}
+                snapEnabled={snapEnabled}
+                onToggleSnap={() => setSnapEnabled((v) => !v)}
               />
             </div>
           </>

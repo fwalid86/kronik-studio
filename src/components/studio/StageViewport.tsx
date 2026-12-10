@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Camera, Image as ImageIcon, Move } from 'lucide-react';
 import type { AspectRatioMode, CameraRig, ComicScene, SceneShapeOverlay } from '../../shared/comicTypes';
@@ -32,6 +32,8 @@ import {
   normalizeObjectBorderStyle,
   resolveObjectBorder,
 } from '../../shared/objectBorder';
+import { hasActiveFrameEffect } from '../../shared/frameEffects';
+import { isPresentationShapeKind } from '../../shared/presentationShapes';
 import { measureTextBrowser } from '../../utils/canvasTextMeasure';
 import {
   clampStageZoom,
@@ -40,6 +42,8 @@ import {
   type StageZoomValue,
 } from '../../shared/canvasSnapAndAlign';
 import { AtmosphereCanvas } from '../AtmosphereCanvas';
+import { FrameEffectCanvas } from './FrameEffectCanvas';
+import { PresentationShapeCanvas } from './PresentationShapeCanvas';
 
 /** Ubah warna hex (#rgb / #rrggbb) menjadi rgba dengan opasitas 0..1. */
 function withAlpha(color: string | undefined, alpha: number): string {
@@ -231,6 +235,14 @@ export function StageViewport({
   const shapeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const titleRef = useRef<HTMLDivElement | null>(null);
   const sceneCameraWrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasDrawersRef = useRef<Map<string, (localTimeSec: number) => void>>(new Map());
+  const registerCanvasDrawer = useCallback(
+    (id: string, fn: ((localTimeSec: number) => void) | null) => {
+      if (fn) canvasDrawersRef.current.set(id, fn);
+      else canvasDrawersRef.current.delete(id);
+    },
+    []
+  );
   const lastUiSyncRef = useRef<number>(0);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const stageSizeRef = useRef(stageSize);
@@ -243,7 +255,7 @@ export function StageViewport({
     basePanY: number;
     zoom: number;
   } | null>(null);
-  const cameraEvalNow = evaluateCameraAtTime(scene, localTimeSecProp);
+  const cameraEvalNow = evaluateCameraAtTime(scene, localTimeSecProp, sceneDurationSec ?? scene.durationSec);
   const cameraEvalRef = useRef(cameraEvalNow);
   cameraEvalRef.current = cameraEvalNow;
   const onUpdateCameraDirectRef = useRef(onUpdateCameraDirect);
@@ -550,7 +562,8 @@ export function StageViewport({
           transitionIn: layer.transitionIn,
           transitionOut: layer.transitionOut,
         });
-        const hasBorderFrame = resolveObjectBorder(layer, 1).hasFrameEffect;
+        const hasBorderFrame =
+          resolveObjectBorder(layer, 1).hasFrameEffect || hasActiveFrameEffect(layer.frameEffect);
         const overscan = layer.fitMode === 'cover' && !hasBorderFrame ? 1.3 : 1;
         const posK = layer.fitMode === 'cover' ? 1 : 100 / 78;
         const xPct = tr.xPct + objTr.offsetXPct;
@@ -734,7 +747,7 @@ export function StageViewport({
       const ss = stageSizeRef.current;
       const frameWidth = ss.width > 0 ? ss.width : isPortrait ? 9 : 16;
       const frameHeight = ss.height > 0 ? ss.height : isPortrait ? 16 : 9;
-      const cam = resolveFrameCamera(evaluateCameraAtTime(scene, local), frameWidth, frameHeight);
+      const cam = resolveFrameCamera(evaluateCameraAtTime(scene, local, scDur), frameWidth, frameHeight);
       el.style.transform = `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate3d(${cam.panX}%, ${cam.panY}%, 0)`;
     };
     const transCfg = resolveSceneTransition(scene.transition);
@@ -755,6 +768,7 @@ export function StageViewport({
       updateTexts(local);
       updateShapes(local);
       updateTitle(local);
+      canvasDrawersRef.current.forEach((drawFn) => drawFn(local));
 
       // Transisi harus ikut beranimasi tiap frame. State waktu normalnya hanya
       // diperbarui saat pause, jadi selama jendela transisi kita dorong state
@@ -793,6 +807,7 @@ export function StageViewport({
     updateTexts(initialLocal);
     updateShapes(initialLocal);
     updateTitle(initialLocal);
+    canvasDrawersRef.current.forEach((drawFn) => drawFn(initialLocal));
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [
@@ -1016,7 +1031,8 @@ export function StageViewport({
   const cameraTransform = (sc: ComicScene, timeSec = localTimeSec) => {
     const frameWidth = stageSize.width > 0 ? stageSize.width : isPortrait ? 9 : 16;
     const frameHeight = stageSize.height > 0 ? stageSize.height : isPortrait ? 16 : 9;
-    const cam = resolveFrameCamera(evaluateCameraAtTime(sc, timeSec), frameWidth, frameHeight);
+    const dur = sc.id === scene.id ? effectiveSceneDuration : sc.durationSec;
+    const cam = resolveFrameCamera(evaluateCameraAtTime(sc, timeSec, dur), frameWidth, frameHeight);
     return `scale(${cam.zoom}) rotate(${cam.tilt}deg) translate3d(${cam.panX}%, ${cam.panY}%, 0)`;
   };
 
@@ -1057,7 +1073,8 @@ export function StageViewport({
    */
   const collectSnapLines = (
     excludeType: 'layer' | 'text' | 'shape' | 'subtitle' | 'title',
-    excludeId?: string
+    excludeId?: string,
+    excludeGroupId?: string | null
   ) => {
     const third = 100 / 3;
     const linesX = [0, third, 50, 100 - third, 100];
@@ -1081,18 +1098,20 @@ export function StageViewport({
     for (const layer of scene.layers) {
       if (!layer.visible) continue;
       if (excludeType === 'layer' && layer.id === excludeId) continue;
+      if (excludeGroupId && layer.groupId === excludeGroupId) continue;
       const from = typeof layer.visibleFromSec === 'number' ? layer.visibleFromSec : 0;
       const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
       if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
       const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
       const hasBorderFrame = resolveObjectBorder(layer, 1).hasFrameEffect;
       const overscan = layer.fitMode === 'cover' && !hasBorderFrame ? 1.3 : 1;
-      const { halfW, halfH } = layerHalfSizePct(layer, tr.scale * overscan);
+      const { halfW, halfH } = layerHalfSizePct(layer, tr.scale * overscan, tr.scaleX, tr.scaleY);
       pushBox(tr.xPct, tr.yPct, halfW, halfH);
     }
 
     for (const shape of scene.shapes || []) {
       if (excludeType === 'shape' && shape.id === excludeId) continue;
+      if (excludeGroupId && shape.groupId === excludeGroupId) continue;
       const linked = resolveLinkedShapeFrame({
         shape,
         scene,
@@ -1120,6 +1139,7 @@ export function StageViewport({
 
     for (const t of scene.textOverlays || []) {
       if (excludeType === 'text' && t.id === excludeId) continue;
+      if (excludeGroupId && t.groupId === excludeGroupId) continue;
       const from = typeof t.visibleFromSec === 'number' ? t.visibleFromSec : 0;
       const to = typeof t.visibleToSec === 'number' ? t.visibleToSec : null;
       if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
@@ -1130,12 +1150,33 @@ export function StageViewport({
       const effective = kf ? ({ ...t, xPct: kf.xPct, yPct: kf.yPct } as typeof t) : t;
       const layout = layoutTitleCard(effective, stageSize, measureTextBrowser);
       if (!layout) continue;
+      const sc = Math.max(0, kf?.scale ?? 1);
+      const sx = kf?.scaleX ?? 1;
+      const sy = kf?.scaleY ?? 1;
       pushBox(
         ((layout.boxX + layout.boxWidth / 2) / stageSize.width) * 100,
         ((layout.boxY + layout.boxHeight / 2) / stageSize.height) * 100,
-        (layout.boxWidth / 2 / stageSize.width) * 100,
-        (layout.boxHeight / 2 / stageSize.height) * 100
+        ((layout.boxWidth * sc * sx) / 2 / stageSize.width) * 100,
+        ((layout.boxHeight * sc * sy) / 2 / stageSize.height) * 100
       );
+    }
+
+    if (excludeType !== 'title' && scene.titleCard?.enabled) {
+      const tc = scene.titleCard;
+      const kf =
+        tc.keyframes && tc.keyframes.length > 0
+          ? evaluateKeyframesAtTime(tc.keyframes, localTimeSec)
+          : null;
+      const effective = kf ? ({ ...tc, xPct: kf.xPct, yPct: kf.yPct } as typeof tc) : tc;
+      const layout = layoutTitleCard(effective, stageSize, measureTextBrowser);
+      if (layout) {
+        pushBox(
+          ((layout.boxX + layout.boxWidth / 2) / stageSize.width) * 100,
+          ((layout.boxY + layout.boxHeight / 2) / stageSize.height) * 100,
+          (layout.boxWidth / 2 / stageSize.width) * 100,
+          (layout.boxHeight / 2 / stageSize.height) * 100
+        );
+      }
     }
 
     if (excludeType !== 'subtitle') {
@@ -1166,13 +1207,14 @@ export function StageViewport({
     type: 'layer' | 'text' | 'shape' | 'subtitle' | 'title',
     excludeId: string | undefined,
     halfW: number,
-    halfH: number
+    halfH: number,
+    excludeGroupId?: string | null
   ) => {
     if (stageSize.width <= 0 || stageSize.height <= 0) {
       snapDataRef.current = null;
       return;
     }
-    const { linesX, linesY } = collectSnapLines(type, excludeId);
+    const { linesX, linesY } = collectSnapLines(type, excludeId, excludeGroupId);
     snapDataRef.current = { halfW, halfH, linesX, linesY };
     setSnapGuides({ x: null, y: null });
   };
@@ -2470,6 +2512,24 @@ export function StageViewport({
             </p>
           ))}
         </div>
+        {hasActiveFrameEffect(title.frameEffect) && (
+          <FrameEffectCanvas
+            effectId={`title-fx-${sc.id}`}
+            effect={title.frameEffect}
+            widthPx={layout.boxWidth}
+            heightPx={Math.max(
+              layout.boxHeight,
+              title.minHeightPct && title.minHeightPct > 0 && stageSize.height > 0
+                ? (title.minHeightPct / 100) * stageSize.height
+                : 0
+            )}
+            radiusPx={layout.hasFrame ? layout.radiusPx : 0}
+            shape="rect"
+            scaleUnit={borderScaleUnit}
+            timeSec={interactive ? localTimeSec : previousSceneLocalTimeSec}
+            registerDrawer={interactive ? registerCanvasDrawer : undefined}
+          />
+        )}
         {interactive && (
           <span
             aria-hidden="true"
@@ -2555,7 +2615,7 @@ export function StageViewport({
               ? ((layout.boxHeight * scale * scaleYRatio) / 2 / stageSize.height) * 100
               : 0;
           if (stageSize.width > 0 && stageSize.height > 0) {
-            beginSnap('text', text.id, halfW, halfH);
+            beginSnap('text', text.id, halfW, halfH, text.groupId);
           }
           const visualX =
             stageSize.width > 0
@@ -2690,6 +2750,24 @@ export function StageViewport({
             </p>
           ))}
         </div>
+        {hasActiveFrameEffect(raw?.frameEffect ?? text.frameEffect) && (
+          <FrameEffectCanvas
+            effectId={`text-fx-${sc.id}-${text.id}`}
+            effect={raw?.frameEffect ?? text.frameEffect}
+            widthPx={layout.boxWidth}
+            heightPx={Math.max(
+              layout.boxHeight,
+              text.minHeightPct && text.minHeightPct > 0 && stageSize.height > 0
+                ? (text.minHeightPct / 100) * stageSize.height
+                : 0
+            )}
+            radiusPx={layout.hasFrame ? layout.radiusPx : 0}
+            shape="rect"
+            scaleUnit={borderScaleUnit}
+            timeSec={tSec}
+            registerDrawer={interactive ? registerCanvasDrawer : undefined}
+          />
+        )}
         {interactive && (
           <span
             aria-hidden="true"
@@ -2815,7 +2893,8 @@ export function StageViewport({
               'shape',
               shape.id,
               (shapeW * shapeScale) / 2,
-              (shapeH * shapeScale) / 2
+              (shapeH * shapeScale) / 2,
+              shape.groupId
             );
           }
           setDragTarget({
@@ -2846,7 +2925,18 @@ export function StageViewport({
             : 'pointer-events-none'
         } ${isSelected ? 'ring-2 ring-indigo-400' : ''}`}
       >
-        {shape.shape === 'rectangle' ? (
+        {isPresentationShapeKind(shape.shape) ? (
+          <PresentationShapeCanvas
+            drawerId={`shape-pres-${sc.id}-${shape.id}`}
+            shape={shape}
+            widthPx={rectWpx}
+            heightPx={rectHpx}
+            timeSec={tSec}
+            sceneDurationSec={scDuration}
+            registerDrawer={interactive ? registerCanvasDrawer : undefined}
+            style={shapeShadowFilter ? { filter: shapeShadowFilter } : undefined}
+          />
+        ) : shape.shape === 'rectangle' ? (
           // Kotak memakai div + CSS border-radius & padding agar sudut membulat serta jarak dalam presisi.
           <div
             className="pointer-events-none absolute inset-0"
@@ -2937,6 +3027,39 @@ export function StageViewport({
               />
             )}
           </svg>
+        )}
+        {hasActiveFrameEffect(shape.frameEffect) && (
+          <FrameEffectCanvas
+            effectId={`shape-fx-${sc.id}-${shape.id}`}
+            effect={shape.frameEffect}
+            widthPx={rectWpx}
+            heightPx={rectHpx}
+            radiusPx={
+              shape.shape === 'stat-pill'
+                ? rectHpx / 2
+                : shape.shape === 'ellipse' || shape.shape === 'triangle'
+                  ? 0
+                  : isPresentationShapeKind(shape.shape)
+                    ? Math.max(
+                        0,
+                        Math.min(
+                          Math.min(rectWpx, rectHpx) * 0.48,
+                          (shape.borderRadius ?? 16) * (Math.min(rectWpx, rectHpx) / 240)
+                        )
+                      )
+                    : Math.max(0, shape.borderRadius || 0)
+            }
+            shape={
+              shape.shape === 'ellipse'
+                ? 'ellipse'
+                : shape.shape === 'triangle'
+                  ? 'triangle'
+                  : 'rect'
+            }
+            scaleUnit={borderScaleUnit}
+            timeSec={tSec}
+            registerDrawer={interactive ? registerCanvasDrawer : undefined}
+          />
         )}
         {interactive && (
           <span
@@ -3085,7 +3208,11 @@ export function StageViewport({
             transitionOut: layer.transitionOut,
           });
           const layerBorder = resolveObjectBorder(layer, borderScaleUnit);
-          const layerOverscan = layer.fitMode === 'cover' && !layerBorder.hasFrameEffect ? 1.3 : 1;
+          const layerHasFrameFx = hasActiveFrameEffect(layer.frameEffect);
+          const layerOverscan =
+            layer.fitMode === 'cover' && !layerBorder.hasFrameEffect && !layerHasFrameFx
+              ? 1.3
+              : 1;
           const layerSizePct = (layer.fitMode === 'cover' ? 100 : 78).toFixed(2);
           const layerPosK = layer.fitMode === 'cover' ? 1 : 100 / 78;
           const layerX = tr.xPct + objTr.offsetXPct;
@@ -3237,7 +3364,7 @@ export function StageViewport({
                   tr.scaleX,
                   tr.scaleY
                 );
-                beginSnap('layer', layer.id, half.halfW, half.halfH);
+                beginSnap('layer', layer.id, half.halfW, half.halfH, layer.groupId);
                 setDragTarget({
                   type: 'layer',
                   layerId: layer.id,
@@ -3305,6 +3432,36 @@ export function StageViewport({
               ) : (
                 renderMediaNode()
               )}
+              {layerHasFrameFx && stageSize.width > 0 && stageSize.height > 0 && (() => {
+                const frameWFrac = layer.fitMode === 'contain' && mediaAspect ? containW / 100 : 1;
+                const frameHFrac = layer.fitMode === 'contain' && mediaAspect ? containH / 100 : 1;
+                const boxPxW = ((layer.fitMode === 'cover' ? 100 : 78) / 100) * stageSize.width * frameWFrac;
+                const boxPxH = ((layer.fitMode === 'cover' ? 100 : 78) / 100) * stageSize.height * frameHFrac;
+                return (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute"
+                    style={{
+                      left: layer.fitMode === 'contain' && mediaAspect ? `${(100 - containW) / 2}%` : 0,
+                      top: layer.fitMode === 'contain' && mediaAspect ? `${(100 - containH) / 2}%` : 0,
+                      width: `${frameWFrac * 100}%`,
+                      height: `${frameHFrac * 100}%`,
+                    }}
+                  >
+                    <FrameEffectCanvas
+                      effectId={`layer-fx-${sc.id}-${layer.id}`}
+                      effect={layer.frameEffect}
+                      widthPx={boxPxW}
+                      heightPx={boxPxH}
+                      radiusPx={layerBorder.hasFrameEffect ? layerBorder.radiusPx : 0}
+                      shape="rect"
+                      scaleUnit={borderScaleUnit}
+                      timeSec={tSec}
+                      registerDrawer={interactive ? registerCanvasDrawer : undefined}
+                    />
+                  </div>
+                );
+              })()}
               {isSelected && layer.fitMode === 'contain' && mediaAspect && (
                 <div
                   aria-hidden="true"
@@ -3323,7 +3480,12 @@ export function StageViewport({
 
         {/* Atmospheric particles */}
         {includeAtmosphere && (
-          <AtmosphereCanvas atmosphere={sc.atmosphere} isPaused={!isPlaying || !interactive} />
+          <AtmosphereCanvas
+            atmosphere={sc.atmosphere}
+            intensity={sc.atmosphereIntensity ?? 1}
+            timeSec={tSec}
+            isPaused={!isPlaying || !interactive}
+          />
         )}
 
         {/* Radial vignette */}
@@ -3592,7 +3754,8 @@ export function StageViewport({
             const to = typeof layer.visibleToSec === 'number' ? layer.visibleToSec : null;
             if (localTimeSec < from || (to !== null && localTimeSec > to)) continue;
             const tr = evaluateLayerAtTime(layer, scene, localTimeSec, dur);
-            const hasBorderFrame = resolveObjectBorder(layer, 1).hasFrameEffect;
+            const hasBorderFrame =
+              resolveObjectBorder(layer, 1).hasFrameEffect || hasActiveFrameEffect(layer.frameEffect);
             const overscan = layer.fitMode === 'cover' && !hasBorderFrame ? 1.3 : 1;
             const half = layerHalfSizePct(
               layer,

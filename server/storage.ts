@@ -9,10 +9,15 @@ import type {
   TitleConfig,
 } from '../src/shared/comicTypes.ts';
 import { createLeningradSeedProject } from '../src/shared/defaultProject.ts';
-import { ensureShotPlaceholders } from '../src/shared/storyBlueprint.ts';
+import { ensureShotPlaceholders, normalizeAtmosphere } from '../src/shared/storyBlueprint.ts';
+import { normalizeAtmosphereIntensity } from '../src/shared/atmosphere.ts';
 import { resolveObjectTransition } from '../src/shared/sceneTransitions.ts';
 import { normalizeOptionalObjectShadow } from '../src/shared/objectShadow.ts';
 import { normalizeObjectBorderStyle } from '../src/shared/objectBorder.ts';
+import { normalizeOptionalFrameEffect } from '../src/shared/frameEffects.ts';
+import { PRESENTATION_SHAPE_PRESETS } from '../src/shared/presentationShapes.ts';
+
+const VALID_SHAPE_KINDS = new Set(PRESENTATION_SHAPE_PRESETS.map((p) => p.kind));
 
 export const ROOT_DIR = process.cwd();
 export const DATA_DIR = path.resolve(ROOT_DIR, 'data');
@@ -290,6 +295,9 @@ function normalizeTitleCard(raw: any, fallbackTitle: string, sceneIndex: number)
     ...(normalizeOptionalObjectShadow(raw.shadow)
       ? { shadow: normalizeOptionalObjectShadow(raw.shadow) }
       : {}),
+    ...(normalizeOptionalFrameEffect(raw.frameEffect)
+      ? { frameEffect: normalizeOptionalFrameEffect(raw.frameEffect) }
+      : {}),
     keyframes: Array.isArray(raw.keyframes) && raw.keyframes.length > 0
       ? raw.keyframes.map((k: any, i: number) => ({
           id: typeof k?.id === 'string' && k.id.trim() ? k.id : `kf-${i}`,
@@ -376,10 +384,12 @@ function normalizeProject(p: ComicProject): ComicProject {
         } as any;
         textOverlays = [textOverlays[0], tagOverlay, ...textOverlays.slice(1)];
       }
-      const migratedAtmosphere =
+      const migratedAtmosphere = normalizeAtmosphere(
         sc.atmosphere && sc.atmosphere !== 'none'
           ? sc.atmosphere
-          : ((sc.layers || []).map((l: any) => l?.particleEffect).find((e: any) => e && e !== 'none') ?? 'none');
+          : ((sc.layers || []).map((l: any) => l?.particleEffect).find((e: any) => e && e !== 'none') ?? 'none'),
+        'none'
+      );
       const migratedMotionPreset =
         sc.cameraMotionPreset && sc.cameraMotionPreset !== 'none'
           ? sc.cameraMotionPreset
@@ -391,6 +401,7 @@ function normalizeProject(p: ComicProject): ComicProject {
       return {
       ...sc,
       atmosphere: migratedAtmosphere,
+      atmosphereIntensity: normalizeAtmosphereIntensity(sc.atmosphereIntensity, 1),
       cameraMotionPreset: migratedMotionPreset,
       cameraMotionIntensity: migratedMotionIntensity,
       titleCard,
@@ -490,6 +501,10 @@ function normalizeProject(p: ComicProject): ComicProject {
         ? {
             shapes: sc.shapes.map((sh: any) => ({
               ...sh,
+              shape: VALID_SHAPE_KINDS.has(sh?.shape) ? sh.shape : 'rectangle',
+              ...(sh?.customProps && typeof sh.customProps === 'object'
+                ? { customProps: sh.customProps }
+                : {}),
               strokeStyle: normalizeObjectBorderStyle(sh?.strokeStyle, 'solid'),
               padding: sh?.padding == null ? 0 : clamp(asNum(sh.padding, 0), 0, 160),
               visibleFromSec: typeof sh?.visibleFromSec === 'number' ? sh.visibleFromSec : 0,
@@ -502,6 +517,9 @@ function normalizeProject(p: ComicProject): ComicProject {
                 : {}),
               ...(normalizeOptionalObjectShadow(sh?.shadow)
                 ? { shadow: normalizeOptionalObjectShadow(sh.shadow) }
+                : {}),
+              ...(normalizeOptionalFrameEffect(sh?.frameEffect)
+                ? { frameEffect: normalizeOptionalFrameEffect(sh.frameEffect) }
                 : {}),
             })),
           }
@@ -536,6 +554,9 @@ function normalizeProject(p: ComicProject): ComicProject {
             : {}),
           ...(normalizeOptionalObjectShadow(l.shadow)
             ? { shadow: normalizeOptionalObjectShadow(l.shadow) }
+            : {}),
+          ...(normalizeOptionalFrameEffect(l.frameEffect)
+            ? { frameEffect: normalizeOptionalFrameEffect(l.frameEffect) }
             : {}),
           keyframes: (l.keyframes || []).map((k: any) => ({
             ...k,

@@ -57,7 +57,20 @@ export type AtmosphereType =
   | 'snow'
   | 'embers'
   | 'sunbeams'
-  | 'rain';
+  | 'rain'
+  | 'sakura'
+  | 'autumn-leaves'
+  | 'fireflies'
+  | 'starfield'
+  | 'confetti'
+  | 'bokeh'
+  | 'ash'
+  | 'bubbles'
+  | 'neon-sparks'
+  | 'matrix'
+  | 'lightning-storm'
+  | 'mist'
+  | 'blood-spores';
 
 export interface LayerKeyframe {
   id: string;
@@ -118,6 +131,35 @@ export interface ObjectShadowConfig {
 
 export type ObjectBorderStyle = 'solid' | 'dashed' | 'dotted' | 'double';
 
+export type ObjectFrameEffectPreset =
+  | 'none'
+  | 'fire'
+  | 'glow'
+  | 'wave'
+  | 'neon-pulse'
+  | 'electric'
+  | 'prism'
+  | 'frost'
+  | 'glitch'
+  | 'marching-ants'
+  | 'radar'
+  | 'gold-sparkle'
+  | 'aurora';
+
+export interface ObjectFrameEffectConfig {
+  preset: ObjectFrameEffectPreset;
+  /** Intensitas efek 0.2..2.0 (default 1). */
+  intensity?: number;
+  /** Kecepatan animasi 0.2..3.0 (default 1). */
+  speed?: number;
+  /** Warna utama dalam format hex. */
+  color?: string;
+  /** Warna sekunder dalam format hex. */
+  secondaryColor?: string;
+  /** Ketebalan efek dalam px pada referensi 1080 (default 8). */
+  thickness?: number;
+}
+
 export type LayerMediaType = 'image' | 'video';
 
 export interface SceneLayer {
@@ -157,6 +199,8 @@ export interface SceneLayer {
   padding?: number;
   paddingBgColor?: string;
   paddingBgOpacity?: number;
+  /** Efek frame animasi di sekeliling objek (terbakar, bercahaya, bergelombang, dll). */
+  frameEffect?: ObjectFrameEffectConfig;
   /** Indeks cue/frasa konteks (jika ditempatkan otomatis oleh AI). */
   cueIndex?: number;
   endCueIndex?: number;
@@ -221,6 +265,8 @@ export interface TitleConfig {
   anchorPhrase?: string;
   /** Pengaturan bayangan (drop shadow) objek teks. */
   shadow?: ObjectShadowConfig;
+  /** Efek frame animasi di sekeliling kotak teks. */
+  frameEffect?: ObjectFrameEffectConfig;
 }
 
 export interface SceneTextOverlay extends TitleConfig {
@@ -275,7 +321,43 @@ export interface SceneShotPlan {
   endCueIndex?: number;
 }
 
-export type SceneShapeKind = 'rectangle' | 'ellipse' | 'triangle' | 'line';
+export type PresentationShapePresetKind =
+  | 'counter'
+  | 'kpi-card'
+  | 'progress-bar'
+  | 'radial-gauge'
+  | 'stat-pill'
+  | 'bar-chart'
+  | 'hbar-chart'
+  | 'line-chart'
+  | 'area-chart'
+  | 'pie-chart'
+  | 'donut-chart'
+  | 'funnel-chart'
+  | 'pyramid-chart'
+  | 'comparison-bars'
+  | 'timeline-steps'
+  | 'venn-diagram'
+  | 'comparison-table'
+  | 'checklist-card'
+  | 'speech-bubble'
+  | 'quote-card'
+  | 'badge-ribbon'
+  | 'arrow'
+  | 'double-arrow'
+  | 'curved-arrow'
+  | 'star'
+  | 'hexagon'
+  | 'diamond'
+  | 'spotlight-box'
+  | 'divider';
+
+export type SceneShapeKind =
+  | 'rectangle'
+  | 'ellipse'
+  | 'triangle'
+  | 'line'
+  | PresentationShapePresetKind;
 
 export type SceneShapePurpose =
   | 'photo_frame'
@@ -283,7 +365,7 @@ export type SceneShapePurpose =
   | 'timeline_divider'
   | 'focus_callout';
 
-/** Bentuk dekoratif (kotak, elips, segitiga, garis) di atas layer adegan. */
+/** Bentuk dekoratif & aset presentasi (kotak, elips, grafik, counter, diagram, dll) di atas layer adegan. */
 export interface SceneShapeOverlay {
   id: string;
   name?: string;
@@ -292,6 +374,8 @@ export interface SceneShapeOverlay {
   /** Grup objek adegan tempat bentuk ini bergabung (opsional). */
   groupId?: string | null;
   shape: SceneShapeKind;
+  /** Properti kustom khusus aset/preset presentasi (counter, chart data, gauge, dll). */
+  customProps?: Record<string, any>;
   /** Pusat objek dalam persen frame. */
   xPct: number;
   yPct: number;
@@ -313,7 +397,7 @@ export interface SceneShapeOverlay {
   strokeOpacity: number;
   /** Padding inset di dalam bentuk (px @1080). */
   padding?: number;
-  /** Sudut membulat kotak (px), hanya untuk bentuk persegi panjang. */
+  /** Sudut membulat kotak (px), hanya untuk bentuk persegi panjang & kartu. */
   borderRadius: number;
   /** Keyframe animasi bentuk (posisi, skala, rotasi, opasitas). */
   keyframes?: LayerKeyframe[];
@@ -334,6 +418,8 @@ export interface SceneShapeOverlay {
   linkedTextId?: string | null;
   /** Pengaturan bayangan (drop shadow) objek bentuk. */
   shadow?: ObjectShadowConfig;
+  /** Efek frame animasi di sekeliling objek bentuk. */
+  frameEffect?: ObjectFrameEffectConfig;
 }
 
 export interface SubtitleConfig {
@@ -420,6 +506,8 @@ export interface ComicScene {
   durationSec: number;
   narrationText: string;
   atmosphere: AtmosphereType;
+  /** Intensitas kepadatan, kecerahan & ukuran partikel atmosfer (0.1..2.5, default 1). */
+  atmosphereIntensity?: number;
   transition?: SceneTransitionConfig;
   vignetteIntensity: number;
   colorGrading?: ColorGrading;

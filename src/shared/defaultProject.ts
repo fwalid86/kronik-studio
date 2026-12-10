@@ -106,6 +106,7 @@ export function createBlankScene(index: number, title?: string): ComicScene {
     narrationText:
       'Tuliskan narasi cerita Anda di sini. Gunakan AI pembuat gambar komik atau unggah objek gambar berlapis.',
     atmosphere: 'dust',
+    atmosphereIntensity: 1,
     transition: { mode: 'dissolve', durationSec: 0.6 },
     vignetteIntensity: 0.45,
     colorGrading: { brightness: 1, contrast: 1, saturation: 1, temperature: 0, tint: 0 },

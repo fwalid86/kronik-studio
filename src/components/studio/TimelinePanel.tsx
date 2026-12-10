@@ -16,6 +16,7 @@ import {
   EyeOff,
   Flag,
   GripVertical,
+  Magnet,
   Maximize2,
   Pause,
   Play,
@@ -47,6 +48,11 @@ import {
 } from '../../shared/sceneTransitions';
 import { useAudioWaveform } from '../../utils/audioWaveform';
 import type { SceneTimelineSpan } from '../../utils/gaplessAudioScheduler';
+import {
+  collectTimelineSnapTargets,
+  snapTimelineClipRange,
+  snapTimelinePoint,
+} from '../../shared/objectTimeline';
 
 function AudioClipWaveform({ src }: { src?: string }) {
   const peaks = useAudioWaveform(src, 72);
@@ -152,6 +158,8 @@ interface TimelinePanelProps {
   workspaceFocusKind?: 'subtitle' | 'animation' | null;
   showAllTracks?: boolean;
   onToggleShowAllTracks?: () => void;
+  snapEnabled?: boolean;
+  onToggleSnap?: () => void;
 }
 
 const MIN_PX_PER_SEC = 8;
@@ -273,6 +281,8 @@ export function TimelinePanel({
   workspaceFocusKind = null,
   showAllTracks = false,
   onToggleShowAllTracks,
+  snapEnabled = true,
+  onToggleSnap,
 }: TimelinePanelProps) {
   const activeScene = scenes[activeSceneIndex];
   const duration = Math.max(0.2, activeSceneDuration);
@@ -313,6 +323,7 @@ export function TimelinePanel({
   const [viewportWidth, setViewportWidth] = useState(0);
   const [selectedCueId, setSelectedCueId] = useState<string | null>(null);
   const [snapMarkerId, setSnapMarkerId] = useState<string | null>(null);
+  const [snapGuideTimeSec, setSnapGuideTimeSec] = useState<number | null>(null);
   const [markerEditor, setMarkerEditor] = useState<{
     id: string;
     label: string;
@@ -500,31 +511,48 @@ export function TimelinePanel({
     [duration, pxPerSec]
   );
 
-  // Patokan lebih diutamakan daripada grid saat snap, agar timing objek
-  // mengikuti momentum narasi. Alt = snap halus 0.01s tanpa patokan.
+  // Snap ke patokan, playhead, tepi objek, keyframe, klip audio, dan cue subtitle.
+  // Tahan Alt atau matikan magnet snap untuk bebas tanpa snap (0.01s).
   const snapDragTime = useCallback(
-    (raw: number, fine: boolean, excludeMarkerId?: string) => {
-      if (!fine && visibleMarkers.length > 0) {
-        const thresholdSec = 7 / pxPerSec;
-        let best: SceneMarker | null = null;
-        let bestDist = Infinity;
-        for (const marker of visibleMarkers) {
-          if (marker.id === excludeMarkerId) continue;
-          const dist = Math.abs(marker.timeSec - raw);
-          if (dist <= thresholdSec && dist < bestDist) {
-            best = marker;
-            bestDist = dist;
-          }
-        }
-        if (best) {
-          setSnapMarkerId(best.id);
-          return best.timeSec;
-        }
+    (
+      raw: number,
+      fine: boolean,
+      options?: {
+        excludeMarkerId?: string;
+        excludeObjectId?: string;
+        excludeAudioId?: string;
+        excludeCueId?: string;
+        excludeKeyframeId?: string;
+        includePlayhead?: boolean;
       }
-      setSnapMarkerId(null);
-      return roundTime(raw, fine ? 0.01 : 0.05);
+    ) => {
+      const useMagnet = snapEnabled && !fine;
+      const targets = useMagnet
+        ? collectTimelineSnapTargets({
+            scene: activeScene,
+            durationSec: duration,
+            visibleMarkers,
+            playheadSec: localTimeRef.current,
+            includePlayhead: options?.includePlayhead ?? true,
+            excludeMarkerId: options?.excludeMarkerId,
+            excludeObjectId: options?.excludeObjectId,
+            excludeAudioId: options?.excludeAudioId,
+            excludeCueId: options?.excludeCueId,
+            excludeKeyframeId: options?.excludeKeyframeId,
+          })
+        : [];
+      const res = snapTimelinePoint(
+        raw,
+        targets,
+        8 / pxPerSec,
+        useMagnet,
+        fine ? 0.01 : 0.05
+      );
+      setSnapMarkerId(res.snappedTarget?.markerId ?? null);
+      setSnapGuideTimeSec(res.guideTimeSec);
+      return res.timeSec;
     },
-    [visibleMarkers, pxPerSec]
+    [snapEnabled, activeScene, duration, visibleMarkers, pxPerSec]
   );
 
   useEffect(() => {
@@ -534,39 +562,55 @@ export function TimelinePanel({
       if (Math.abs(e.clientX - dragStartXRef.current) > 3) dragMovedRef.current = true;
       const rawTime = getTimeFromClientX(e.clientX);
       const fine = e.altKey;
+      const useMagnet = snapEnabled && !fine;
+      const thresholdSec = 8 / pxPerSec;
 
       if (drag.kind === 'scrub') {
-        onScrubLocal(clamp(snapDragTime(rawTime, fine), 0, duration));
+        onScrubLocal(
+          clamp(
+            snapDragTime(rawTime, fine, { includePlayhead: false }),
+            0,
+            duration
+          )
+        );
         return;
       }
 
-      // Patokan digeser dari titik tangkapnya, bukan meloncat ke tengah pointer.
-      const dragRaw = drag.kind === 'marker' ? rawTime + drag.grabOffset : rawTime;
-      const snapped = clamp(
-        snapDragTime(dragRaw, fine, drag.kind === 'marker' ? drag.markerId : undefined),
-        0,
-        duration
-      );
-
       if (drag.kind === 'marker') {
+        const snapped = clamp(
+          snapDragTime(rawTime + drag.grabOffset, fine, { excludeMarkerId: drag.markerId }),
+          0,
+          duration
+        );
         onScrubLocal(snapped);
         onUpdateMarker?.(drag.markerId, { timeSec: roundTime(snapped, 0.01) });
         return;
       }
 
       if (drag.kind === 'keyframe') {
+        const snapped = clamp(
+          snapDragTime(rawTime, fine, { excludeKeyframeId: drag.keyframeId }),
+          0,
+          duration
+        );
         onScrubLocal(snapped);
         onUpdateKeyframeTime?.(drag.layerId, drag.keyframeId, snapped);
         return;
       }
 
       if (drag.kind === 'camera-keyframe') {
+        const snapped = clamp(
+          snapDragTime(rawTime, fine, { excludeKeyframeId: drag.keyframeId }),
+          0,
+          duration
+        );
         onScrubLocal(snapped);
         onUpdateCameraKeyframeTime?.(drag.keyframeId, snapped);
         return;
       }
 
       if (drag.kind === 'group-keyframe') {
+        const snapped = clamp(snapDragTime(rawTime, fine), 0, duration);
         if (Math.abs(snapped - drag.current) > 0.001) {
           onScrubLocal(snapped);
           onUpdateGroupKeyframeTime?.(drag.groupId, drag.current, snapped);
@@ -582,16 +626,46 @@ export function TimelinePanel({
           const len0 = Math.max(0.2, Number(audio.durationSec ?? 2));
           const end0 = start0 + len0;
           if (drag.kind === 'audio-move') {
-            const start = clamp(snapped - drag.grabOffset, 0, Math.max(0, duration - drag.length));
-            onScrubLocal(start);
-            onUpdateAudioObject(drag.audioId, { startSec: roundTime(start, 0.01), durationSec: roundTime(drag.length, 0.01) });
+            const targets = useMagnet
+              ? collectTimelineSnapTargets({
+                  scene: activeScene,
+                  durationSec: duration,
+                  visibleMarkers,
+                  playheadSec: localTimeRef.current,
+                  includePlayhead: true,
+                  excludeAudioId: drag.audioId,
+                })
+              : [];
+            const clipRes = snapTimelineClipRange(
+              rawTime - drag.grabOffset,
+              drag.length,
+              duration,
+              targets,
+              thresholdSec,
+              useMagnet,
+              fine ? 0.01 : 0.05
+            );
+            setSnapMarkerId(clipRes.snappedTarget?.markerId ?? null);
+            setSnapGuideTimeSec(clipRes.guideTimeSec);
+            onScrubLocal(clipRes.startSec);
+            onUpdateAudioObject(drag.audioId, {
+              startSec: roundTime(clipRes.startSec, 0.01),
+              durationSec: roundTime(drag.length, 0.01),
+            });
           } else if (drag.kind === 'audio-start') {
+            const snapped = clamp(snapDragTime(rawTime, fine, { excludeAudioId: drag.audioId }), 0, duration);
             const start = clamp(snapped, 0, Math.max(0, end0 - 0.1));
             onScrubLocal(start);
-            onUpdateAudioObject(drag.audioId, { startSec: roundTime(start, 0.01), durationSec: roundTime(Math.max(0.1, end0 - start), 0.01) });
+            onUpdateAudioObject(drag.audioId, {
+              startSec: roundTime(start, 0.01),
+              durationSec: roundTime(Math.max(0.1, end0 - start), 0.01),
+            });
           } else {
+            const snapped = clamp(snapDragTime(rawTime, fine, { excludeAudioId: drag.audioId }), 0, duration);
             const end = clamp(snapped, Math.min(duration, start0 + 0.1), duration);
-            onUpdateAudioObject(drag.audioId, { durationSec: roundTime(Math.max(0.1, end - start0), 0.01) });
+            onUpdateAudioObject(drag.audioId, {
+              durationSec: roundTime(Math.max(0.1, end - start0), 0.01),
+            });
           }
         }
         return;
@@ -606,17 +680,41 @@ export function TimelinePanel({
         if (obj && onUpdateObjectVisibility) {
           const from0 = Number(obj.visibleFromSec ?? 0);
           const to0 = obj.visibleToSec == null ? duration : Number(obj.visibleToSec);
-          const len0 = Math.max(0.2, to0 - from0);
           if (drag.kind === 'vis-move') {
-            const start = clamp(snapped - drag.grabOffset, 0, Math.max(0, duration - drag.length));
-            const end = start + drag.length;
-            onScrubLocal(start);
-            onUpdateObjectVisibility(drag.objectId, drag.objType, { visibleFromSec: roundTime(start, 0.01), visibleToSec: roundTime(Math.min(duration, end), 0.01) });
+            const targets = useMagnet
+              ? collectTimelineSnapTargets({
+                  scene: activeScene,
+                  durationSec: duration,
+                  visibleMarkers,
+                  playheadSec: localTimeRef.current,
+                  includePlayhead: true,
+                  excludeObjectId: drag.objectId,
+                })
+              : [];
+            const clipRes = snapTimelineClipRange(
+              rawTime - drag.grabOffset,
+              drag.length,
+              duration,
+              targets,
+              thresholdSec,
+              useMagnet,
+              fine ? 0.01 : 0.05
+            );
+            setSnapMarkerId(clipRes.snappedTarget?.markerId ?? null);
+            setSnapGuideTimeSec(clipRes.guideTimeSec);
+            const end = Math.min(duration, clipRes.startSec + drag.length);
+            onScrubLocal(clipRes.startSec);
+            onUpdateObjectVisibility(drag.objectId, drag.objType, {
+              visibleFromSec: roundTime(clipRes.startSec, 0.01),
+              visibleToSec: roundTime(end, 0.01),
+            });
           } else if (drag.kind === 'vis-start') {
+            const snapped = clamp(snapDragTime(rawTime, fine, { excludeObjectId: drag.objectId }), 0, duration);
             const start = clamp(snapped, 0, Math.max(0, to0 - 0.1));
             onScrubLocal(start);
             onUpdateObjectVisibility(drag.objectId, drag.objType, { visibleFromSec: roundTime(start, 0.01) });
           } else {
+            const snapped = clamp(snapDragTime(rawTime, fine, { excludeObjectId: drag.objectId }), 0, duration);
             const end = clamp(snapped, Math.min(duration, from0 + 0.1), duration);
             onUpdateObjectVisibility(drag.objectId, drag.objType, { visibleToSec: roundTime(end, 0.01) });
           }
@@ -630,23 +728,42 @@ export function TimelinePanel({
 
       let next = current;
       if (drag.kind === 'cue-move') {
-        const start = clamp(
-          snapped - drag.grabOffset,
-          0,
-          Math.max(0, duration - drag.length)
+        const targets = useMagnet
+          ? collectTimelineSnapTargets({
+              scene: activeScene,
+              durationSec: duration,
+              visibleMarkers,
+              playheadSec: localTimeRef.current,
+              includePlayhead: true,
+              excludeCueId: drag.cueId,
+            })
+          : [];
+        const clipRes = snapTimelineClipRange(
+          rawTime - drag.grabOffset,
+          drag.length,
+          duration,
+          targets,
+          thresholdSec,
+          useMagnet,
+          fine ? 0.01 : 0.05
         );
+        setSnapMarkerId(clipRes.snappedTarget?.markerId ?? null);
+        setSnapGuideTimeSec(clipRes.guideTimeSec);
+        const start = clipRes.startSec;
         const end = clamp(start + drag.length, 0.05, duration);
         onScrubLocal(start);
         next = current.map((c) =>
           c.id === drag.cueId ? { ...c, start: roundTime(start, 0.01), end: roundTime(end, 0.01) } : c
         );
       } else if (drag.kind === 'cue-start') {
+        const snapped = clamp(snapDragTime(rawTime, fine, { excludeCueId: drag.cueId }), 0, duration);
         const start = clamp(snapped, 0, Math.max(0, cue.end - 0.05));
         onScrubLocal(start);
         next = current.map((c) =>
           c.id === drag.cueId ? { ...c, start: roundTime(start, 0.01) } : c
         );
       } else {
+        const snapped = clamp(snapDragTime(rawTime, fine, { excludeCueId: drag.cueId }), 0, duration);
         const end = clamp(snapped, Math.min(duration, cue.start + 0.05), duration);
         onScrubLocal(end);
         next = current.map((c) =>
@@ -676,6 +793,7 @@ export function TimelinePanel({
       dragRef.current = null;
       dragMovedRef.current = false;
       setSnapMarkerId(null);
+      setSnapGuideTimeSec(null);
     };
 
     window.addEventListener('pointermove', handleMove);
@@ -695,6 +813,10 @@ export function TimelinePanel({
     onUpdateSubtitleCues,
     snapDragTime,
     onUpdateMarker,
+    snapEnabled,
+    pxPerSec,
+    activeScene,
+    visibleMarkers,
   ]);
 
   const beginScrub = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1403,6 +1525,22 @@ export function TimelinePanel({
                   {isCameraSelected ? `KF Kamera ${localTimeSec.toFixed(1)}s` : `KF ${localTimeSec.toFixed(1)}s`}
                 </button>
               )}
+            {onToggleSnap && (
+              <button
+                type="button"
+                onClick={onToggleSnap}
+                aria-pressed={snapEnabled}
+                title="Aktifkan / matikan snap timeline ke objek, patokan & keyframe (tahan Alt untuk abaikan sementara)"
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                  snapEnabled
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                    : 'border-[#242938] bg-[#181C27] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Magnet className="h-3 w-3" />
+                Snap
+              </button>
+            )}
             {!isSubtitleFocus && onToggleAutoKeyframe && (
               <button
                 type="button"
@@ -2497,6 +2635,16 @@ export function TimelinePanel({
                   }}
                 />
               ))}
+
+              {/* Garis pandu snap saat menggeser objek/keyframe/klip */}
+              {snapGuideTimeSec !== null && (
+                <div
+                  aria-hidden="true"
+                  data-timeline-snap-guide
+                  className="pointer-events-none absolute top-0 bottom-0 z-25 w-px bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]"
+                  style={{ left: `${clamp(snapGuideTimeSec, 0, duration) * pxPerSec}px` }}
+                />
+              )}
 
               {/* Playhead */}
               <div

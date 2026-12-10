@@ -1,17 +1,47 @@
 import { useEffect, useRef } from 'react';
 import type { AtmosphereType } from '../shared/comicTypes';
-import { createAtmosphereParticles, drawAtmosphere } from '../shared/atmosphere';
+import {
+  createAtmosphereParticles,
+  drawAtmosphere,
+  normalizeAtmosphereIntensity,
+} from '../shared/atmosphere';
 
 interface AtmosphereCanvasProps {
   atmosphere: AtmosphereType;
+  intensity?: number;
+  timeSec?: number;
   isPaused: boolean;
 }
 
-export function AtmosphereCanvas({ atmosphere, isPaused }: AtmosphereCanvasProps) {
+export function AtmosphereCanvas({
+  atmosphere,
+  intensity = 1,
+  timeSec,
+  isPaused,
+}: AtmosphereCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const timeRef = useRef(0);
+  const timeRef = useRef(typeof timeSec === 'number' ? timeSec : 0);
   const pausedRef = useRef(isPaused);
+  const intensityRef = useRef(normalizeAtmosphereIntensity(intensity, 1));
+  const paintRef = useRef<(() => void) | null>(null);
+
   pausedRef.current = isPaused;
+  intensityRef.current = normalizeAtmosphereIntensity(intensity, 1);
+
+  useEffect(() => {
+    if (typeof timeSec === 'number' && Number.isFinite(timeSec)) {
+      if (pausedRef.current || Math.abs(timeRef.current - timeSec) > 0.35) {
+        timeRef.current = timeSec;
+        if (pausedRef.current) {
+          paintRef.current?.();
+        }
+      }
+    }
+  }, [timeSec]);
+
+  useEffect(() => {
+    paintRef.current?.();
+  }, [intensity]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -34,8 +64,10 @@ export function AtmosphereCanvas({ atmosphere, isPaused }: AtmosphereCanvasProps
         width: canvas.width,
         height: canvas.height,
         particles,
+        intensity: intensityRef.current,
       });
     };
+    paintRef.current = paint;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const resize = () => {
@@ -62,6 +94,7 @@ export function AtmosphereCanvas({ atmosphere, isPaused }: AtmosphereCanvasProps
     rafId = requestAnimationFrame(loop);
 
     return () => {
+      paintRef.current = null;
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
@@ -70,6 +103,9 @@ export function AtmosphereCanvas({ atmosphere, isPaused }: AtmosphereCanvasProps
   return (
     <canvas
       ref={canvasRef}
+      data-testid="atmosphere-canvas"
+      data-atmosphere={atmosphere}
+      data-intensity={normalizeAtmosphereIntensity(intensity, 1)}
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 h-full w-full"
     />

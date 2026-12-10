@@ -102,6 +102,20 @@ import { InspectorSection, PropertySliderField } from './InspectorControls';
 import { BezierCurveEditor } from './BezierCurveEditor';
 import { isShotPlaceholderSrc } from '../../shared/storyBlueprint';
 import type { AlignMode, AlignScope } from '../../shared/canvasSnapAndAlign';
+import { FrameEffectControls } from './FrameEffectControls';
+import { AtmosphereControls } from './AtmosphereControls';
+import {
+  ShapeCustomPropertiesEditor,
+  ShapePresetCatalog,
+} from './PresentationShapeControls';
+import {
+  createShapeOverlayFromPreset,
+  getShapeCustomPropertySchema,
+  isAnimatedPresentationShape,
+  isPresentationShapeKind,
+  PRESENTATION_SHAPE_PRESETS,
+  SHAPE_PRESET_CATEGORIES,
+} from '../../shared/presentationShapes';
 
 /** Dropdown kecil untuk memasukkan objek ke grup objek adegan. */
 function GroupAssignment({
@@ -671,6 +685,7 @@ interface InspectorPanelProps {
   onAddTextOverlay: () => void;
   onDeleteTextOverlay: (textId: string) => void;
   onAddShapeOverlay?: () => void;
+  onAddShapePreset?: (kind: SceneShapeKind, sceneIdx?: number) => void;
   onUpdateShape?: (shapeId: string, patch: Partial<SceneShapeOverlay>) => void;
   onDeleteShape?: (shapeId: string) => void;
   onAddGroup?: () => void;
@@ -814,6 +829,7 @@ export function InspectorPanel({
   onAddTextOverlay,
   onDeleteTextOverlay,
   onAddShapeOverlay,
+  onAddShapePreset,
   onUpdateShape,
   onDeleteShape,
   onAddGroup,
@@ -884,6 +900,15 @@ export function InspectorPanel({
   const [copiedObjectKf, setCopiedObjectKf] = useState<Omit<LayerKeyframe, 'id' | 'time'> | null>(
     null
   );
+  const [shapeCatalogOpen, setShapeCatalogOpen] = useState(false);
+
+  const nudgeMotionPreviewTime = () => {
+    if (!onScrubLocal || isPlaying) return;
+    const dur = Math.max(1, scene.durationSec || 6);
+    if (effectiveTimeSec < 0.08) {
+      onScrubLocal(Math.min(Math.max(0.5, dur * 0.35), 1.4));
+    }
+  };
 
   const selectedLayer =
     scene.layers.find((l) => l.id === selectedLayerId) ?? scene.layers[0] ?? null;
@@ -1692,13 +1717,21 @@ export function InspectorPanel({
                 }
               >
                 {(() => {
-                  const cam = evaluateCameraAtTime(scene, effectiveTimeSec);
                   const hasKfs = (scene.cameraKeyframes?.length ?? 0) > 0;
+                  const baseCamera: CameraRig = {
+                    panX: scene.camera?.panX ?? 0,
+                    panY: scene.camera?.panY ?? 0,
+                    zoom: scene.camera?.zoom ?? 1,
+                    tilt: scene.camera?.tilt ?? 0,
+                  };
+                  const cam: CameraRig = hasKfs
+                    ? evaluateCameraAtTime(scene, effectiveTimeSec, scene.durationSec)
+                    : baseCamera;
                   const updateCam = (patch: Partial<CameraRig>) => {
                     if (hasKfs && onUpsertCameraKeyframe) {
                       onUpsertCameraKeyframe(patch, effectiveTimeSec, false);
                     } else {
-                      onUpdateScene({ camera: { ...cam, ...patch } });
+                      onUpdateScene({ camera: { ...baseCamera, ...patch } });
                     }
                   };
                   return (
@@ -2011,11 +2044,13 @@ export function InspectorPanel({
                   <label className="mb-1 block text-[11px] text-slate-400">Preset Gerakan</label>
                   <select
                     value={scene.cameraMotionPreset ?? 'none'}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextPreset = e.target.value as LayerMotionPreset;
                       onUpdateScene({
-                        cameraMotionPreset: e.target.value as LayerMotionPreset,
-                      })
-                    }
+                        cameraMotionPreset: nextPreset,
+                      });
+                      if (nextPreset !== 'none') nudgeMotionPreviewTime();
+                    }}
                     className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
                   >
                     <option value="none">Statis</option>
@@ -2038,7 +2073,10 @@ export function InspectorPanel({
                     step={5}
                     unit="%"
                     defaultValue={100}
-                    onChange={(v) => onUpdateScene({ cameraMotionIntensity: v / 100 })}
+                    onChange={(v) => {
+                      onUpdateScene({ cameraMotionIntensity: v / 100 });
+                      nudgeMotionPreviewTime();
+                    }}
                   />
                 )}
 
@@ -2308,22 +2346,16 @@ export function InspectorPanel({
                 })()}
               </InspectorSection>
 
-              <InspectorSection title="Atmosfer Partikel">
-                <select
-                  value={scene.atmosphere}
-                  onChange={(e) =>
-                    onUpdateScene({ atmosphere: e.target.value as AtmosphereType })
-                  }
-                  className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
-                >
-                  <option value="none">Tanpa Partikel</option>
-                  <option value="dust">Debu Cahaya</option>
-                  <option value="pollen">Serbuk Emas</option>
-                  <option value="snow">Salju Turun</option>
-                  <option value="embers">Bara Api</option>
-                  <option value="sunbeams">Sinar Matahari</option>
-                  <option value="rain">Hujan</option>
-                </select>
+              <InspectorSection
+                title="Atmosfer Partikel"
+                description="Pilih gaya partikel berlapis & atur intensitas kepadatan serta cahayanya."
+              >
+                <AtmosphereControls
+                  atmosphere={scene.atmosphere}
+                  atmosphereIntensity={scene.atmosphereIntensity}
+                  onChangeAtmosphere={(next) => onUpdateScene({ atmosphere: next })}
+                  onChangeIntensity={(next) => onUpdateScene({ atmosphereIntensity: next })}
+                />
               </InspectorSection>
             </>
           )}
@@ -2732,6 +2764,13 @@ export function InspectorPanel({
                         onChange={(patch) => onUpdateLayer(selectedLayer.id, patch)}
                       />
 
+                      <FrameEffectControls
+                        value={selectedLayer.frameEffect}
+                        onChange={(frameEffect) =>
+                          onUpdateLayer(selectedLayer.id, { frameEffect })
+                        }
+                      />
+
                       <ObjectShadowFields
                         shadow={selectedLayer.shadow}
                         isFloatingLayer={
@@ -2755,11 +2794,13 @@ export function InspectorPanel({
                           </label>
                           <select
                             value={selectedLayer.motionPreset ?? 'none'}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const nextPreset = e.target.value as LayerMotionPreset;
                               onUpdateLayer(selectedLayer.id, {
-                                motionPreset: e.target.value as LayerMotionPreset,
-                              })
-                            }
+                                motionPreset: nextPreset,
+                              });
+                              if (nextPreset !== 'none') nudgeMotionPreviewTime();
+                            }}
                             className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
                           >
                             <option value="none">Statis</option>
@@ -2782,9 +2823,10 @@ export function InspectorPanel({
                             step={5}
                             unit="%"
                             defaultValue={100}
-                            onChange={(v) =>
-                              onUpdateLayer(selectedLayer.id, { motionIntensity: v / 100 })
-                            }
+                            onChange={(v) => {
+                              onUpdateLayer(selectedLayer.id, { motionIntensity: v / 100 });
+                              nudgeMotionPreviewTime();
+                            }}
                           />
                         )}
 
@@ -2966,6 +3008,56 @@ export function InspectorPanel({
                           />
                         </div>
                         <div>
+                          <label className="mb-1 block text-[11px] text-slate-400">
+                            Tag / Label Atas (Kicker)
+                          </label>
+                          <input
+                            type="text"
+                            value={selectedText.kicker ?? ''}
+                            onChange={(e) =>
+                              onUpdateTextOverlay(selectedText.id, { kicker: e.target.value })
+                            }
+                            placeholder="Opsional, mis. BAB 1 · FAKTA UTAMA"
+                            className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-[#6366F1] focus:outline-none"
+                          />
+                        </div>
+                        {(selectedText.kicker ?? '').trim().length > 0 && (
+                          <div className="space-y-2 rounded border border-[#242938] bg-[#090B10]/70 p-2">
+                            <div>
+                              <label className="mb-1 block text-[10px] text-slate-400">
+                                Jenis Huruf Tag
+                              </label>
+                              <select
+                                value={selectedText.kickerFontFamily ?? 'mono'}
+                                onChange={(e) =>
+                                  onUpdateTextOverlay(selectedText.id, {
+                                    kickerFontFamily: e.target.value as 'serif' | 'sans' | 'mono',
+                                  })
+                                }
+                                className="w-full rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[11px] text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                              >
+                                <option value="mono">Mono arsip</option>
+                                <option value="sans">Sans modern</option>
+                                <option value="serif">Serif klasik</option>
+                              </select>
+                            </div>
+                            <PropertySliderField
+                              label="Ukuran Font Tag"
+                              value={selectedText.kickerFontSize ?? 14}
+                              min={8}
+                              max={42}
+                              step={1}
+                              unit="px"
+                              defaultValue={14}
+                              onChange={(v) =>
+                                onUpdateTextOverlay(selectedText.id, {
+                                  kickerFontSize: Math.round(v),
+                                })
+                              }
+                            />
+                          </div>
+                        )}
+                        <div>
                           <label className="mb-1 block text-[11px] text-slate-400">Isi Teks</label>
                           <textarea
                             rows={3}
@@ -3091,7 +3183,7 @@ export function InspectorPanel({
                           </div>
                           <div>
                             <label className="mb-1 block text-[11px] text-slate-400">
-                              Warna Aksen
+                              Warna Tag &amp; Garis Aksen
                             </label>
                             <input
                               type="color"
@@ -3342,6 +3434,13 @@ export function InspectorPanel({
                         />
                       </InspectorSection>
 
+                      <FrameEffectControls
+                        value={selectedText.frameEffect}
+                        onChange={(frameEffect) =>
+                          onUpdateTextOverlay(selectedText.id, { frameEffect })
+                        }
+                      />
+
                       <ObjectShadowFields
                         shadow={selectedText.shadow}
                         onChange={(nextShadow) =>
@@ -3498,34 +3597,56 @@ export function InspectorPanel({
           {selectionKind === 'shape' && (
             <>
               {!selectedShape ? (
-                <InspectorSection title="Belum Ada Objek Bentuk">
-                  <p className="text-[11px] text-slate-400">
-                    Pilih objek bentuk di kanvas atau list adegan, atau tambahkan bentuk baru.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => onAddShapeOverlay?.()}
-                    className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#4F46E5]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Tambah Objek Bentuk</span>
-                  </button>
-                </InspectorSection>
+                <>
+                  <InspectorSection title="Belum Ada Objek Bentuk / Presentasi">
+                    <p className="text-[11px] text-slate-400">
+                      Pilih objek di kanvas atau list adegan, atau klik preset di bawah untuk menambahkan ke adegan.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onAddShapeOverlay?.()}
+                      className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#4F46E5]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tambah Bentuk Standar</span>
+                    </button>
+                  </InspectorSection>
+                  <ShapePresetCatalog
+                    onSelectPreset={(kind) => {
+                      if (onAddShapePreset) onAddShapePreset(kind);
+                      else onAddShapeOverlay?.();
+                    }}
+                  />
+                </>
               ) : (
                 <>
                   {activeSubTab === 'basic' && (
                     <>
                       <InspectorSection
-                        title="Identitas & Geometri"
+                        title="Identitas & Preset Aset"
                         action={
-                          <button
-                            type="button"
-                            onClick={() => onDeleteShape?.(selectedShape.id)}
-                            title="Hapus bentuk ini"
-                            className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 hover:border-rose-600/60 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setShapeCatalogOpen((v) => !v)}
+                              className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-medium transition-colors ${
+                                shapeCatalogOpen
+                                  ? 'border-[#6366F1] bg-[#6366F1]/20 text-indigo-200'
+                                  : 'border-[#242938] bg-[#181C27] text-slate-200 hover:border-indigo-500/60'
+                              }`}
+                            >
+                              <Plus className="h-3 w-3" />
+                              <span>{shapeCatalogOpen ? 'Tutup Katalog' : 'Preset Baru'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteShape?.(selectedShape.id)}
+                              title="Hapus bentuk ini"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#242938] bg-[#181C27] text-slate-400 hover:border-rose-600/60 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
                         }
                       >
                         <div className="grid grid-cols-2 gap-2.5">
@@ -3542,21 +3663,57 @@ export function InspectorPanel({
                           </div>
                           <div>
                             <label className="mb-1 block text-[11px] text-slate-400">
-                              Jenis Bentuk
+                              Jenis Bentuk / Aset
                             </label>
                             <select
                               value={selectedShape.shape}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const nextKind = e.target.value as SceneShapeKind;
+                                const template = createShapeOverlayFromPreset(nextKind, {
+                                  xPct: selectedShape.xPct,
+                                  yPct: selectedShape.yPct,
+                                  rotationDeg: selectedShape.rotationDeg,
+                                  visibleFromSec: selectedShape.visibleFromSec,
+                                  visibleToSec: selectedShape.visibleToSec,
+                                  groupId: selectedShape.groupId,
+                                  frameEffect: selectedShape.frameEffect,
+                                });
                                 onUpdateShape?.(selectedShape.id, {
-                                  shape: e.target.value as SceneShapeKind,
-                                })
-                              }
+                                  shape: template.shape,
+                                  name: template.name,
+                                  widthPct: template.widthPct,
+                                  heightPct: template.heightPct,
+                                  fillColor: template.fillColor,
+                                  fillOpacity: template.fillOpacity,
+                                  strokeColor: template.strokeColor,
+                                  strokeWidth: template.strokeWidth,
+                                  borderRadius: template.borderRadius,
+                                  customProps: template.customProps,
+                                });
+                                if (
+                                  isAnimatedPresentationShape(template) &&
+                                  onScrubLocal &&
+                                  !isPlaying
+                                ) {
+                                  const from = template.visibleFromSec ?? 0;
+                                  if (effectiveTimeSec - from < 0.12) {
+                                    onScrubLocal(Math.min(scene.durationSec || 6, from + 1.4));
+                                  }
+                                }
+                              }}
                               className="w-full rounded border border-[#242938] bg-[#090B10] px-2 py-1.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
                             >
-                              <option value="rectangle">Kotak</option>
-                              <option value="ellipse">Elips</option>
-                              <option value="triangle">Segitiga</option>
-                              <option value="line">Garis</option>
+                              {SHAPE_PRESET_CATEGORIES.map((cat) => (
+                                <optgroup key={cat.id} label={cat.label}>
+                                  {PRESENTATION_SHAPE_PRESETS.filter(
+                                    (p) => p.category === cat.id
+                                  ).map((p) => (
+                                    <option key={p.kind} value={p.kind}>
+                                      {p.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
                             </select>
                           </div>
                         </div>
@@ -3568,6 +3725,39 @@ export function InspectorPanel({
                           }
                         />
                       </InspectorSection>
+
+                      {shapeCatalogOpen && (
+                        <ShapePresetCatalog
+                          compact
+                          title="Tambah Preset Presentasi ke Adegan"
+                          activeKind={selectedShape.shape}
+                          onSelectPreset={(kind) => {
+                            if (onAddShapePreset) {
+                              onAddShapePreset(kind);
+                              setShapeCatalogOpen(false);
+                            }
+                          }}
+                        />
+                      )}
+
+                      {getShapeCustomPropertySchema(selectedShape.shape).length > 0 && (
+                        <ShapeCustomPropertiesEditor
+                          shape={selectedShape}
+                          onChangeCustomProps={(nextCustomProps) => {
+                            onUpdateShape?.(selectedShape.id, { customProps: nextCustomProps });
+                            if (
+                              isAnimatedPresentationShape(selectedShape) &&
+                              onScrubLocal &&
+                              !isPlaying
+                            ) {
+                              const from = selectedShape.visibleFromSec ?? 0;
+                              if (effectiveTimeSec - from < 0.08) {
+                                onScrubLocal(Math.min(scene.durationSec || 6, from + 1.4));
+                              }
+                            }
+                          }}
+                        />
+                      )}
 
                       <InspectorSection title="Transform & Ukuran">
                         {(() => {
@@ -3835,7 +4025,8 @@ export function InspectorPanel({
                         )}
                       </InspectorSection>
 
-                      {selectedShape.shape === 'rectangle' && (
+                      {(selectedShape.shape === 'rectangle' ||
+                        isPresentationShapeKind(selectedShape.shape)) && (
                         <InspectorSection title="Sudut Kotak">
                           <PropertySliderField
                             label="Radius Sudut"
@@ -3851,6 +4042,13 @@ export function InspectorPanel({
                           />
                         </InspectorSection>
                       )}
+
+                      <FrameEffectControls
+                        value={selectedShape.frameEffect}
+                        onChange={(frameEffect) =>
+                          onUpdateShape?.(selectedShape.id, { frameEffect })
+                        }
+                      />
 
                       <ObjectShadowFields
                         shadow={selectedShape.shadow}

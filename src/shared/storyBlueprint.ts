@@ -375,15 +375,35 @@ const VALID_ATMOSPHERES = new Set<AtmosphereType>([
   'embers',
   'sunbeams',
   'rain',
+  'sakura',
+  'autumn-leaves',
+  'fireflies',
+  'starfield',
+  'confetti',
+  'bokeh',
+  'ash',
+  'bubbles',
+  'neon-sparks',
+  'matrix',
+  'lightning-storm',
+  'mist',
+  'blood-spores',
 ]);
 
 export function normalizeAtmosphere(value: unknown, fallback: AtmosphereType = 'none'): AtmosphereType {
   const raw = cleanText(value).toLowerCase();
   if (!raw) return fallback;
   if (VALID_ATMOSPHERES.has(raw as AtmosphereType)) return raw as AtmosphereType;
-  if (raw === 'fog' || raw === 'mist' || raw === 'haze') return 'dust';
+  if (raw === 'fog' || raw === 'haze') return 'mist';
   if (raw === 'fire' || raw === 'sparks') return 'embers';
   if (raw === 'sun' || raw === 'light') return 'sunbeams';
+  if (raw === 'storm' || raw === 'thunder') return 'lightning-storm';
+  if (raw === 'stars' || raw === 'galaxy' || raw === 'cosmos') return 'starfield';
+  if (raw === 'leaves' || raw === 'autumn') return 'autumn-leaves';
+  if (raw === 'blossom' || raw === 'petals') return 'sakura';
+  if (raw === 'neon' || raw === 'cyber') return 'neon-sparks';
+  if (raw === 'digital' || raw === 'code') return 'matrix';
+  if (raw === 'spores' || raw === 'horror') return 'blood-spores';
   return fallback;
 }
 

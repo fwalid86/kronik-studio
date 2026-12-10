@@ -1537,7 +1537,7 @@ Kamu paham penuh SEMUA fitur aplikasi dan wajib menggunakannya secara kreatif se
 MODEL DATA & KEMAMPUAN LENGKAP TERBARU KRONIK STUDIO:
 - project: id,title,aspectRatio(9:16|16:9),globalSubtitleEnabled,audioSettings, scenes[] (ditambah objectTemplates[] di konteks aplikasi). Pada workspace "Persiapan", semua aset gambar/video/suara/template dapat di-preview melalui modal melayang.
 - scene: id,title,yearLocation,narrationText,durationSec,
-  atmosphere(none|dust|pollen|snow|embers|sunbeams|rain),
+  atmosphere(none|dust|pollen|snow|embers|sunbeams|rain|sakura|autumn-leaves|fireflies|starfield|confetti|bokeh|ash|bubbles|neon-sparks|matrix|lightning-storm|mist|blood-spores), atmosphereIntensity(0.1..2.5, default 1),
   transition({mode,durationSec} — mode: none|dissolve|fade-black|slide-left|slide-right|slide-up|zoom|whip-pan-left|whip-pan-right|push-left|push-right|iris|camera-pan|page-turn). Preset **"Buka Halaman Buku"** memakai mode: 'page-turn' (durationSec ~0.9s: efek membalik halaman buku 3D realistis lengkap dengan lipatan kertas & bayangan punggung).
   colorGrading({brightness:0.5..1.5, contrast:0.5..1.5, saturation:0..2, temperature:-1..1, tint:-1..1}),
   camera({panX,panY,zoom,tilt}),
@@ -2334,7 +2334,7 @@ PENGETAHUAN LENGKAP FITUR & FUNGSI KRONIK STUDIO (GUNAKAN & PETAKAN KE "projectD
    - subtitleStyle: berlaku SERAGAM di seluruh adegan! { bgStyle: "box"|"line", wordByWord: boolean, activeWordColor, fontFamily: "sans"|"serif"|"mono", bgColor, bgOpacity, borderEnabled, borderStyle: "solid"|"dashed"|"dotted"|"double", borderColor, borderWidth, borderOpacity, borderRadius, padding }; global subtitleEnabled (false hanya jika user minta tanpa subtitle).
    - bgmEnabled (false jika user minta tanpa musik/backsound), bgmVolume (0.1..0.4, otomatis ducking saat narasi bicara).
 5. EFEK, BORDER OBJEK, TATA LETAK KOTAK TEKS & KAMERA KRONIK STUDIO:
-   - atmosphere: "none"|"dust"|"pollen"|"snow"|"embers"|"sunbeams"|"rain"
+   - atmosphere: "none"|"dust"|"pollen"|"snow"|"embers"|"sunbeams"|"rain"|"sakura"|"autumn-leaves"|"fireflies"|"starfield"|"confetti"|"bokeh"|"ash"|"bubbles"|"neon-sparks"|"matrix"|"lightning-storm"|"mist"|"blood-spores" (plus atmosphereIntensity 0.1..2.5)
    - transition: "none"|"dissolve"|"fade-black"|"slide-left"|"slide-right"|"slide-up"|"zoom"|"whip-pan-left"|"whip-pan-right"|"push-left"|"push-right"|"iris"|"camera-pan"|"page-turn" (gunakan "page-turn" = "Buka Halaman Buku" untuk bab buku/komik/kronik halaman!).
    - BORDER & PADDING OBJEK: overlayObjects[], textOverlays[], shapes[] mendukung borderEnabled, borderStyle ('solid'|'dashed'|'dotted'|'double'), borderColor, borderWidth, borderOpacity, borderRadius, padding (serta paddingBgColor/paddingBgOpacity pada overlayObjects; strokeStyle pada shapes).
    - ATURAN PINTAR KOTAK TEKS (textOverlays[]): 1 kotak teks -> perbesar lebar hingga 75% (widthPct 68..75); 2–3 kotak mendatar -> yPct sama, gap horizontal rapi, minHeightPct sama; 4+ kotak -> grid 2 baris; jika tinggi jauh berbeda -> tumpuk vertikal atau tampilkan bergiliran via visibleFromSec/keyframes.
@@ -2936,7 +2936,7 @@ ATURAN PENULISAN NASKAH:
 - Untuk setiap adegan, tulis narrationText berisi 2–4 kalimat Bahasa Indonesia yang ritmis, jelas tanda bacanya, memikat sejak kalimat pertama, dan kaya referensi kata benda/angka/lokasi/tokoh konkret sehingga tahap berikutnya mudah menyisipkan visual & kotak fakta kontekstual!
 - Untuk subtitleStyle: tentukan 1 gaya seragam untuk seluruh adegan { bgStyle: 'box'|'line', bgColor, bgOpacity, wordByWord, activeWordColor, fontFamily }.
 - Untuk suara AI: "id-ID-ArdiNeural" (pria) / "id-ID-GadisNeural" (wanita) di edge-tts, atau pilih provider sesuai arahan prompt.
-- Variasikan atmosphere ("none"|"dust"|"pollen"|"snow"|"embers"|"sunbeams"|"rain") dan transition ("dissolve"|"fade-black"|"slide-left"|"slide-right"|"zoom"|"whip-pan-left"|"iris"|"page-turn" — gunakan "page-turn" untuk buku/komik/kronik halaman!).`,
+- Variasikan atmosphere ("none"|"dust"|"pollen"|"snow"|"embers"|"sunbeams"|"rain"|"sakura"|"autumn-leaves"|"fireflies"|"starfield"|"confetti"|"bokeh"|"ash"|"bubbles"|"neon-sparks"|"matrix"|"lightning-storm"|"mist"|"blood-spores") dan transition ("dissolve"|"fade-black"|"slide-left"|"slide-right"|"zoom"|"whip-pan-left"|"iris"|"page-turn" — gunakan "page-turn" untuk buku/komik/kronik halaman!).`,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',

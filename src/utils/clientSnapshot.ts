@@ -17,6 +17,12 @@ import {
   normalizeObjectBorderStyle,
   resolveObjectBorder,
 } from '../shared/objectBorder';
+import { drawObjectFrameEffect, hasActiveFrameEffect } from '../shared/frameEffects';
+import {
+  drawPresentationShapeOnCanvas,
+  isPresentationShapeKind,
+} from '../shared/presentationShapes';
+import { createAtmosphereParticles, drawAtmosphere } from '../shared/atmosphere';
 
 function loadImg(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -152,10 +158,38 @@ export async function renderSceneFramePng(
         applyCanvasShadow(ctx, layer.shadow, shadowUnit, { isFloatingLayer });
         ctx.drawImage(media as CanvasImageSource, -drawW / 2, -drawH / 2, drawW, drawH);
       }
+      if (hasActiveFrameEffect(layer.frameEffect)) {
+        drawObjectFrameEffect(
+          ctx,
+          {
+            x: -drawW / 2,
+            y: -drawH / 2,
+            width: drawW,
+            height: drawH,
+            radiusPx: border.hasFrameEffect ? border.radiusPx : 0,
+            shape: 'rect',
+          },
+          0,
+          getBorderScaleUnit(width, height),
+          layer.frameEffect
+        );
+      }
       ctx.restore();
     } catch {
       // skip broken image
     }
+  }
+
+  if (scene.atmosphere && scene.atmosphere !== 'none') {
+    const particles = createAtmosphereParticles(scene.atmosphere);
+    drawAtmosphere(ctx, {
+      atmosphere: scene.atmosphere,
+      timeSec: 0.8,
+      width,
+      height,
+      particles,
+      intensity: scene.atmosphereIntensity ?? 1,
+    });
   }
 
   if (withSubtitle) {
@@ -193,13 +227,18 @@ export async function renderSceneFramePng(
       const sw = Math.max(0, s.strokeWidth || 0) * (shortEdge / 720);
       const lw = s.shape === 'line' ? Math.max(2 * (shortEdge / 720), sw) : sw;
       const strokeStyle = normalizeObjectBorderStyle(s.strokeStyle, 'solid');
-      const padPx = Math.max(0, (s.padding ?? 0) * getBorderScaleUnit(width, height));
+      const borderUnit = getBorderScaleUnit(width, height);
+      const padPx = Math.max(0, (s.padding ?? 0) * borderUnit);
       const innerPadX = Math.min(w * 0.35, padPx);
       const innerPadY = Math.min(h * 0.35, padPx);
       const fw = Math.max(2, w - innerPadX * 2);
       const fh = Math.max(2, h - innerPadY * 2);
 
-      if (s.shape === 'rectangle') {
+      if (isPresentationShapeKind(s.shape)) {
+        applyCanvasShadow(ctx, s.shadow, shadowUnit);
+        drawPresentationShapeOnCanvas(ctx, s, w, h, 0.8, scene.durationSec);
+        clearCanvasShadow(ctx);
+      } else if (s.shape === 'rectangle') {
         const rad = Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
         if (fillAlpha > 0.001) {
           applyCanvasShadow(ctx, s.shadow, shadowUnit);
@@ -318,6 +357,31 @@ export async function renderSceneFramePng(
           ctx.stroke();
           ctx.setLineDash([]);
         }
+      }
+      if (hasActiveFrameEffect(s.frameEffect)) {
+        const fxShape =
+          s.shape === 'ellipse' ? 'ellipse' : s.shape === 'triangle' ? 'triangle' : 'rect';
+        const fxRad =
+          s.shape === 'stat-pill'
+            ? h / 2
+            : s.shape === 'ellipse' || s.shape === 'triangle'
+              ? 0
+              : isPresentationShapeKind(s.shape)
+                ? Math.max(
+                    0,
+                    Math.min(
+                      Math.min(w, h) * 0.48,
+                      (s.borderRadius ?? 16) * (Math.min(w, h) / 240)
+                    )
+                  )
+                : Math.max(0, (s.borderRadius || 0) * (shortEdge / 720));
+        drawObjectFrameEffect(
+          ctx,
+          { x: -w / 2, y: -h / 2, width: w, height: h, radiusPx: fxRad, shape: fxShape },
+          0.8,
+          borderUnit,
+          s.frameEffect
+        );
       }
       ctx.restore();
     }
