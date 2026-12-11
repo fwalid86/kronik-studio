@@ -2321,7 +2321,8 @@ PENGETAHUAN LENGKAP FITUR & FUNGSI KRONIK STUDIO (GUNAKAN & PETAKAN KE "projectD
      * "id-ID-GadisNeural" (Indonesia Wanita Natural — pilih ini bila user minta suara wanita / perempuan / cewek / ibu!)
      * "en-US-GuyNeural" (English Pria), "en-US-AriaNeural" (English Wanita)
      * "ms-MY-YasminNeural" (Melayu Wanita), "ja-JP-NanamiNeural" (Jepang Wanita)
-   - gemini-tts (Gemini Studio TTS): "Charon" (Pria Berat/Dramatis), "Fenrir" (Pria Mendalam/Dokumenter), "Puck" (Pria Hangat), "Kore" (Wanita Tegas), "Zephyr" (Wanita Puitis)
+   - gemini-tts (Google Gemini TTS Natural Gratis · Terbatas Kuota): "Charon" (Pria Berat/Dramatis), "Fenrir" (Pria Mendalam/Dokumenter), "Puck" (Pria Hangat), "Kore" (Wanita Tegas), "Zephyr" (Wanita Puitis)
+   - gemini-tts-expressive (Google Gemini TTS Ekspresif Bercerita Gratis · Terbatas Kuota): suara natural ekspresif ("Puck", "Kore", "Charon", "Fenrir", "Zephyr", "Aoede")
    - openai-tts: "onyx" (Pria Dalam), "echo" (Pria Klasik), "nova" (Wanita Hangat), "alloy" (Netral), "shimmer" (Ekspresif)
    - elevenlabs-tts: "pNInz6obpgDQGcFmaJgB" (Adam · Pria), "21m00Tcm4TlvDq8ikWAM" (Rachel · Wanita), "EXAVITQu4vr4xnSDxMaL" (Bella)
 2. 12 GAYA NARASI (narrationStyle): ${allNarrationStylesList}.
@@ -2394,7 +2395,7 @@ ATURAN PRESISI KOORDINAT SCREEN, UKURAN OBJEK, OVERLAP & SHAPE (WAJIB DIPATUHI):
 
 DETAIL FIELD YANG HARUS DIHASILKAN:
 - projectTitle (judul bersih tanpa mengulang perintah suara/rasio), stylePreset, comicStylePrompt (prompt gaya visual global Bahasa Inggris, no text)
-- projectDirectives: rangkuman penerjemahan instruksi dari prompt user { aspectRatio ('9:16'|'16:9'), sceneCount, visualMode ('auto'|'ai-only'|'real-photo-only'), includeNewsPhotos (boolean), ttsProvider ('edge-tts'|'gemini-tts'|'openai-tts'|'elevenlabs-tts'), ttsVoice, voiceGender ('male'|'female'), narrationStyle, bgmEnabled (boolean), bgmVolume, subtitleEnabled (boolean), interpretationSummary (kalimat ringkas apa saja yang diterapkan dari prompt) }
+- projectDirectives: rangkuman penerjemahan instruksi dari prompt user { aspectRatio ('9:16'|'16:9'), sceneCount, visualMode ('auto'|'ai-only'|'real-photo-only'), includeNewsPhotos (boolean), ttsProvider ('edge-tts'|'gemini-tts'|'gemini-tts-expressive'|'openai-tts'|'elevenlabs-tts'), ttsVoice, voiceGender ('male'|'female'), narrationStyle, bgmEnabled (boolean), bgmVolume, subtitleEnabled (boolean), interpretationSummary (kalimat ringkas apa saja yang diterapkan dari prompt) }
 - subtitleStyle: { bgStyle ('box'|'line'), bgColor, bgOpacity, wordByWord, activeWordColor, fontFamily }
 - scenes[]:
   * title, yearLocation, narrationText (2–4 kalimat mengalir), comicCaption (maks 22 kata), visualPrompt, atmosphere, transition, cameraMotionPreset, vignetteIntensity (0..1)

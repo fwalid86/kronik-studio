@@ -201,15 +201,46 @@ export async function generateTtsOnServer(params: {
   cacheKey?: string;
   cachedAt?: string;
 }> {
-  return apiJson('/api/tts/generate', {
+  const res = await apiJson<{
+    audioUrl: string;
+    durationSec: number;
+    provider: TtsProviderId;
+    voice: string;
+    wordTimings: Array<{ word: string; start: number; end: number }>;
+    cached?: boolean;
+    cacheKey?: string;
+    cachedAt?: string;
+  }>('/api/tts/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
+  notifyTtsCacheUpdates();
+  return res;
+}
+
+const ttsCacheListeners = new Set<() => void>();
+
+export function subscribeTtsCacheUpdates(listener: () => void): () => void {
+  ttsCacheListeners.add(listener);
+  return () => {
+    ttsCacheListeners.delete(listener);
+  };
+}
+
+export function notifyTtsCacheUpdates(): void {
+  for (const fn of ttsCacheListeners) {
+    try {
+      fn();
+    } catch {
+      // ignore listener errors
+    }
+  }
 }
 
 export interface TtsCacheEntryInfo {
   key: string;
+  audioUrl?: string;
   provider: TtsProviderId;
   voice: string;
   text: string;
@@ -219,11 +250,157 @@ export interface TtsCacheEntryInfo {
   lastUsedAt: string;
   projectId: string;
   sceneId: string;
+  isBatch?: boolean;
+  sceneCount?: number;
+  batchSegments?: Array<{
+    sceneId: string;
+    title?: string;
+    text: string;
+    startSec: number;
+    endSec: number;
+  }>;
 }
 
 export interface TtsCacheResponse {
   entries: TtsCacheEntryInfo[];
   summary: { count: number; bytes: number };
+}
+
+export interface AudioSilenceIntervalInfo {
+  start: number;
+  end: number;
+  mid: number;
+  duration: number;
+}
+
+export interface BatchTtsSegmentResult {
+  sceneId: string;
+  startSec: number;
+  endSec: number;
+  audioUrl: string;
+  durationSec: number;
+  snappedToSilence?: boolean;
+  wordTimings: Array<{ word: string; start: number; end: number }>;
+}
+
+export interface BatchTtsResponse {
+  masterAudioUrl: string;
+  masterDurationSec: number;
+  provider: TtsProviderId;
+  voice: string;
+  cached: boolean;
+  cacheKey?: string;
+  silences: AudioSilenceIntervalInfo[];
+  segments: BatchTtsSegmentResult[];
+}
+
+export async function generateBatchTtsOnServer(params: {
+  projectId: string;
+  scenes: Array<{ sceneId: string; title?: string; text: string }>;
+  provider: TtsProviderId;
+  voice: string;
+  style?: NarrationStyleId;
+  stylePrompt?: string;
+  forceRegenerate?: boolean;
+}): Promise<BatchTtsResponse> {
+  const res = await apiJson<BatchTtsResponse>('/api/tts/batch-generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  notifyTtsCacheUpdates();
+  return res;
+}
+
+export async function detectAudioSilencesOnServer(params: {
+  audioUrl: string;
+  scenes?: Array<{ sceneId: string; title?: string; text: string }>;
+}): Promise<{
+  durationSec: number;
+  silences: AudioSilenceIntervalInfo[];
+  boundaries?: Array<{
+    sceneId: string;
+    startSec: number;
+    endSec: number;
+    snappedToSilence: boolean;
+  }>;
+}> {
+  return apiJson('/api/tts/detect-silences', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function splitAudioForScenesOnServer(params: {
+  projectId: string;
+  audioUrl: string;
+  cacheKey?: string;
+  segments: Array<{
+    sceneId: string;
+    title?: string;
+    text: string;
+    startSec: number;
+    endSec: number;
+  }>;
+}): Promise<{
+  masterAudioUrl: string;
+  masterDurationSec: number;
+  segments: BatchTtsSegmentResult[];
+}> {
+  const res = await apiJson<{
+    masterAudioUrl: string;
+    masterDurationSec: number;
+    segments: BatchTtsSegmentResult[];
+  }>('/api/tts/split-audio', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  notifyTtsCacheUpdates();
+  return res;
+}
+
+export async function applyTtsCacheEntryToSceneOnServer(
+  key: string,
+  params: {
+    projectId: string;
+    sceneId: string;
+    text?: string;
+  }
+): Promise<{
+  audioUrl: string;
+  durationSec: number;
+  provider: TtsProviderId;
+  voice: string;
+  wordTimings: Array<{ word: string; start: number; end: number }>;
+  cached: boolean;
+  cacheKey: string;
+}> {
+  return apiJson(`/api/tts/cache/${encodeURIComponent(key)}/apply`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export async function applySavedNarrationBatchOnServer(
+  key: string,
+  params: {
+    projectId: string;
+    scenes: Array<{ sceneId: string; title?: string; text: string }>;
+  }
+): Promise<BatchTtsResponse> {
+  const res = await apiJson<BatchTtsResponse>(
+    `/api/tts/cache/${encodeURIComponent(key)}/apply-batch`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    }
+  );
+  notifyTtsCacheUpdates();
+  return res;
 }
 
 export async function fetchTtsCache(): Promise<TtsCacheResponse> {
@@ -233,15 +410,23 @@ export async function fetchTtsCache(): Promise<TtsCacheResponse> {
 export async function deleteTtsCacheEntryOnServer(
   key: string
 ): Promise<TtsCacheResponse & { ok: true }> {
-  return apiJson(`/api/tts/cache/${encodeURIComponent(key)}`, {
-    method: 'DELETE',
-  });
+  const res = await apiJson<TtsCacheResponse & { ok: true }>(
+    `/api/tts/cache/${encodeURIComponent(key)}`,
+    { method: 'DELETE' }
+  );
+  notifyTtsCacheUpdates();
+  return res;
 }
 
 export async function clearTtsCacheOnServer(): Promise<
   TtsCacheResponse & { ok: true; deleted: number }
 > {
-  return apiJson('/api/tts/cache', { method: 'DELETE' });
+  const res = await apiJson<TtsCacheResponse & { ok: true; deleted: number }>(
+    '/api/tts/cache',
+    { method: 'DELETE' }
+  );
+  notifyTtsCacheUpdates();
+  return res;
 }
 
 export async function generateAutoBgmOnServer(params: {

@@ -35,6 +35,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Square,
   Subtitles,
   Trash2,
   Upload,
@@ -84,6 +85,12 @@ import {
   pollVisualResearchJob,
   startVisualResearchJobOnServer,
 } from '../../utils/visualResearchApi';
+import { DownloadedNarratorPicker } from './DownloadedNarratorPicker';
+import type { TtsCacheEntryInfo } from '../../utils/studioApi';
+import {
+  registerSingleAudioElement,
+  stopAllSingleAudioPreviews,
+} from '../../utils/singleAudioPreview';
 
 type FilterMode =
   | 'all'
@@ -167,7 +174,9 @@ interface Props {
   onSyncSceneSubtitle: (sceneId: string) => void;
   onImportSubtitleFile: (sceneId: string | 'project', file: File) => Promise<void> | void;
   onUploadBgm: (file: File) => Promise<string> | void;
-  onBatchGenerateTts: () => Promise<void> | void;
+  onBatchGenerateTts: (onlyMissing?: boolean) => Promise<void> | void;
+  onApplyCachedAudioToScene?: (sceneId: string, entry: TtsCacheEntryInfo) => Promise<void> | void;
+  onApplySavedNarration?: (entry: TtsCacheEntryInfo) => Promise<void> | void;
   onBatchGenerateVisuals: (mode: 'auto' | 'ai' | 'free-stock') => Promise<void> | void;
   onAutoFixProject: () => void;
   onEnableAllSubtitles: () => void;
@@ -183,6 +192,7 @@ interface Props {
     initialPrompt?: string;
     targetLabel?: string;
   }) => void;
+  onOpenManualAudioSplit?: (opts?: { audioUrl?: string; cacheKey?: string }) => void;
 }
 
 function StatusLabel({
@@ -282,6 +292,8 @@ export function PrepWorkspacePane({
   onImportSubtitleFile,
   onUploadBgm,
   onBatchGenerateTts,
+  onApplyCachedAudioToScene: _onApplyCachedAudioToScene,
+  onApplySavedNarration,
   onBatchGenerateVisuals,
   onAutoFixProject,
   onEnableAllSubtitles,
@@ -289,6 +301,7 @@ export function PrepWorkspacePane({
   providers,
   onUpdateProject,
   onOpenVisualSearchGen,
+  onOpenManualAudioSplit,
 }: Props) {
   const [filter, setFilter] = useState<FilterMode>('all');
   const [query, setQuery] = useState('');
@@ -475,6 +488,7 @@ export function PrepWorkspacePane({
   useEffect(() => {
     return () => {
       clearCueStopCheck();
+      stopAllSingleAudioPreviews('prep-inline-audio');
       if (audioPreviewRef.current) {
         audioPreviewRef.current.pause();
         audioPreviewRef.current.src = '';
@@ -498,6 +512,7 @@ export function PrepWorkspacePane({
     if (audioPreviewRef.current) {
       audioPreviewRef.current.pause();
     }
+    stopAllSingleAudioPreviews('prep-inline-audio');
     setPlayingAudioSceneId(null);
   };
 
@@ -571,14 +586,22 @@ export function PrepWorkspacePane({
     const audio = ensureAudioPreview();
     if (playingAudioSceneId === sceneId && !audio.paused) {
       audio.pause();
+      stopAllSingleAudioPreviews('prep-inline-audio');
       setPlayingAudioSceneId(null);
       return;
     }
     audio.pause();
     audio.src = src;
     audio.currentTime = 0;
+    registerSingleAudioElement('prep-inline-audio', audio, () => {
+      clearCueStopCheck();
+      setPlayingAudioSceneId(null);
+    });
     setPlayingAudioSceneId(sceneId);
-    void audio.play().catch(() => setPlayingAudioSceneId(null));
+    void audio.play().catch(() => {
+      stopAllSingleAudioPreviews('prep-inline-audio');
+      setPlayingAudioSceneId(null);
+    });
   };
 
   const togglePlayCueSnippet = (cueKey: string, src: string, startSec: number, endSec: number) => {
@@ -586,6 +609,7 @@ export function PrepWorkspacePane({
     const audio = ensureAudioPreview();
     if (playingAudioSceneId === cueKey && !audio.paused) {
       audio.pause();
+      stopAllSingleAudioPreviews('prep-inline-audio');
       setPlayingAudioSceneId(null);
       return;
     }
@@ -601,9 +625,14 @@ export function PrepWorkspacePane({
       } catch {
         // ignore seek before metadata
       }
+      registerSingleAudioElement('prep-inline-audio', audio, () => {
+        clearCueStopCheck();
+        setPlayingAudioSceneId(null);
+      });
       setPlayingAudioSceneId(cueKey);
       void audio.play().catch(() => {
         clearCueStopCheck();
+        stopAllSingleAudioPreviews('prep-inline-audio');
         setPlayingAudioSceneId(null);
       });
       cueStopCheckRef.current = window.setInterval(() => {
@@ -1142,15 +1171,40 @@ export function PrepWorkspacePane({
             <button
               type="button"
               disabled={isBusy}
-              onClick={() => void onBatchGenerateTts()}
+              onClick={() => void onBatchGenerateTts(false)}
+              title="Buat & sinkronkan narasi seluruh adegan dalam 1-batch TTS (memakai cache server jika teks & suara sama)"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-950/35 px-3 text-xs font-medium text-indigo-100 transition-colors hover:border-indigo-400 hover:bg-indigo-900/50 disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              <Mic className="h-3.5 w-3.5 text-indigo-300" />
+              <span>1-Batch Full ({project.scenes.filter((s) => s.narrationText?.trim()).length})</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void onBatchGenerateTts(true)}
+              title="Hanya unduh 1-batch TTS untuk adegan yang suaranya masih kosong, pecah & sinkronkan subtitle"
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#181C27] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
             >
               <Mic className="h-3.5 w-3.5 text-indigo-400" />
               <span>
-                Buat TTS Kosong
+                Unduh Kosong
                 {summary.missingVoCount > 0 ? ` (${summary.missingVoCount})` : ''}
               </span>
             </button>
+
+            {onOpenManualAudioSplit && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onOpenManualAudioSplit()}
+                title="Pecah manual audio narasi batch atau unggahan menjadi klip suara & subtitle per adegan"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#242938] bg-[#181C27] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-indigo-500/60 hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                <Scissors className="h-3.5 w-3.5 text-amber-400" />
+                <span>Split Manual</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2474,7 +2528,41 @@ export function PrepWorkspacePane({
                         <Mic className="h-3.5 w-3.5" />
                         <span>Buat Suara TTS</span>
                       </button>
+
+                      {onOpenManualAudioSplit && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onOpenManualAudioSplit()}
+                          title="Atur batas potong audio narasi per adegan secara manual"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-950/25 px-3 text-xs font-medium text-amber-200 hover:bg-amber-950/45 disabled:opacity-40 whitespace-nowrap shrink-0"
+                        >
+                          <Scissors className="h-3.5 w-3.5" />
+                          <span>Split Suara Manual</span>
+                        </button>
+                      )}
                     </div>
+
+                    {onUpdateProject && (
+                      <DownloadedNarratorPicker
+                        compact
+                        currentProvider={project.ttsProvider}
+                        currentVoice={project.ttsVoice}
+                        onSelectVoice={(provider, voice) =>
+                          onUpdateProject({ ttsProvider: provider, ttsVoice: voice })
+                        }
+                        onApplySavedNarration={onApplySavedNarration}
+                        onOpenManualSplit={
+                          onOpenManualAudioSplit
+                            ? (entry) =>
+                                onOpenManualAudioSplit({
+                                  audioUrl: entry.audioUrl,
+                                  cacheKey: entry.key,
+                                })
+                            : undefined
+                        }
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -3655,7 +3743,14 @@ export function PrepWorkspacePane({
                     </div>
                     <audio
                       key={floatingPreview.src}
+                      data-preview-id={`prep-floating:${floatingPreview.src}`}
                       src={floatingPreview.src}
+                      onPlay={(e) =>
+                        registerSingleAudioElement(
+                          `prep-floating:${floatingPreview.src}`,
+                          e.currentTarget
+                        )
+                      }
                       controls
                       autoPlay
                       className="w-full max-w-md"

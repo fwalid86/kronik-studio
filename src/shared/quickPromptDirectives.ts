@@ -128,10 +128,21 @@ export function interpretQuickPromptDirectives(promptText: string): QuickPromptD
     out.language = 'ja';
   }
 
-  if (/gemini\s*tts/i.test(lower)) out.ttsProvider = 'gemini-tts';
-  else if (/openai\s*tts/i.test(lower)) out.ttsProvider = 'openai-tts';
-  else if (/elevenlabs/i.test(lower)) out.ttsProvider = 'elevenlabs-tts';
-  else if (/edge\s*tts/i.test(lower)) out.ttsProvider = 'edge-tts';
+  if (
+    /(?:(?:gemini|google)\s*(?:tts\s*)?(?:gemini\s*)?(?:ekspresif|expressive|flash|bercerita|drama)|tts\s*google\s*(?:ekspresif|natural)|google\s*tts\s*(?:ekspresif|natural)|suara\s*(?:google\s*)?(?:natural\s*)?ekspresif)/i.test(
+      lower
+    )
+  ) {
+    out.ttsProvider = 'gemini-tts-expressive';
+  } else if (/(?:(?:gemini|google)\s*tts|tts\s*(?:gemini|google))/i.test(lower)) {
+    out.ttsProvider = 'gemini-tts';
+  } else if (/openai\s*tts/i.test(lower)) {
+    out.ttsProvider = 'openai-tts';
+  } else if (/elevenlabs/i.test(lower)) {
+    out.ttsProvider = 'elevenlabs-tts';
+  } else if (/edge\s*tts/i.test(lower)) {
+    out.ttsProvider = 'edge-tts';
+  }
 
   // Deteksi nama suara spesifik
   if (/\bardi\b/i.test(lower)) {
@@ -159,23 +170,23 @@ export function interpretQuickPromptDirectives(promptText: string): QuickPromptD
     out.ttsVoice = 'ja-JP-NanamiNeural';
     out.voiceGender = 'female';
   } else if (/\bcharon\b/i.test(lower)) {
-    out.ttsProvider = 'gemini-tts';
+    if (out.ttsProvider !== 'gemini-tts-expressive') out.ttsProvider = 'gemini-tts';
     out.ttsVoice = 'Charon';
     out.voiceGender = 'male';
   } else if (/\bfenrir\b/i.test(lower)) {
-    out.ttsProvider = 'gemini-tts';
+    if (out.ttsProvider !== 'gemini-tts-expressive') out.ttsProvider = 'gemini-tts';
     out.ttsVoice = 'Fenrir';
     out.voiceGender = 'male';
   } else if (/\bpuck\b/i.test(lower)) {
-    out.ttsProvider = 'gemini-tts';
+    if (out.ttsProvider !== 'gemini-tts-expressive') out.ttsProvider = 'gemini-tts';
     out.ttsVoice = 'Puck';
     out.voiceGender = 'male';
   } else if (/\bkore\b/i.test(lower)) {
-    out.ttsProvider = 'gemini-tts';
+    if (out.ttsProvider !== 'gemini-tts-expressive') out.ttsProvider = 'gemini-tts';
     out.ttsVoice = 'Kore';
     out.voiceGender = 'female';
   } else if (/\bzephyr\b/i.test(lower)) {
-    out.ttsProvider = 'gemini-tts';
+    if (out.ttsProvider !== 'gemini-tts-expressive') out.ttsProvider = 'gemini-tts';
     out.ttsVoice = 'Zephyr';
     out.voiceGender = 'female';
   } else if (/\bonyx\b/i.test(lower)) {
@@ -210,14 +221,17 @@ export function interpretQuickPromptDirectives(promptText: string): QuickPromptD
 
   // Deteksi gender narator dari frasa alami
   if (!out.voiceGender) {
+    const mod = '(?:\\s+(?:nya|ai|google|gemini|edge|openai|natural|ekspresif|expressive|gratis|jelas|lembut|tegas|flash)){0,4}\\s+';
     const wantsMale =
-      /(?:suara|narator|narasi|dubber|pengisi\s+suara|voice(?:over)?|tts)\s*(?:nya\s*)?(?:ai\s*)?(?:pria|laki(?:-|\s)?laki|cowok|cowo|bapak|abang|om|male|man)/i.test(
-        raw
-      ) || /\b(?:pria|cowok|male)\s+(?:voice|narator|narasi)\b/i.test(raw);
+      new RegExp(
+        `(?:suara|narator|narasi|dubber|pengisi\\s+suara|voice(?:over)?|tts)${mod}(?:pria|laki(?:-|\\s)?laki|cowok|cowo|bapak|abang|om|male|man)\\b`,
+        'i'
+      ).test(raw) || /\b(?:pria|cowok|male)\s+(?:voice|narator|narasi)\b/i.test(raw);
     const wantsFemale =
-      /(?:suara|narator|narasi|dubber|pengisi\s+suara|voice(?:over)?|tts)\s*(?:nya\s*)?(?:ai\s*)?(?:wanita|perempuan|cewek|cewe|ibu|mbak|teteh|female|woman)/i.test(
-        raw
-      ) || /\b(?:wanita|perempuan|cewek|female)\s+(?:voice|narator|narasi)\b/i.test(raw);
+      new RegExp(
+        `(?:suara|narator|narasi|dubber|pengisi\\s+suara|voice(?:over)?|tts)${mod}(?:wanita|perempuan|cewek|cewe|ibu|mbak|teteh|female|woman)\\b`,
+        'i'
+      ).test(raw) || /\b(?:wanita|perempuan|cewek|female)\s+(?:voice|narator|narasi)\b/i.test(raw);
     if (wantsMale) out.voiceGender = 'male';
     else if (wantsFemale) out.voiceGender = 'female';
   }
@@ -227,8 +241,8 @@ export function interpretQuickPromptDirectives(promptText: string): QuickPromptD
     const prov = out.ttsProvider ?? 'edge-tts';
     const lang = out.language ?? 'id';
     const gender = out.voiceGender ?? 'female';
-    if (prov === 'gemini-tts') {
-      out.ttsVoice = gender === 'male' ? 'Charon' : 'Kore';
+    if (prov === 'gemini-tts' || prov === 'gemini-tts-expressive') {
+      out.ttsVoice = gender === 'male' ? 'Charon' : prov === 'gemini-tts-expressive' ? 'Puck' : 'Kore';
     } else if (prov === 'openai-tts') {
       out.ttsVoice = gender === 'male' ? 'onyx' : 'nova';
     } else if (prov === 'elevenlabs-tts') {
@@ -349,10 +363,12 @@ export function resolveEffectiveVoice(params: {
     provider,
     voice:
       params.desiredVoice ||
-      (provider === 'gemini-tts'
+      (provider === 'gemini-tts' || provider === 'gemini-tts-expressive'
         ? params.voiceGender === 'male'
           ? 'Charon'
-          : 'Kore'
+          : provider === 'gemini-tts-expressive'
+            ? 'Puck'
+            : 'Kore'
         : provider === 'openai-tts'
           ? params.voiceGender === 'male'
             ? 'onyx'

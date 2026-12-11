@@ -18,7 +18,16 @@ import {
   resolveProjectMediaFile,
   storeTtsCacheEntry,
   touchTtsCacheEntry,
+  type TtsBatchSegmentMeta,
 } from './ttsCache.ts';
+import {
+  autoComputeSceneBoundaries,
+  buildWordTimingsForSlice,
+  detectAudioSilences,
+  sliceAudioSegments,
+  type AudioSilenceInterval,
+  type BatchSceneInput,
+} from './ttsBatchSplit.ts';
 
 // Edge Read Aloud adalah endpoint tidak resmi yang cukup sering menutup
 // koneksi sebelum `turn.end` (terutama untuk teks panjang). Karena itu kita:
@@ -272,6 +281,7 @@ export function getProviderCatalog(): ProviderStatus {
         label: 'Edge Neural TTS (Gratis · Tanpa Kuota)',
         free: true,
         configured: true,
+        quotaLabel: 'Gratis · Tanpa Batas Kuota',
         voices: [
           { id: 'id-ID-GadisNeural', label: 'Indonesia · Gadis (Wanita Natural)' },
           { id: 'id-ID-ArdiNeural', label: 'Indonesia · Ardi (Pria Natural)' },
@@ -282,10 +292,26 @@ export function getProviderCatalog(): ProviderStatus {
         ],
       },
       {
-        id: 'gemini-tts',
-        label: 'Gemini Studio TTS (gemini-3.8-flash-lite-tts)',
-        free: false,
+        id: 'gemini-tts-expressive',
+        label: 'Google Gemini TTS · Natural Ekspresif Gratis (Flash TTS)',
+        free: true,
         configured: hasGemini,
+        quotaLabel: 'Gratis · Terbatas Kuota (Hemat via 1-Batch + Cache Server)',
+        keyCount: getApiKeys('GEMINI_API_KEY').length,
+        voices: [
+          { id: 'Puck', label: 'Puck (Hangat, Natural & Ekspresif)' },
+          { id: 'Kore', label: 'Kore (Tegas, Jernih & Ekspresif)' },
+          { id: 'Charon', label: 'Charon (Berat, Dalam & Dramatis)' },
+          { id: 'Fenrir', label: 'Fenrir (Dokumenter & Berwibawa)' },
+          { id: 'Zephyr', label: 'Zephyr (Lembut, Emosional & Puitis)' },
+        ],
+      },
+      {
+        id: 'gemini-tts',
+        label: 'Google Gemini TTS · Natural Ringan Gratis (Flash Lite)',
+        free: true,
+        configured: hasGemini,
+        quotaLabel: 'Gratis · Terbatas Kuota (Hemat via 1-Batch + Cache Server)',
         keyCount: getApiKeys('GEMINI_API_KEY').length,
         voices: [
           { id: 'Kore', label: 'Kore (Tegas & Jernih)' },
@@ -510,6 +536,7 @@ export interface GenerateTtsResult {
 const DEFAULT_TTS_VOICES: Record<TtsProviderId, string> = {
   'edge-tts': 'id-ID-GadisNeural',
   'gemini-tts': 'Kore',
+  'gemini-tts-expressive': 'Puck',
   'openai-tts': 'onyx',
   'elevenlabs-tts': '21m00Tcm4TlvDq8ikWAM',
 };
@@ -591,17 +618,28 @@ async function generateTtsAudioUncached(
     };
   }
 
-  if (params.provider === 'gemini-tts') {
+  if (params.provider === 'gemini-tts' || params.provider === 'gemini-tts-expressive') {
     if (getApiKeys('GEMINI_API_KEY').length === 0) {
       throw new Error(
         'GEMINI_API_KEY belum dikonfigurasi pada Secrets server. Gunakan Edge Neural TTS (Gratis) atau atur GEMINI_API_KEY.'
       );
     }
-    const voiceName = params.voice || 'Kore';
+    const isExpressive = params.provider === 'gemini-tts-expressive';
+    const modelName = isExpressive ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
+    const voiceName = params.voice || (isExpressive ? 'Puck' : 'Kore');
+    const styleDef = getNarrationStyle(params.style);
+    const custom = params.stylePrompt?.trim();
+    const expressiveLead = isExpressive
+      ? 'Deliver with deeply natural, human-like emotional expression, dynamic intonation, storytelling pacing, and clear breath pauses between sentences.'
+      : 'Deliver clearly with natural human cadence and crisp pauses between sentences.';
+    const combinedStyle = [expressiveLead, styleDef.geminiStylePrompt, custom]
+      .filter(Boolean)
+      .join(' ');
+
     const base64Audio = await withKeyRotation('GEMINI_API_KEY', async (key) => {
       const ttsAi = createGeminiTtsClient(key);
       const response = await ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
+        model: modelName,
         contents: [
           {
             role: 'user',
@@ -609,11 +647,7 @@ async function generateTtsAudioUncached(
               {
                 text: cleanText,
                 speechMetadata: {
-                  style: (() => {
-                    const styleDef = getNarrationStyle(params.style);
-                    const custom = params.stylePrompt?.trim();
-                    return custom ? `${styleDef.geminiStylePrompt} ${custom}` : styleDef.geminiStylePrompt;
-                  })(),
+                  style: combinedStyle,
                 },
               },
             ],
@@ -639,13 +673,23 @@ async function generateTtsAudioUncached(
     const filename = `tts-${safeScene}-${stamp}.wav`;
     const filePath = path.resolve(mediaDir, filename);
     fs.writeFileSync(filePath, Buffer.from(base64Audio, 'base64'));
-    const durationSec = await probeAudioDurationSec(filePath);
+    const probed = await probeAudioDurationSec(filePath);
+    const finalDur = probed || Math.max(2.5, cleanText.split(/\s+/).length * 0.42);
+    let wordTimings: Array<{ word: string; start: number; end: number }> | undefined;
+    try {
+      const detected = await detectAudioSilences(filePath);
+      const built = buildWordTimingsForSlice(cleanText, finalDur, detected.silences);
+      if (built.length > 0) wordTimings = built;
+    } catch {
+      wordTimings = buildWordTimingsForSlice(cleanText, finalDur);
+    }
 
     return {
       audioUrl: `/api/media/${encodeURIComponent(params.projectId)}/${encodeURIComponent(filename)}`,
-      durationSec: durationSec || Math.max(2.5, cleanText.split(/\s+/).length * 0.42),
-      provider: 'gemini-tts',
+      durationSec: finalDur,
+      provider: params.provider,
       voice: voiceName,
+      wordTimings,
     };
   }
 
@@ -802,4 +846,197 @@ export async function generateTtsAudio(
     // Kegagalan menulis cache tidak boleh menggagalkan TTS yang sudah jadi.
     return { ...generated, cached: false };
   }
+}
+
+export interface GenerateBatchTtsParams {
+  projectId: string;
+  scenes: BatchSceneInput[];
+  provider: TtsProviderId;
+  voice: string;
+  style?: NarrationStyleId;
+  stylePrompt?: string;
+  forceRegenerate?: boolean;
+}
+
+export interface GenerateBatchTtsResult {
+  masterAudioUrl: string;
+  masterDurationSec: number;
+  provider: TtsProviderId;
+  voice: string;
+  cached: boolean;
+  cacheKey?: string;
+  silences: AudioSilenceInterval[];
+  segments: Array<{
+    sceneId: string;
+    startSec: number;
+    endSec: number;
+    audioUrl: string;
+    durationSec: number;
+    snappedToSilence: boolean;
+    wordTimings: Array<{ word: string; start: number; end: number }>;
+  }>;
+}
+
+function buildBatchJoinedText(scenes: BatchSceneInput[]): string {
+  // Jeda paragraf & elipsis menghasilkan hening alami (~0.4-0.8s) antar adegan dalam 1 request API
+  return scenes
+    .map((sc) => {
+      const t = normalizeNarrationText(sc.text);
+      if (!t) return '';
+      return /[.!?…]$/.test(t) ? t : `${t}.`;
+    })
+    .filter(Boolean)
+    .join('\n\n... \n\n');
+}
+
+/**
+ * Unduh seluruh narasi proyek dalam 1 request TTS batch, simpan master audio di server cache,
+ * lalu pecah otomatis per adegan berdasarkan jeda suara & sinkronkan wordTimings.
+ */
+export async function generateBatchTtsAudio(
+  params: GenerateBatchTtsParams
+): Promise<GenerateBatchTtsResult> {
+  const validScenes = (params.scenes || [])
+    .map((sc) => ({
+      sceneId: String(sc.sceneId || '').trim(),
+      title: sc.title,
+      text: String(sc.text || '').trim(),
+    }))
+    .filter((sc) => sc.sceneId && sc.text.length > 0);
+
+  if (validScenes.length === 0) {
+    throw new Error('Tidak ada adegan dengan teks narasi untuk dibuat suara batch.');
+  }
+
+  const provider: TtsProviderId = params.provider || 'edge-tts';
+  const voice = params.voice || DEFAULT_TTS_VOICES[provider] || 'id-ID-GadisNeural';
+  const styleDef = getNarrationStyle(params.style);
+  const customStylePrompt = String(params.stylePrompt || '').trim();
+  const effectiveCacheStyle = `batch-v1|${styleDef.id}${customStylePrompt ? `|${customStylePrompt}` : ''}`;
+  const batchText = buildBatchJoinedText(validScenes);
+
+  const identity = {
+    provider,
+    voice,
+    text: batchText,
+    stylePrompt: effectiveCacheStyle,
+  };
+
+  let masterAudioUrl = '';
+  let masterFilePath = '';
+  let masterDurationSec = 0;
+  let cached = false;
+  let cacheKey: string | undefined;
+  let cachedBatchSegments: TtsBatchSegmentMeta[] | undefined;
+
+  const existingCache = !params.forceRegenerate ? findTtsCacheEntry(identity) : null;
+  if (existingCache) {
+    try {
+      const materialized = await materializeTtsCacheEntry(
+        existingCache,
+        params.projectId,
+        'batch-master'
+      );
+      touchTtsCacheEntry(existingCache.key);
+      masterAudioUrl = materialized.audioUrl;
+      masterFilePath = materialized.filePath;
+      masterDurationSec = existingCache.durationSec || materialized.durationSec;
+      cached = true;
+      cacheKey = existingCache.key;
+      cachedBatchSegments = existingCache.batchSegments;
+    } catch {
+      // Cache master gagal disalin -> sintesis ulang di bawah
+    }
+  }
+
+  if (!masterFilePath) {
+    const generated = await generateTtsAudioUncached({
+      projectId: params.projectId,
+      sceneId: 'batch-master',
+      text: batchText,
+      provider,
+      voice,
+      style: params.style,
+      stylePrompt: customStylePrompt,
+    });
+    masterAudioUrl = generated.audioUrl;
+    masterFilePath = resolveProjectMediaFile(params.projectId, generated.audioUrl);
+    masterDurationSec = generated.durationSec;
+    cached = false;
+  }
+
+  const detected = await detectAudioSilences(masterFilePath);
+  const effectiveMasterDur =
+    detected.durationSec > 0 ? detected.durationSec : masterDurationSec;
+
+  const canReuseCachedBounds =
+    Boolean(cachedBatchSegments) &&
+    cachedBatchSegments!.length === validScenes.length &&
+    cachedBatchSegments!.every(
+      (seg, idx) =>
+        seg.sceneId === validScenes[idx].sceneId &&
+        seg.endSec > seg.startSec
+    );
+
+  const boundaries = canReuseCachedBounds
+    ? cachedBatchSegments!.map((seg) => ({
+        sceneId: seg.sceneId,
+        startSec: seg.startSec,
+        endSec: seg.endSec,
+        snappedToSilence: true,
+      }))
+    : autoComputeSceneBoundaries(validScenes, effectiveMasterDur, detected.silences);
+
+  const sliced = await sliceAudioSegments({
+    projectId: params.projectId,
+    sourcePath: masterFilePath,
+    masterDurationSec: effectiveMasterDur,
+    masterSilences: detected.silences,
+    segments: boundaries.map((b, idx) => ({
+      sceneId: validScenes[idx].sceneId,
+      text: validScenes[idx].text,
+      startSec: b.startSec,
+      endSec: b.endSec,
+    })),
+  });
+
+  const batchSegmentsMeta: TtsBatchSegmentMeta[] = sliced.segments.map((seg, idx) => ({
+    sceneId: seg.sceneId,
+    title: validScenes[idx]?.title,
+    text: validScenes[idx]?.text || '',
+    startSec: seg.startSec,
+    endSec: seg.endSec,
+  }));
+
+  if (!cached) {
+    try {
+      const savedEntry = storeTtsCacheEntry({
+        identity,
+        projectId: params.projectId,
+        sceneId: `batch-${validScenes.length}-adegan`,
+        sourcePath: masterFilePath,
+        durationSec: effectiveMasterDur,
+        isBatch: true,
+        sceneCount: validScenes.length,
+        batchSegments: batchSegmentsMeta,
+      });
+      cacheKey = savedEntry.key;
+    } catch {
+      // Abaikan error penyimpanan cache agar hasil batch tetap kembali ke user
+    }
+  }
+
+  return {
+    masterAudioUrl,
+    masterDurationSec: effectiveMasterDur,
+    provider,
+    voice,
+    cached,
+    cacheKey,
+    silences: detected.silences,
+    segments: sliced.segments.map((seg, idx) => ({
+      ...seg,
+      snappedToSilence: Boolean(boundaries[idx]?.snappedToSilence),
+    })),
+  };
 }

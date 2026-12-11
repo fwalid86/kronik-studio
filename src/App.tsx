@@ -178,6 +178,11 @@ import {
   searchFreeImageOnServer,
   generateStoryboardOnServer,
   generateTtsOnServer,
+  generateBatchTtsOnServer,
+  applyTtsCacheEntryToSceneOnServer,
+  applySavedNarrationBatchOnServer,
+  type BatchTtsSegmentResult,
+  type TtsCacheEntryInfo,
   planShotsFromCuesOnServer,
   pollRenderJob,
   saveProjectOnServer,
@@ -199,6 +204,10 @@ import { ReviewExportPane } from './components/studio/ReviewExportPane';
 import { SubtitleWorkspacePane } from './components/studio/SubtitleWorkspacePane';
 import { PrepWorkspacePane } from './components/studio/PrepWorkspacePane';
 import { VisualSearchGenModal } from './components/studio/VisualSearchGenModal';
+import {
+  ManualAudioSplitModal,
+  type ManualAudioSplitResult,
+} from './components/studio/ManualAudioSplitModal';
 import {
   QuickCreatePane,
   type QuickCreateConfig,
@@ -565,6 +574,11 @@ export default function App() {
     initialQuery?: string;
     initialPrompt?: string;
     targetLabel?: string;
+  } | null>(null);
+  const [manualSplitModal, setManualSplitModal] = useState<{
+    open: boolean;
+    audioUrl?: string | null;
+    cacheKey?: string | null;
   } | null>(null);
   const [attachedNewsSources, setAttachedNewsSources] = useState<NewsStoryboardSource[]>([]);
   const [attachedNewsTopic, setAttachedNewsTopic] = useState<string | null>(null);
@@ -5484,7 +5498,83 @@ export default function App() {
     }
   };
 
-  const handleBatchGenerateAllTts = async (onlyMissing = true) => {
+  const applyBatchSegmentsToProject = (
+    proj: ComicProject,
+    payload: {
+      masterAudioUrl: string;
+      masterDurationSec: number;
+      cacheKey?: string | null;
+      provider?: TtsProviderId;
+      voice?: string;
+      segments: BatchTtsSegmentResult[];
+      sourceType?: 'tts' | 'uploaded';
+    }
+  ): ComicProject => {
+    gaplessAudio.invalidateUrl(payload.masterAudioUrl);
+    const segMap = new Map(payload.segments.map((s) => [s.sceneId, s]));
+    const nextScenes = proj.scenes.map((sc) => {
+      const seg = segMap.get(sc.id);
+      if (!seg) return sc;
+      gaplessAudio.invalidateUrl(seg.audioUrl);
+      const nextDuration = proj.audioSettings.autoFitSceneDuration
+        ? Math.max(1.5, Math.ceil((seg.durationSec + 0.45) * 10) / 10)
+        : sc.durationSec;
+      const updated: ComicScene = {
+        ...sc,
+        durationSec: nextDuration,
+        audio: {
+          src: seg.audioUrl,
+          durationSec: seg.durationSec,
+          volume: sc.audio?.volume ?? 1,
+          sourceType: payload.sourceType ?? 'tts',
+          provider: payload.provider ?? sc.audio?.provider ?? proj.ttsProvider,
+          voice: payload.voice ?? sc.audio?.voice ?? proj.ttsVoice,
+          style: proj.ttsStyle,
+          wordTimings: seg.wordTimings,
+        },
+        subtitle: sc.subtitle
+          ? {
+              ...sc.subtitle,
+              text: sc.narrationText || sc.subtitle.text || '',
+            }
+          : sc.subtitle,
+      };
+      return syncSceneFromWordTimings(updated, {
+        fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+      });
+    });
+
+    return {
+      ...proj,
+      audioSettings: {
+        ...proj.audioSettings,
+        narrationMode: 'per-scene-gapless',
+        masterVoSrc: payload.masterAudioUrl,
+        masterVoName:
+          payload.cacheKey
+            ? `Narasi 1-Batch (${payload.segments.length} adegan)`
+            : proj.audioSettings.masterVoName || `Master VO (${payload.segments.length} adegan)`,
+        masterVoDurationSec: payload.masterDurationSec,
+        ...(payload.cacheKey !== undefined ? { masterVoBatchCacheKey: payload.cacheKey } : {}),
+      },
+      scenes: nextScenes,
+    };
+  };
+
+  const handleApplyManualAudioSplit = (result: ManualAudioSplitResult) => {
+    updateActiveProject((proj) =>
+      applyBatchSegmentsToProject(proj, {
+        masterAudioUrl: result.masterAudioUrl,
+        masterDurationSec: result.masterDurationSec,
+        cacheKey: result.cacheKey ?? proj.audioSettings.masterVoBatchCacheKey,
+        segments: result.segments,
+        sourceType: result.cacheKey ? 'tts' : 'uploaded',
+      })
+    );
+    setManualSplitModal(null);
+  };
+
+  const handleBatchGenerateAllTts = async (onlyMissing = true, forceRegenerate = false) => {
     const projNow = activeProjectRef.current;
     if (!projNow || batchRunning) return;
     const targets = projNow.scenes.filter((sc) => {
@@ -5504,72 +5594,192 @@ export default function App() {
     batchCancelRef.current = false;
     setBatchRunning(true);
     setErrorMessage(null);
-    let doneCount = 0;
-    let failCount = 0;
 
     try {
-      for (let i = 0; i < targets.length; i++) {
-        if (batchCancelRef.current) break;
-        const target = targets[i];
+      if (!onlyMissing || targets.length >= 2) {
         setBusyState({
-          message: `Membuat suara TTS (${i + 1}/${targets.length}): ${target.title}...`,
-          percent: Math.round((i / targets.length) * 100),
-          current: i + 1,
-          total: targets.length,
+          message: `Mengunduh 1-batch TTS (${targets.length} adegan) & memecah sinkronisasi...`,
+          percent: 35,
+          current: 1,
+          total: 1,
         });
-        try {
-          const latestProj = activeProjectRef.current ?? projNow;
-          const res = await generateTtsOnServer({
-            projectId: latestProj.id,
-            sceneId: target.id,
-            text: target.narrationText,
-            provider: latestProj.ttsProvider,
-            voice: latestProj.ttsVoice,
-            style: latestProj.ttsStyle,
-          });
-          gaplessAudio.invalidateUrl(res.audioUrl);
-          updateActiveProject((proj) => ({
-            ...proj,
-            scenes: proj.scenes.map((sc) => {
-              if (sc.id !== target.id) return sc;
-              const nextDuration = proj.audioSettings.autoFitSceneDuration
-                ? Math.max(sc.durationSec, Math.ceil((res.durationSec + 0.45) * 10) / 10)
-                : sc.durationSec;
-              const updated: ComicScene = {
-                ...sc,
-                durationSec: nextDuration,
-                audio: {
-                  src: res.audioUrl,
-                  durationSec: res.durationSec,
-                  volume: 1,
-                  sourceType: 'tts',
-                  provider: res.provider,
-                  voice: res.voice,
-                  style: proj.ttsStyle,
-                  wordTimings: res.wordTimings,
-                },
-              };
-              return syncSceneFromWordTimings(updated, {
-                fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
-              });
-            }),
-          }));
-          doneCount += 1;
-        } catch {
-          failCount += 1;
-        }
-        setBusyState({
-          message: `Membuat suara TTS (${i + 1}/${targets.length}): ${target.title}...`,
-          percent: Math.round(((i + 1) / targets.length) * 100),
-          current: i + 1,
-          total: targets.length,
+        const batchRes = await generateBatchTtsOnServer({
+          projectId: projNow.id,
+          scenes: targets.map((sc) => ({
+            sceneId: sc.id,
+            title: sc.title,
+            text: sc.narrationText,
+          })),
+          provider: projNow.ttsProvider,
+          voice: projNow.ttsVoice,
+          style: projNow.ttsStyle,
+          forceRegenerate,
         });
-      }
-      if (failCount > 0) {
-        setErrorMessage(
-          `Batch TTS selesai: ${doneCount} berhasil, ${failCount} gagal. Periksa koneksi atau panjang teks.`
+        if (batchCancelRef.current) return;
+        updateActiveProject((proj) =>
+          applyBatchSegmentsToProject(proj, {
+            masterAudioUrl: batchRes.masterAudioUrl,
+            masterDurationSec: batchRes.masterDurationSec,
+            cacheKey: batchRes.cacheKey ?? null,
+            provider: batchRes.provider,
+            voice: batchRes.voice,
+            segments: batchRes.segments,
+          })
         );
+        return;
       }
+
+      // 1 adegan saja -> generate satuan seperti biasa (otomatis memakai cache server)
+      const target = targets[0];
+      setBusyState({
+        message: `Membuat suara TTS: ${target.title}...`,
+        percent: 45,
+        current: 1,
+        total: 1,
+      });
+      const res = await generateTtsOnServer({
+        projectId: projNow.id,
+        sceneId: target.id,
+        text: target.narrationText,
+        provider: projNow.ttsProvider,
+        voice: projNow.ttsVoice,
+        style: projNow.ttsStyle,
+      });
+      gaplessAudio.invalidateUrl(res.audioUrl);
+      updateActiveProject((proj) => ({
+        ...proj,
+        scenes: proj.scenes.map((sc) => {
+          if (sc.id !== target.id) return sc;
+          const nextDuration = proj.audioSettings.autoFitSceneDuration
+            ? Math.max(1.5, Math.ceil((res.durationSec + 0.45) * 10) / 10)
+            : sc.durationSec;
+          const updated: ComicScene = {
+            ...sc,
+            durationSec: nextDuration,
+            audio: {
+              src: res.audioUrl,
+              durationSec: res.durationSec,
+              volume: 1,
+              sourceType: 'tts',
+              provider: res.provider,
+              voice: res.voice,
+              style: proj.ttsStyle,
+              wordTimings: res.wordTimings,
+            },
+          };
+          return syncSceneFromWordTimings(updated, {
+            fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+          });
+        }),
+      }));
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membuat/memecah suara TTS batch.'
+      );
+    } finally {
+      setBatchRunning(false);
+      setBusyState(null);
+    }
+  };
+
+  const handleApplyCachedAudioToScene = async (sceneId: string, entry: TtsCacheEntryInfo) => {
+    const projNow = activeProjectRef.current;
+    if (!projNow) return;
+    const targetScene = projNow.scenes.find((s) => s.id === sceneId);
+    if (!targetScene) return;
+
+    setErrorMessage(null);
+    setBusyMessage(`Memasang suara narator tersimpan ke ${targetScene.title}...`);
+    try {
+      const res = await applyTtsCacheEntryToSceneOnServer(entry.key, {
+        projectId: projNow.id,
+        sceneId,
+        text: targetScene.narrationText,
+      });
+      gaplessAudio.invalidateUrl(res.audioUrl);
+      updateActiveProject((proj) => ({
+        ...proj,
+        ttsProvider: res.provider,
+        ttsVoice: res.voice,
+        scenes: proj.scenes.map((sc) => {
+          if (sc.id !== sceneId) return sc;
+          const nextDuration = proj.audioSettings.autoFitSceneDuration
+            ? Math.max(1.5, Math.ceil((res.durationSec + 0.45) * 10) / 10)
+            : sc.durationSec;
+          const updated: ComicScene = {
+            ...sc,
+            durationSec: nextDuration,
+            audio: {
+              src: res.audioUrl,
+              durationSec: res.durationSec,
+              volume: sc.audio?.volume ?? 1,
+              sourceType: 'tts',
+              provider: res.provider,
+              voice: res.voice,
+              style: proj.ttsStyle,
+              wordTimings: res.wordTimings,
+            },
+          };
+          return syncSceneFromWordTimings(updated, {
+            fitDurationFromAudio: proj.audioSettings.autoFitSceneDuration,
+          });
+        }),
+      }));
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Gagal memasang audio narator dari cache.'
+      );
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  const handleApplySavedNarrationToProject = async (entry: TtsCacheEntryInfo) => {
+    const projNow = activeProjectRef.current;
+    if (!projNow || batchRunning) return;
+    const targets = projNow.scenes.filter((sc) => Boolean(sc.narrationText?.trim()));
+    if (targets.length === 0) {
+      setErrorMessage('Tidak ada adegan dengan teks narasi pada proyek ini.');
+      return;
+    }
+
+    batchCancelRef.current = false;
+    setBatchRunning(true);
+    setErrorMessage(null);
+    setBusyState({
+      message: 'Memasang narasi tersimpan & menyinkronkan ke seluruh adegan...',
+      percent: 40,
+      current: 1,
+      total: 1,
+    });
+    try {
+      const batchRes = await applySavedNarrationBatchOnServer(entry.key, {
+        projectId: projNow.id,
+        scenes: targets.map((sc) => ({
+          sceneId: sc.id,
+          title: sc.title,
+          text: sc.narrationText,
+        })),
+      });
+      if (batchCancelRef.current) return;
+      updateActiveProject((proj) => ({
+        ...applyBatchSegmentsToProject(proj, {
+          masterAudioUrl: batchRes.masterAudioUrl,
+          masterDurationSec: batchRes.masterDurationSec,
+          cacheKey: batchRes.cacheKey ?? entry.key,
+          provider: batchRes.provider,
+          voice: batchRes.voice,
+          segments: batchRes.segments,
+        }),
+        ttsProvider: batchRes.provider,
+        ttsVoice: batchRes.voice,
+      }));
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Gagal memasang narasi tersimpan ke proyek.'
+      );
     } finally {
       setBatchRunning(false);
       setBusyState(null);
@@ -6698,42 +6908,69 @@ export default function App() {
 
       batchCancelRef.current = false;
       setBatchRunning(true);
-      const working = structuredClone(saved);
+      let working = structuredClone(saved);
       try {
-        for (let i = 0; i < working.scenes.length; i++) {
-          if (batchCancelRef.current) break;
-          const sc = working.scenes[i];
+        const narrated = working.scenes.filter((sc) => sc.narrationText.trim().length > 0);
+        if (narrated.length >= 2) {
           setBusyState({
-            message: `Membuat suara narasi (${i + 1}/${working.scenes.length})...`,
-            percent: Math.round(25 + (i / Math.max(1, working.scenes.length)) * 68),
-            current: i + 1,
-            total: working.scenes.length,
+            message: `Mengunduh 1-batch suara TTS (${narrated.length} adegan) & memecah subtitle...`,
+            percent: 55,
+            current: 1,
+            total: 1,
           });
-          try {
-            const tts = await generateTtsOnServer({
-              projectId: saved.id,
+          const batchRes = await generateBatchTtsOnServer({
+            projectId: saved.id,
+            scenes: narrated.map((sc) => ({
               sceneId: sc.id,
+              title: sc.title,
               text: sc.narrationText,
-              provider: working.ttsProvider,
-              voice: working.ttsVoice,
-              style: working.ttsStyle,
+            })),
+            provider: working.ttsProvider,
+            voice: working.ttsVoice,
+            style: working.ttsStyle,
+          });
+          if (!batchCancelRef.current) {
+            working = applyBatchSegmentsToProject(working, {
+              masterAudioUrl: batchRes.masterAudioUrl,
+              masterDurationSec: batchRes.masterDurationSec,
+              cacheKey: batchRes.cacheKey ?? null,
+              provider: batchRes.provider,
+              voice: batchRes.voice,
+              segments: batchRes.segments,
             });
-            gaplessAudio.invalidateUrl(tts.audioUrl);
-            sc.audio = {
-              src: tts.audioUrl,
-              durationSec: tts.durationSec,
-              volume: 1,
-              sourceType: 'tts',
-              provider: tts.provider,
-              voice: tts.voice,
-              style: working.ttsStyle,
-              wordTimings: tts.wordTimings,
-            };
-            working.scenes[i] = syncSceneFromWordTimings(sc, {
+          }
+        } else if (narrated.length === 1) {
+          const sc = narrated[0];
+          const scIndex = working.scenes.findIndex((s) => s.id === sc.id);
+          setBusyState({
+            message: 'Membuat suara narasi...',
+            percent: 60,
+            current: 1,
+            total: 1,
+          });
+          const tts = await generateTtsOnServer({
+            projectId: saved.id,
+            sceneId: sc.id,
+            text: sc.narrationText,
+            provider: working.ttsProvider,
+            voice: working.ttsVoice,
+            style: working.ttsStyle,
+          });
+          gaplessAudio.invalidateUrl(tts.audioUrl);
+          sc.audio = {
+            src: tts.audioUrl,
+            durationSec: tts.durationSec,
+            volume: 1,
+            sourceType: 'tts',
+            provider: tts.provider,
+            voice: tts.voice,
+            style: working.ttsStyle,
+            wordTimings: tts.wordTimings,
+          };
+          if (scIndex >= 0) {
+            working.scenes[scIndex] = syncSceneFromWordTimings(sc, {
               fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
             });
-          } catch {
-            // Lanjutkan adegan berikutnya bila TTS gagal sebagian
           }
         }
         setBusyState({ message: 'Menyimpan proyek akhir...', percent: 96 });
@@ -8110,32 +8347,103 @@ export default function App() {
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
-      // Tahap 2: Voiceover (TTS) — buat audio suara terlebih dahulu agar durasi asli & wordTimings diketahui
+      // Tahap 2: Voiceover (TTS) — unduh 1-batch seluruh narasi & pecah otomatis per adegan agar hemat kuota
       currentStageId = 'voiceover';
       const voiceScenes = working.scenes.filter((sc) => sc.narrationText.trim().length > 0);
       const voiceTotal = Math.max(1, voiceScenes.length);
       let ttsOk = 0;
-      let voiceDone = 0;
+      let usedBatchCache = false;
       updateQuickStage('voiceover', {
         status: 'running',
-        percent: 5,
+        percent: 15,
         progressLabel: `0/${voiceTotal} adegan`,
-        activity: `Membuat voiceover (${working.ttsProvider} · ${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
-        detail: `Membuat voiceover (${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
+        activity:
+          voiceScenes.length >= 2
+            ? `Mengunduh 1-batch voiceover (${working.ttsProvider} · ${working.ttsVoice}) untuk ${voiceTotal} adegan & memecah klip suara...`
+            : `Membuat voiceover (${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
+        detail: `Menghasilkan audio narasi (${working.ttsVoice}) untuk ${voiceTotal} adegan...`,
       });
-      for (let vi = 0; vi < working.scenes.length; vi++) {
-        if (quickCancelRef.current) throw new Error('__CANCELLED__');
-        const sc = working.scenes[vi];
-        if (!sc.narrationText.trim()) continue;
-        voiceDone += 1;
-        const startPct = Math.max(8, Math.round(((voiceDone - 0.7) / voiceTotal) * 100));
-        updateQuickStage('voiceover', {
-          status: 'running',
-          percent: startPct,
-          progressLabel: `${voiceDone}/${voiceTotal} adegan`,
-          activity: `Merekam voiceover adegan ${voiceDone}/${voiceTotal}: "${sc.title}"...`,
-          detail: `Membuat voiceover adegan ${voiceDone}/${voiceTotal}: ${sc.title}...`,
-        });
+      if (voiceScenes.length >= 2) {
+        try {
+          const batchRes = await generateBatchTtsOnServer({
+            projectId: working.id,
+            scenes: voiceScenes.map((sc) => ({
+              sceneId: sc.id,
+              title: sc.title,
+              text: sc.narrationText,
+            })),
+            provider: working.ttsProvider,
+            voice: working.ttsVoice,
+            style: working.ttsStyle,
+          });
+          if (quickCancelRef.current) throw new Error('__CANCELLED__');
+          usedBatchCache = Boolean(batchRes.cached);
+          const segMap = new Map(batchRes.segments.map((seg) => [seg.sceneId, seg]));
+          working.audioSettings = {
+            ...working.audioSettings,
+            narrationMode: 'per-scene-gapless',
+            masterVoSrc: batchRes.masterAudioUrl,
+            masterVoName: `Narasi 1-Batch (${batchRes.segments.length} adegan)`,
+            masterVoDurationSec: batchRes.masterDurationSec,
+            masterVoBatchCacheKey: batchRes.cacheKey ?? null,
+          };
+          for (const sc of working.scenes) {
+            const seg = segMap.get(sc.id);
+            if (!seg) continue;
+            sc.audio = {
+              src: seg.audioUrl,
+              durationSec: seg.durationSec,
+              volume: 1,
+              sourceType: 'tts',
+              provider: batchRes.provider,
+              voice: batchRes.voice,
+              style: working.ttsStyle,
+              wordTimings: seg.wordTimings,
+            };
+            ttsOk += 1;
+          }
+        } catch (batchErr) {
+          if (batchErr instanceof Error && batchErr.message === '__CANCELLED__') throw batchErr;
+          // Fallback per-adegan bila batch upstream gagal
+          let voiceDone = 0;
+          for (let vi = 0; vi < working.scenes.length; vi++) {
+            if (quickCancelRef.current) throw new Error('__CANCELLED__');
+            const sc = working.scenes[vi];
+            if (!sc.narrationText.trim()) continue;
+            voiceDone += 1;
+            updateQuickStage('voiceover', {
+              status: 'running',
+              percent: Math.max(25, Math.round((voiceDone / voiceTotal) * 100)),
+              progressLabel: `${voiceDone}/${voiceTotal} adegan`,
+              activity: `Fallback voiceover adegan ${voiceDone}/${voiceTotal}: "${sc.title}"...`,
+            });
+            try {
+              const tts = await generateTtsOnServer({
+                projectId: working.id,
+                sceneId: sc.id,
+                text: sc.narrationText,
+                provider: working.ttsProvider,
+                voice: working.ttsVoice,
+                style: working.ttsStyle,
+              });
+              sc.audio = {
+                src: tts.audioUrl,
+                durationSec: tts.durationSec,
+                volume: 1,
+                sourceType: 'tts',
+                provider: tts.provider,
+                voice: tts.voice,
+                style: working.ttsStyle,
+                wordTimings: tts.wordTimings,
+              };
+              ttsOk += 1;
+            } catch {
+              // lanjutkan adegan berikutnya
+            }
+          }
+        }
+      } else if (voiceScenes.length === 1) {
+        const sc = voiceScenes[0];
         try {
           const tts = await generateTtsOnServer({
             projectId: working.id,
@@ -8155,18 +8463,9 @@ export default function App() {
             style: working.ttsStyle,
             wordTimings: tts.wordTimings,
           };
-          ttsOk += 1;
-          updateQuickStage('voiceover', {
-            percent: Math.round((voiceDone / voiceTotal) * 100),
-            progressLabel: `${voiceDone}/${voiceTotal} adegan`,
-            activity: `Voiceover adegan ${voiceDone}/${voiceTotal} selesai (${tts.durationSec.toFixed(1)} dtk).`,
-          });
+          ttsOk = 1;
         } catch {
-          updateQuickStage('voiceover', {
-            percent: Math.round((voiceDone / voiceTotal) * 100),
-            progressLabel: `${voiceDone}/${voiceTotal} adegan`,
-            activity: `Adegan ${voiceDone}/${voiceTotal} dilewati (TTS gagal), lanjut adegan berikutnya...`,
-          });
+          // dilewati
         }
       }
       updateQuickStage('voiceover', {
@@ -8174,7 +8473,9 @@ export default function App() {
         percent: 100,
         progressLabel: `${ttsOk}/${voiceTotal} suara`,
         activity: undefined,
-        detail: `${ttsOk}/${voiceTotal} adegan memiliki voiceover dengan waktu kata asli.`,
+        detail: `${ttsOk}/${voiceTotal} adegan tersinkron dari ${
+          usedBatchCache ? 'cache server (0 kuota API)' : '1-batch download & auto-split'
+        }.`,
       });
       if (quickCancelRef.current) throw new Error('__CANCELLED__');
 
@@ -8727,42 +9028,76 @@ export default function App() {
     let ttsChanged = false;
 
     try {
-      // 1. Lengkapi TTS yang masih kosong
-      for (let i = 0; i < working.scenes.length; i++) {
-        const sc = working.scenes[i];
-        if (!sc.narrationText.trim() || sc.audio?.src) continue;
+      // 1. Lengkapi TTS yang masih kosong (1-batch jika >= 2 adegan)
+      const missingVoiceScenes = working.scenes.filter(
+        (sc) => sc.narrationText.trim().length > 0 && !sc.audio?.src
+      );
+      if (missingVoiceScenes.length >= 2) {
         try {
-          const tts = await generateTtsOnServer({
+          const batchRes = await generateBatchTtsOnServer({
             projectId: working.id,
-            sceneId: sc.id,
-            text: sc.narrationText,
+            scenes: missingVoiceScenes.map((sc) => ({
+              sceneId: sc.id,
+              title: sc.title,
+              text: sc.narrationText,
+            })),
             provider: working.ttsProvider,
             voice: working.ttsVoice,
             style: working.ttsStyle,
           });
-          sc.audio = {
-            src: tts.audioUrl,
-            durationSec: tts.durationSec,
-            volume: 1,
-            sourceType: 'tts',
-            provider: tts.provider,
-            voice: tts.voice,
-            style: working.ttsStyle,
-            wordTimings: tts.wordTimings,
-          };
-          repairedTts += 1;
+          const updated = applyBatchSegmentsToProject(working, {
+            masterAudioUrl: batchRes.masterAudioUrl,
+            masterDurationSec: batchRes.masterDurationSec,
+            cacheKey: batchRes.cacheKey ?? null,
+            provider: batchRes.provider,
+            voice: batchRes.voice,
+            segments: batchRes.segments,
+          });
+          working.audioSettings = updated.audioSettings;
+          working.scenes = updated.scenes;
+          repairedTts = batchRes.segments.length;
           ttsChanged = true;
         } catch {
-          // lanjutkan adegan berikutnya
+          // Fallback satuan di bawah
         }
       }
 
-      if (ttsChanged) {
-        working.scenes = working.scenes.map((sc) =>
-          syncSceneFromWordTimings(sc, {
-            fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
-          })
-        );
+      if (!ttsChanged) {
+        for (let i = 0; i < working.scenes.length; i++) {
+          const sc = working.scenes[i];
+          if (!sc.narrationText.trim() || sc.audio?.src) continue;
+          try {
+            const tts = await generateTtsOnServer({
+              projectId: working.id,
+              sceneId: sc.id,
+              text: sc.narrationText,
+              provider: working.ttsProvider,
+              voice: working.ttsVoice,
+              style: working.ttsStyle,
+            });
+            sc.audio = {
+              src: tts.audioUrl,
+              durationSec: tts.durationSec,
+              volume: 1,
+              sourceType: 'tts',
+              provider: tts.provider,
+              voice: tts.voice,
+              style: working.ttsStyle,
+              wordTimings: tts.wordTimings,
+            };
+            repairedTts += 1;
+            ttsChanged = true;
+          } catch {
+            // lanjutkan adegan berikutnya
+          }
+        }
+        if (ttsChanged) {
+          working.scenes = working.scenes.map((sc) =>
+            syncSceneFromWordTimings(sc, {
+              fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+            })
+          );
+        }
       }
 
       // 2. Lengkapi visual placeholder / adegan tanpa gambar
@@ -9034,37 +9369,72 @@ export default function App() {
         });
       };
 
-      for (let i = 0; i < working.scenes.length; i++) {
-        let sc = working.scenes[i];
-        const draftScene: any = draft.scenes[i] ?? {};
-        updateAiProgress(`Menghasilkan narasi suara adegan ${i + 1}/${working.scenes.length}...`);
+      const aiNarratedScenes = working.scenes.filter((sc) => sc.narrationText.trim().length > 0);
+      if (aiNarratedScenes.length >= 2) {
+        updateAiProgress(
+          `Mengunduh 1-batch suara TTS (${aiNarratedScenes.length} adegan) & memecah sinkronisasi...`
+        );
         try {
-          const tts = await generateTtsOnServer({
+          const batchRes = await generateBatchTtsOnServer({
             projectId: saved.id,
-            sceneId: sc.id,
-            text: sc.narrationText,
+            scenes: aiNarratedScenes.map((sc) => ({
+              sceneId: sc.id,
+              title: sc.title,
+              text: sc.narrationText,
+            })),
             provider: working.ttsProvider,
             voice: working.ttsVoice,
             style: working.ttsStyle,
           });
-          sc.audio = {
-            src: tts.audioUrl,
-            durationSec: tts.durationSec,
-            volume: 1,
-            sourceType: 'tts',
-            provider: tts.provider,
-            voice: tts.voice,
-            style: working.ttsStyle,
-            wordTimings: tts.wordTimings,
-          };
-          sc = syncSceneFromWordTimings(sc, {
-            fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+          const updated = applyBatchSegmentsToProject(working, {
+            masterAudioUrl: batchRes.masterAudioUrl,
+            masterDurationSec: batchRes.masterDurationSec,
+            cacheKey: batchRes.cacheKey ?? null,
+            provider: batchRes.provider,
+            voice: batchRes.voice,
+            segments: batchRes.segments,
           });
-          working.scenes[i] = sc;
+          working.audioSettings = updated.audioSettings;
+          working.scenes = updated.scenes;
+          completedSteps += working.scenes.length;
         } catch {
-          // Abaikan kegagalan TTS; pengguna dapat membuatnya manual.
+          // fallback per adegan di loop di bawah
         }
-        completedSteps += 1;
+      }
+
+      for (let i = 0; i < working.scenes.length; i++) {
+        let sc = working.scenes[i];
+        const draftScene: any = draft.scenes[i] ?? {};
+        if (!sc.audio?.src && sc.narrationText.trim()) {
+          updateAiProgress(`Menghasilkan narasi suara adegan ${i + 1}/${working.scenes.length}...`);
+          try {
+            const tts = await generateTtsOnServer({
+              projectId: saved.id,
+              sceneId: sc.id,
+              text: sc.narrationText,
+              provider: working.ttsProvider,
+              voice: working.ttsVoice,
+              style: working.ttsStyle,
+            });
+            sc.audio = {
+              src: tts.audioUrl,
+              durationSec: tts.durationSec,
+              volume: 1,
+              sourceType: 'tts',
+              provider: tts.provider,
+              voice: tts.voice,
+              style: working.ttsStyle,
+              wordTimings: tts.wordTimings,
+            };
+            sc = syncSceneFromWordTimings(sc, {
+              fitDurationFromAudio: working.audioSettings.autoFitSceneDuration,
+            });
+            working.scenes[i] = sc;
+          } catch {
+            // Abaikan kegagalan TTS; pengguna dapat membuatnya manual.
+          }
+          completedSteps += 1;
+        }
 
         const phLayers = sc.layers.filter((l) => isShotPlaceholderSrc(l.imageSrc));
         if (phLayers.length > 0) {
@@ -11543,6 +11913,8 @@ export default function App() {
               
               onCollapseSidebar={() => setLeftCollapsed(true)}
               onGenerateTtsForScene={handleGenerateTtsForScene}
+              onApplyCachedAudioToScene={handleApplyCachedAudioToScene}
+              onApplySavedNarration={handleApplySavedNarrationToProject}
               onBatchGenerateAllTts={handleBatchGenerateAllTts}
               onBatchGenerateAllVisuals={handleBatchGenerateAllShotVisuals}
               onSyncAllScenesWithTts={handleSyncAllScenesWithTts}
@@ -11552,6 +11924,13 @@ export default function App() {
                 updateActiveProject((proj) => ({ ...proj, ...patch }))
               }
               onUseAsset={handleUseAsset}
+              onOpenManualSplit={(opts) =>
+                setManualSplitModal({
+                  open: true,
+                  audioUrl: opts?.audioUrl ?? null,
+                  cacheKey: opts?.cacheKey ?? null,
+                })
+              }
             />
   );
 
@@ -11728,6 +12107,16 @@ export default function App() {
               onUploadMasterVo={handleUploadMasterVo}
               onAlignObjects={handleAlignObjects}
               onCollapseSidebar={() => setRightCollapsed(true)}
+              onOpenManualAudioSplit={(opts) =>
+                setManualSplitModal({
+                  open: true,
+                  audioUrl: opts?.audioUrl ?? null,
+                  cacheKey: opts?.cacheKey ?? null,
+                })
+              }
+              onBatchGenerateTts={(onlyMissing = true) => handleBatchGenerateAllTts(onlyMissing)}
+              onApplyCachedAudioToScene={handleApplyCachedAudioToScene}
+              onApplySavedNarration={handleApplySavedNarrationToProject}
             />
   );
 
@@ -13490,7 +13879,9 @@ export default function App() {
             onSyncSceneSubtitle={handleSyncSceneWithTts}
             onImportSubtitleFile={handleImportSubtitleFileForTarget}
             onUploadBgm={handleUploadBgm}
-            onBatchGenerateTts={() => handleBatchGenerateAllTts(true)}
+            onBatchGenerateTts={(onlyMissing = true) => handleBatchGenerateAllTts(onlyMissing)}
+            onApplyCachedAudioToScene={handleApplyCachedAudioToScene}
+            onApplySavedNarration={handleApplySavedNarrationToProject}
             onBatchGenerateVisuals={handleBatchGenerateAllShotVisuals}
             onAutoFixProject={handleAutoFixProject}
             onEnableAllSubtitles={handleEnableAllSubtitles}
@@ -13509,6 +13900,13 @@ export default function App() {
                 targetLabel: opts.targetLabel,
               });
             }}
+            onOpenManualAudioSplit={(opts) =>
+              setManualSplitModal({
+                open: true,
+                audioUrl: opts?.audioUrl ?? null,
+                cacheKey: opts?.cacheKey ?? null,
+              })
+            }
           />
         ) : (layoutMode === 'canvas-left' || layoutMode === 'subtitle') ? (
             <>
@@ -14083,6 +14481,17 @@ export default function App() {
           />
         );
       })()}
+
+      {manualSplitModal?.open && (
+        <ManualAudioSplitModal
+          isOpen={manualSplitModal.open}
+          project={activeProject}
+          initialAudioUrl={manualSplitModal.audioUrl}
+          initialCacheKey={manualSplitModal.cacheKey}
+          onClose={() => setManualSplitModal(null)}
+          onApplySplit={handleApplyManualAudioSplit}
+        />
+      )}
 
       {initialLoadState.loading && (
         <div

@@ -25,12 +25,28 @@ import {
   sanitizeId,
   upsertProject,
 } from './server/storage.ts';
-import { generateTtsAudio, getProviderCatalog } from './server/ttsProviders.ts';
+import {
+  generateBatchTtsAudio,
+  generateTtsAudio,
+  getProviderCatalog,
+} from './server/ttsProviders.ts';
 import {
   clearTtsCache,
   deleteTtsCacheEntry,
+  findTtsCacheEntryByKey,
+  getTtsCacheAudioPathByKey,
   listTtsCache,
+  materializeTtsCacheEntry,
+  touchTtsCacheEntry,
+  updateTtsCacheBatchSegments,
 } from './server/ttsCache.ts';
+import {
+  autoComputeSceneBoundaries,
+  buildWordTimingsForSlice,
+  detectAudioSilences,
+  resolveServerAudioFile,
+  sliceAudioSegments,
+} from './server/ttsBatchSplit.ts';
 import {
   generateComicImage,
   generateQuickScriptFromTopic,
@@ -532,13 +548,266 @@ app.post('/api/tts/generate', async (req, res) => {
   }
 });
 
-// Cache suara TTS: daftar, hapus satu entri, atau bersihkan semuanya.
+// Generate TTS batch: 1 request untuk seluruh adegan, cache di server, lalu pecah otomatis per adegan
+app.post('/api/tts/batch-generate', async (req, res) => {
+  try {
+    const { projectId, scenes, provider, voice, style, stylePrompt, forceRegenerate } = req.body as {
+      projectId: string;
+      scenes: Array<{ sceneId: string; title?: string; text: string }>;
+      provider: ComicProject['ttsProvider'];
+      voice: string;
+      style?: NarrationStyleId;
+      stylePrompt?: string;
+      forceRegenerate?: boolean;
+    };
+
+    const result = await generateBatchTtsAudio({
+      projectId: sanitizeId(projectId),
+      scenes: Array.isArray(scenes) ? scenes : [],
+      provider: provider || 'edge-tts',
+      voice: voice || 'id-ID-GadisNeural',
+      style,
+      stylePrompt,
+      forceRegenerate: Boolean(forceRegenerate),
+    });
+
+    res.json(result);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Gagal menghasilkan audio TTS batch.';
+    const isUpstreamFailure = /(Edge|Gemini|OpenAI|ElevenLabs) TTS/i.test(message);
+    res.status(isUpstreamFailure ? 502 : 400).json({ error: message });
+  }
+});
+
+// Deteksi jeda suara otomatis pada file audio server / cache (tanpa request API TTS ulang)
+app.post('/api/tts/detect-silences', async (req, res) => {
+  try {
+    const { audioUrl, scenes } = req.body as {
+      audioUrl: string;
+      scenes?: Array<{ sceneId: string; title?: string; text: string }>;
+    };
+    const audioPath = resolveServerAudioFile(audioUrl);
+    const detected = await detectAudioSilences(audioPath);
+    const boundaries =
+      Array.isArray(scenes) && scenes.length > 0
+        ? autoComputeSceneBoundaries(scenes, detected.durationSec, detected.silences)
+        : undefined;
+    res.json({
+      durationSec: detected.durationSec,
+      silences: detected.silences,
+      ...(boundaries ? { boundaries } : {}),
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal mendeteksi jeda audio.',
+    });
+  }
+});
+
+// Potong audio master/cache secara manual atau otomatis menjadi klip audio per adegan + wordTimings sinkron
+app.post('/api/tts/split-audio', async (req, res) => {
+  try {
+    const { projectId, audioUrl, segments, cacheKey } = req.body as {
+      projectId: string;
+      audioUrl: string;
+      segments: Array<{ sceneId: string; title?: string; text: string; startSec: number; endSec: number }>;
+      cacheKey?: string;
+    };
+
+    const safeProjectId = sanitizeId(projectId);
+    const sourcePath = resolveServerAudioFile(audioUrl);
+    const sliced = await sliceAudioSegments({
+      projectId: safeProjectId,
+      sourcePath,
+      segments,
+    });
+
+    const urlCacheMatch = String(audioUrl || '').match(/^\/api\/tts\/cache\/([a-f0-9]{16,64})\/audio/);
+    const effectiveCacheKey = cacheKey || (urlCacheMatch ? urlCacheMatch[1] : undefined);
+    if (effectiveCacheKey) {
+      updateTtsCacheBatchSegments(
+        effectiveCacheKey,
+        sliced.segments.map((seg, idx) => ({
+          sceneId: seg.sceneId,
+          title: segments[idx]?.title,
+          text: segments[idx]?.text || '',
+          startSec: seg.startSec,
+          endSec: seg.endSec,
+        }))
+      );
+    }
+
+    res.json({
+      masterAudioUrl: audioUrl,
+      masterDurationSec: sliced.durationSec,
+      segments: sliced.segments,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal memecah audio ke adegan.',
+    });
+  }
+});
+
+// Cache suara TTS: daftar, putar audio tersimpan, hapus satu entri, atau bersihkan semuanya.
 app.get('/api/tts/cache', (_req, res) => {
   try {
     res.json(listTtsCache());
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal membaca cache TTS.',
+    });
+  }
+});
+
+app.get('/api/tts/cache/:key/audio', (req, res) => {
+  try {
+    const filePath = getTtsCacheAudioPathByKey(req.params.key);
+    if (!filePath) {
+      res.status(404).json({ error: 'Berkas audio cache TTS tidak ditemukan.' });
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    res.type(ext === '.wav' ? 'audio/wav' : 'audio/mpeg');
+    res.sendFile(filePath);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal memutar audio cache TTS.',
+    });
+  }
+});
+
+// Pasang entri audio cache tersimpan ke adegan proyek (tanpa memanggil API TTS ulang)
+app.post('/api/tts/cache/:key/apply', async (req, res) => {
+  try {
+    const entry = findTtsCacheEntryByKey(req.params.key);
+    if (!entry) {
+      res.status(404).json({ error: 'Entri cache TTS tidak ditemukan.' });
+      return;
+    }
+    const { projectId, sceneId, text } = req.body as {
+      projectId: string;
+      sceneId: string;
+      text?: string;
+    };
+    const safeProjectId = sanitizeId(projectId);
+    const safeSceneId = sanitizeId(sceneId);
+    const mat = await materializeTtsCacheEntry(entry, safeProjectId, safeSceneId);
+
+    const effectiveText = String(text ?? entry.text ?? '').trim();
+    const useStoredTimings =
+      Array.isArray(entry.wordTimings) &&
+      entry.wordTimings.length > 0 &&
+      (!text || text.trim() === entry.text.trim());
+
+    let wordTimings = useStoredTimings ? entry.wordTimings! : [];
+    if (wordTimings.length === 0 && effectiveText) {
+      let silences: Awaited<ReturnType<typeof detectAudioSilences>>['silences'] = [];
+      try {
+        const detected = await detectAudioSilences(mat.filePath);
+        silences = detected.silences;
+      } catch {
+        silences = [];
+      }
+      wordTimings = buildWordTimingsForSlice(effectiveText, mat.durationSec, silences);
+    }
+
+    touchTtsCacheEntry(entry.key);
+    res.json({
+      audioUrl: mat.audioUrl,
+      durationSec: mat.durationSec,
+      provider: entry.provider,
+      voice: entry.voice,
+      wordTimings,
+      cached: true,
+      cacheKey: entry.key,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal menerapkan audio cache ke adegan.',
+    });
+  }
+});
+
+// Pasang rekaman narasi batch tersimpan ke seluruh adegan proyek (pecah otomatis per jeda tanpa API TTS)
+app.post('/api/tts/cache/:key/apply-batch', async (req, res) => {
+  try {
+    const entry = findTtsCacheEntryByKey(req.params.key);
+    if (!entry) {
+      res.status(404).json({ error: 'Narasi tersimpan tidak ditemukan.' });
+      return;
+    }
+    const { projectId, scenes } = req.body as {
+      projectId: string;
+      scenes: Array<{ sceneId: string; title?: string; text: string }>;
+    };
+    const safeProjectId = sanitizeId(projectId);
+    const validScenes = (Array.isArray(scenes) ? scenes : [])
+      .map((sc) => ({
+        sceneId: String(sc.sceneId || '').trim(),
+        title: sc.title,
+        text: String(sc.text || '').trim(),
+      }))
+      .filter((sc) => sc.sceneId && sc.text.length > 0);
+
+    if (validScenes.length === 0) {
+      res.status(400).json({ error: 'Tidak ada adegan bernarasi untuk dipasangi suara.' });
+      return;
+    }
+
+    const mat = await materializeTtsCacheEntry(entry, safeProjectId, 'batch-master');
+    const detected = await detectAudioSilences(mat.filePath);
+    const effectiveMasterDur =
+      detected.durationSec > 0 ? detected.durationSec : mat.durationSec;
+
+    const canReuseBounds =
+      Array.isArray(entry.batchSegments) &&
+      entry.batchSegments.length === validScenes.length &&
+      entry.batchSegments.every(
+        (seg, idx) =>
+          seg.sceneId === validScenes[idx].sceneId && seg.endSec > seg.startSec
+      );
+
+    const boundaries = canReuseBounds
+      ? entry.batchSegments!.map((seg) => ({
+          sceneId: seg.sceneId,
+          startSec: seg.startSec,
+          endSec: seg.endSec,
+          snappedToSilence: true,
+        }))
+      : autoComputeSceneBoundaries(validScenes, effectiveMasterDur, detected.silences);
+
+    const sliced = await sliceAudioSegments({
+      projectId: safeProjectId,
+      sourcePath: mat.filePath,
+      masterDurationSec: effectiveMasterDur,
+      masterSilences: detected.silences,
+      segments: boundaries.map((b, idx) => ({
+        sceneId: validScenes[idx].sceneId,
+        text: validScenes[idx].text,
+        startSec: b.startSec,
+        endSec: b.endSec,
+      })),
+    });
+
+    touchTtsCacheEntry(entry.key);
+    res.json({
+      masterAudioUrl: mat.audioUrl,
+      masterDurationSec: effectiveMasterDur,
+      provider: entry.provider,
+      voice: entry.voice,
+      cached: true,
+      cacheKey: entry.key,
+      silences: detected.silences,
+      segments: sliced.segments.map((seg, idx) => ({
+        ...seg,
+        snappedToSilence: Boolean(boundaries[idx]?.snappedToSilence),
+      })),
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal memasang narasi tersimpan ke proyek.',
     });
   }
 });

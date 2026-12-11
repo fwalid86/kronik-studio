@@ -756,13 +756,21 @@ export function QuickCreatePane({
                           },
                         ])
                           .filter((prov) => prov.configured)
-                          .flatMap((prov) =>
-                            prov.voices.map((v) => (
+                          .flatMap((prov) => {
+                            const tag =
+                              prov.id === 'gemini-tts-expressive'
+                                ? 'Google Ekspresif · Gratis'
+                                : prov.id === 'gemini-tts'
+                                  ? 'Google Natural · Gratis'
+                                  : prov.id === 'edge-tts'
+                                    ? 'Edge Neural · Gratis'
+                                    : prov.id;
+                            return prov.voices.map((v) => (
                               <option key={`${prov.id}::${v.id}`} value={`${prov.id}::${v.id}`}>
-                                {v.label} ({prov.id})
+                                {v.label} ({tag})
                               </option>
-                            ))
-                          )}
+                            ));
+                          })}
                       </select>
                     </div>
 

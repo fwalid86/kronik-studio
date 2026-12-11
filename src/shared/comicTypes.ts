@@ -549,6 +549,8 @@ export interface ProjectAudioSettings {
   masterVoName: string | null;
   masterVoDurationSec: number;
   masterVoVolume: number;
+  /** Kunci cache batch TTS di server agar pemotongan manual bisa memuat ulang tanpa download ulang. */
+  masterVoBatchCacheKey?: string | null;
   bgmSrc: string | null;
   bgmName: string | null;
   bgmVolume: number;
@@ -564,6 +566,7 @@ export interface ProjectAudioSettings {
 export type TtsProviderId =
   | 'edge-tts'
   | 'gemini-tts'
+  | 'gemini-tts-expressive'
   | 'openai-tts'
   | 'elevenlabs-tts';
 
@@ -833,6 +836,7 @@ export interface ProviderStatus {
     label: string;
     free: boolean;
     configured: boolean;
+    quotaLabel?: string;
     keyCount?: number;
     voices: Array<{ id: string; label: string }>;
   }>;

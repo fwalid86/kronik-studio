@@ -1,13 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { TtsCachePanel } from './TtsCachePanel';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Clapperboard, ClipboardPaste, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, LayoutTemplate, Image as ImageIcon, Layers, Loader2, Mic, MoreVertical, PanelLeftClose, Plus, Sparkles, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
+import { DownloadedNarratorPicker } from './DownloadedNarratorPicker';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Clapperboard, ClipboardPaste, Copy, CopyPlus, FolderOpen, FolderPlus, GripVertical, HardDrive, LayoutTemplate, Image as ImageIcon, Layers, Loader2, Mic, MoreVertical, PanelLeftClose, Play, Plus, Scissors, Sparkles, Square, Trash2, Type as TypeIcon, Upload, Volume2, X } from 'lucide-react';
 import {
   deleteAssetFromLibrary,
   fetchAssetLibrary,
+  fetchTtsCache,
+  generateTtsOnServer,
   updateAssetMetaOnServer,
   uploadAssetToLibrary,
   type AssetLibraryItem,
+  type TtsCacheEntryInfo,
 } from '../../utils/studioApi';
+import {
+  playSingleAudioUrl,
+  registerSingleAudioElement,
+  useSingleAudioPreviewId,
+} from '../../utils/singleAudioPreview';
 import type { AspectRatioMode, ComicProject, ComicScene, NarrationStyleId, ProviderStatus, TtsProviderId } from '../../shared/comicTypes';
 import { getNarrationStyle, NARRATION_STYLES } from '../../shared/narrationStyles';
 import { getEffectiveSceneDuration } from '../../shared/motionEngine';
@@ -78,6 +87,9 @@ interface SceneRailProps {
   onCollapseSidebar?: () => void;
   onGenerateTtsForScene?: (sceneId: string) => void;
   onBatchGenerateAllTts?: (onlyMissing?: boolean) => void;
+  onApplyCachedAudioToScene?: (sceneId: string, entry: TtsCacheEntryInfo) => Promise<void> | void;
+  onApplySavedNarration?: (entry: TtsCacheEntryInfo) => Promise<void> | void;
+  onOpenManualSplit?: (opts?: { audioUrl?: string; cacheKey?: string }) => void;
   onBatchGenerateAllVisuals?: (mode?: 'ai' | 'free-stock') => void;
   onSyncAllScenesWithTts?: () => void;
   batchRunning?: boolean;
@@ -144,6 +156,9 @@ export function SceneRail({
   onCollapseSidebar,
   onGenerateTtsForScene,
   onBatchGenerateAllTts,
+  onApplyCachedAudioToScene,
+  onApplySavedNarration,
+  onOpenManualSplit,
   onBatchGenerateAllVisuals,
   onSyncAllScenesWithTts,
   batchRunning,
@@ -240,6 +255,44 @@ export function SceneRail({
   });
   const assetFileRef = useRef<HTMLInputElement | null>(null);
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activePreviewId = useSingleAudioPreviewId();
+  const [samplingVoice, setSamplingVoice] = useState(false);
+  const [narrationCacheOpen, setNarrationCacheOpen] = useState(false);
+
+  const handlePlaySelectedVoiceSample = async () => {
+    const samplePreviewId = `voice-sample:${project.ttsProvider}::${project.ttsVoice}`;
+    if (activePreviewId === samplePreviewId) {
+      playSingleAudioUrl(samplePreviewId, '');
+      return;
+    }
+    setSamplingVoice(true);
+    try {
+      const cacheRes = await fetchTtsCache();
+      const matched = (cacheRes.entries || []).find(
+        (e) =>
+          e.audioUrl &&
+          e.provider === project.ttsProvider &&
+          e.voice === project.ttsVoice
+      );
+      if (matched?.audioUrl) {
+        playSingleAudioUrl(samplePreviewId, matched.audioUrl);
+        return;
+      }
+      const sampleRes = await generateTtsOnServer({
+        projectId: project.id,
+        sceneId: scenes[activeSceneIndex]?.id || scenes[0]?.id || 'sample',
+        text: 'Halo, ini adalah contoh suara narasi untuk proyek Anda.',
+        provider: project.ttsProvider,
+        voice: project.ttsVoice,
+        style: project.ttsStyle,
+      });
+      playSingleAudioUrl(samplePreviewId, sampleRes.audioUrl);
+    } catch {
+      // Abaikan jika pratinjau sampel gagal
+    } finally {
+      setSamplingVoice(false);
+    }
+  };
 
   const refreshAssets = async (silent = false) => {
     if (!silent) {
@@ -1391,25 +1444,28 @@ export function SceneRail({
       )}
 
       {tab === 'narration' && (
-        <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
-          <div className="space-y-2 rounded border border-[#242938] bg-[#181C27] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-slate-200">Narasi Lengkap Proyek</span>
-              <button
-                type="button"
-                onClick={() => setFullNarrationOpen(true)}
-                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
-              >
-                Baca Narasi Lengkap
-              </button>
+        <div className="studio-scroll min-h-0 flex-1 divide-y divide-[#242938] overflow-y-auto text-xs">
+          {/* Bar Naskah Proyek */}
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-200">Naskah Lengkap</p>
+              <p className="font-mono text-[10px] tabular-nums text-slate-500">
+                {scenes.length} adegan
+              </p>
             </div>
-            <p className="text-[10px] text-slate-500">
-              Buka modal berisi narasi seluruh adegan, masing-masing dalam kotak terpisah.
-            </p>
+            <button
+              type="button"
+              onClick={() => setFullNarrationOpen(true)}
+              className="inline-flex h-7 shrink-0 items-center rounded border border-[#242938] bg-[#181C27] px-2.5 text-[11px] font-medium text-slate-200 hover:border-[#6366F1]/60 hover:text-white whitespace-nowrap"
+            >
+              Baca Naskah
+            </button>
           </div>
 
-          <div className="space-y-3 rounded border border-slate-800 bg-slate-950/70 p-3">
-            <p className="font-semibold text-slate-200">Pengaturan Suara (TTS)</p>
+          {/* Bagian 1: Pengaturan Narator & Suara Terunduh */}
+          <div className="space-y-2.5 px-3.5 py-3">
+            <p className="text-[11px] font-semibold text-slate-200">Narator &amp; Gaya Suara</p>
+
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">Provider TTS</label>
               <select
@@ -1422,7 +1478,7 @@ export function SceneRail({
                     ttsVoice: info?.voices[0]?.id ?? project.ttsVoice,
                   });
                 }}
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                className="h-8 w-full rounded border border-[#242938] bg-[#090B10] px-2.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
               >
                 {(providers?.tts ?? []).some((p) => p.id === project.ttsProvider) ? null : (
                   <option value={project.ttsProvider}>{project.ttsProvider}</option>
@@ -1434,38 +1490,69 @@ export function SceneRail({
                   </option>
                 ))}
               </select>
+              {ttsProviderInfo?.quotaLabel && (
+                <p className="mt-1 text-[10px] text-slate-500">{ttsProviderInfo.quotaLabel}</p>
+              )}
             </div>
+
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Pilih Karakter Suara</label>
-              <select
-                value={project.ttsVoice}
-                onChange={(e) => onUpdateProject({ ttsVoice: e.target.value })}
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-              >
-                {(ttsProviderInfo?.voices ?? []).some((v) => v.id === project.ttsVoice) ? null : (
-                  <option value={project.ttsVoice}>{project.ttsVoice}</option>
-                )}
-                {(ttsProviderInfo?.voices ?? []).map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-                {(ttsProviderInfo?.voices ?? []).length === 0 && !project.ttsVoice ? (
-                  <option value="">Belum ada karakter suara</option>
-                ) : null}
-              </select>
+              <label className="mb-1 block text-[11px] text-slate-400">Karakter Suara</label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={project.ttsVoice}
+                  onChange={(e) => onUpdateProject({ ttsVoice: e.target.value })}
+                  className="h-8 min-w-0 flex-1 rounded border border-[#242938] bg-[#090B10] px-2.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                >
+                  {(ttsProviderInfo?.voices ?? []).some((v) => v.id === project.ttsVoice) ? null : (
+                    <option value={project.ttsVoice}>{project.ttsVoice}</option>
+                  )}
+                  {(ttsProviderInfo?.voices ?? []).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                  {(ttsProviderInfo?.voices ?? []).length === 0 && !project.ttsVoice ? (
+                    <option value="">Belum ada karakter suara</option>
+                  ) : null}
+                </select>
+                {(() => {
+                  const sampleId = `voice-sample:${project.ttsProvider}::${project.ttsVoice}`;
+                  const isPlayingSample = activePreviewId === sampleId;
+                  return (
+                    <button
+                      type="button"
+                      disabled={samplingVoice || !project.ttsVoice}
+                      onClick={() => void handlePlaySelectedVoiceSample()}
+                      title="Putar contoh suara narator terpilih"
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                        isPlayingSample
+                          ? 'border-amber-500/60 bg-amber-950/40 text-amber-200'
+                          : 'border-[#242938] bg-[#181C27] text-slate-200 hover:border-[#6366F1]/60 hover:text-white'
+                      } disabled:opacity-40`}
+                    >
+                      {samplingVoice ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : isPlayingSample ? (
+                        <Square className="h-3 w-3 fill-amber-300" />
+                      ) : (
+                        <Volume2 className="h-3 w-3 text-indigo-300" />
+                      )}
+                      <span>{isPlayingSample ? 'Stop' : 'Contoh'}</span>
+                    </button>
+                  );
+                })()}
+              </div>
             </div>
+
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                Gaya Narasi / Voiceover
-              </label>
+              <label className="mb-1 block text-[11px] text-slate-400">Gaya Narasi</label>
               <select
                 value={project.ttsStyle || 'serius'}
                 onChange={(e) =>
                   onUpdateProject({ ttsStyle: e.target.value as NarrationStyleId })
                 }
                 aria-label="Gaya Narasi Voiceover"
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                className="h-8 w-full rounded border border-[#242938] bg-[#090B10] px-2.5 text-xs text-slate-100 focus:border-[#6366F1] focus:outline-none"
               >
                 {NARRATION_STYLES.map((st) => (
                   <option key={st.id} value={st.id}>
@@ -1477,74 +1564,225 @@ export function SceneRail({
                 {getNarrationStyle(project.ttsStyle).shortDesc}
               </p>
             </div>
+
+            <DownloadedNarratorPicker
+              compact
+              currentProvider={project.ttsProvider}
+              currentVoice={project.ttsVoice}
+              onSelectVoice={(provider, voice) =>
+                onUpdateProject({ ttsProvider: provider, ttsVoice: voice })
+              }
+              onApplySavedNarration={onApplySavedNarration}
+              onOpenManualSplit={
+                onOpenManualSplit
+                  ? (entry) =>
+                      onOpenManualSplit({
+                        audioUrl: entry.audioUrl,
+                        cacheKey: entry.key,
+                      })
+                  : undefined
+              }
+            />
           </div>
 
-          <div className="space-y-2 rounded border border-slate-800 bg-slate-950/70 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span className="font-semibold text-slate-200">Suara per Adegan</span>
-              <div className="flex flex-wrap items-center gap-1">
-                {onBatchGenerateAllTts && (
-                  <>
+          {/* Bagian 2: Aksi Massal Batch & Split */}
+          {(() => {
+            const narratedScenes = scenes.filter((s) => Boolean(s.narrationText?.trim()));
+            const filledCount = narratedScenes.filter((s) => Boolean(s.audio?.src)).length;
+            const missingCount = Math.max(0, narratedScenes.length - filledCount);
+            return (
+              <div className="space-y-2 px-3.5 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-200">
+                    Unduh &amp; Sinkron Batch
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-slate-400">
+                    {filledCount}/{narratedScenes.length} terisi
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {onBatchGenerateAllTts && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyMessage)}
+                        onClick={() => onBatchGenerateAllTts(false)}
+                        title="Buat seluruh adegan bernarasi dalam 1 request batch lalu pecah sinkron"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded bg-[#6366F1] px-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#4F46E5] disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <Mic className="h-3 w-3 shrink-0" />
+                        <span>1-Batch Full</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyMessage)}
+                        onClick={() => onBatchGenerateAllTts(true)}
+                        title="Hanya mengunduh adegan yang suaranya masih kosong dalam 1 batch"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-slate-200 transition-colors hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <span>
+                          Unduh Kosong{missingCount > 0 ? ` (${missingCount})` : ''}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                  {onOpenManualSplit && (
                     <button
                       type="button"
                       disabled={Boolean(busyMessage)}
-                      onClick={() => onBatchGenerateAllTts(true)}
-                      className="rounded bg-[#6366F1] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#4F46E5] disabled:opacity-40 whitespace-nowrap"
+                      onClick={() => onOpenManualSplit()}
+                      title="Potong manual audio batch atau unggahan ke adegan & subtitle"
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-amber-200 transition-colors hover:border-amber-500/50 disabled:opacity-40 whitespace-nowrap"
                     >
-                      Generate Semua TTS
+                      <Scissors className="h-3 w-3 shrink-0" />
+                      <span>Split Manual</span>
                     </button>
+                  )}
+                  {onSyncAllScenesWithTts && (
                     <button
                       type="button"
                       disabled={Boolean(busyMessage)}
-                      onClick={() => onBatchGenerateAllTts(false)}
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+                      onClick={onSyncAllScenesWithTts}
+                      title="Sinkronkan subtitle & shot seluruh adegan mengikuti audio VO"
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[11px] font-medium text-emerald-300 transition-colors hover:border-emerald-500/50 disabled:opacity-40 whitespace-nowrap"
                     >
-                      Ulangi Semua
+                      <span>Sinkron Semua</span>
                     </button>
-                  </>
-                )}
-                {onSyncAllScenesWithTts && (
-                  <button
-                    type="button"
-                    disabled={Boolean(busyMessage)}
-                    onClick={onSyncAllScenesWithTts}
-                    className="rounded border border-emerald-700/60 bg-emerald-950/50 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40 whitespace-nowrap"
-                  >
-                    Sinkron Semua Sub & Shot
-                  </button>
-                )}
-              </div>
-            </div>
-            <p className="text-[10px] text-slate-500">
-              Putar atau hasilkan suara narasi untuk tiap adegan dengan pengaturan suara proyek.
-            </p>
-            <div className="space-y-2">
-              {scenes.map((sc, i) => (
-                <div key={sc.id} className="rounded border border-slate-700 bg-slate-900/60 p-2">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-slate-200">
-                      Adegan {i + 1}{sc.title ? ` — ${sc.title}` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={Boolean(busyMessage)}
-                      onClick={() => onGenerateTtsForScene?.(sc.id)}
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-                    >
-                      Generate
-                    </button>
-                  </div>
-                  {sc.audio?.src ? (
-                    <audio controls src={sc.audio.src} className="h-8 w-full" />
-                  ) : (
-                    <p className="text-[10px] text-slate-500">Belum ada audio.</p>
                   )}
                 </div>
-              ))}
+              </div>
+            );
+          })()}
+
+          {/* Bagian 3: Daftar Audio per Adegan */}
+          <div className="space-y-2 px-3.5 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-200">Suara per Adegan</span>
+              <span className="text-[10px] text-slate-500">1 suara aktif</span>
+            </div>
+
+            <div className="divide-y divide-[#242938] rounded-md border border-[#242938] bg-[#0B0D12]">
+              {scenes.map((sc, i) => {
+                const previewKey = `rail-scene:${sc.id}`;
+                const isScenePlaying = activePreviewId === previewKey;
+                const isActive = i === activeSceneIndex;
+                const hasAudio = Boolean(sc.audio?.src);
+                return (
+                  <div
+                    key={sc.id}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-2 transition-colors ${
+                      isActive ? 'bg-[#161A26]' : 'hover:bg-[#121520]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectScene(i)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="truncate text-[11px] font-medium text-slate-200">
+                        {i + 1}. {sc.title || `Adegan ${i + 1}`}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-500">
+                        {hasAudio
+                          ? `${(sc.audio.durationSec || sc.durationSec).toFixed(1)}s · ${sc.audio.voice || project.ttsVoice}`
+                          : 'Belum ada suara'}
+                      </p>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {hasAudio && (
+                        <button
+                          type="button"
+                          onClick={() => playSingleAudioUrl(previewKey, sc.audio.src!)}
+                          title={
+                            isScenePlaying
+                              ? 'Hentikan pratinjau suara adegan ini'
+                              : 'Putar suara adegan ini'
+                          }
+                          className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[10px] font-medium whitespace-nowrap ${
+                            isScenePlaying
+                              ? 'border-amber-500/60 bg-amber-950/40 text-amber-200'
+                              : 'border-[#242938] bg-[#181C27] text-slate-200 hover:border-[#6366F1]/60'
+                          }`}
+                        >
+                          {isScenePlaying ? (
+                            <>
+                              <Square className="h-2.5 w-2.5 fill-amber-300" />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-2.5 w-2.5 text-indigo-300" />
+                              <span>Putar</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={Boolean(busyMessage) || !sc.narrationText?.trim()}
+                        onClick={() => onGenerateTtsForScene?.(sc.id)}
+                        title={
+                          hasAudio
+                            ? 'Buat ulang suara TTS adegan ini'
+                            : 'Unduh suara TTS adegan ini'
+                        }
+                        className="inline-flex h-7 items-center rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-[#6366F1]/60 hover:text-white disabled:opacity-40 whitespace-nowrap"
+                      >
+                        {hasAudio ? 'Ulang' : 'Buat'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-          <div className="px-1 pb-2">
-            <TtsCachePanel />
+
+          {/* Bagian 4: Cache Server (Dapat Dilipat agar Tab Tetap Ringkas) */}
+          <div className="px-3.5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setNarrationCacheOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 py-1 text-left text-[11px] font-medium text-slate-300 hover:text-white"
+            >
+              <span className="flex items-center gap-1.5">
+                <HardDrive className="h-3.5 w-3.5 text-indigo-300" />
+                <span>Kelola Cache Suara Server</span>
+              </span>
+              {narrationCacheOpen ? (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+              )}
+            </button>
+
+            {narrationCacheOpen && (
+              <div className="mt-2.5">
+                <TtsCachePanel
+                  embedded
+                  currentProvider={project.ttsProvider}
+                  currentVoice={project.ttsVoice}
+                  onSelectNarratorVoice={(provider, voice) =>
+                    onUpdateProject({ ttsProvider: provider, ttsVoice: voice })
+                  }
+                  onApplyEntryToActiveScene={
+                    onApplyCachedAudioToScene && scenes[activeSceneIndex]
+                      ? (entry) => onApplyCachedAudioToScene(scenes[activeSceneIndex].id, entry)
+                      : undefined
+                  }
+                  onOpenManualSplit={
+                    onOpenManualSplit
+                      ? (entry) =>
+                          onOpenManualSplit({
+                            audioUrl: entry.audioUrl,
+                            cacheKey: entry.key,
+                          })
+                      : undefined
+                  }
+                />
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1838,51 +2076,104 @@ export function SceneRail({
               {project.audioSettings?.masterVoSrc && (
                 <div className="rounded border border-[#242938] bg-[#181C27] p-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-semibold text-indigo-300">Suara Master (Full)</p>
-                    <button
-                      type="button"
-                      onClick={() => masterAudioRef.current?.play().catch(() => {})}
-                      className="rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
-                    >
-                      Putar
-                    </button>
-                  </div>
-                  <audio ref={masterAudioRef} controls src={project.audioSettings.masterVoSrc} className="h-8 w-full" />
-                </div>
-              )}
-              {scenes.map((s, i) => (
-                <div key={s.id ?? i} className="rounded border border-[#242938] bg-[#181C27] p-3">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-semibold text-indigo-300">
-                      Adegan {i + 1}{s.title ? ` — ${s.title}` : ''}
-                    </p>
-                    {s.audio?.src && (
+                    <p className="text-[11px] font-semibold text-indigo-300">Suara Master / Batch (Full)</p>
+                    <div className="flex items-center gap-1.5">
+                      {onOpenManualSplit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFullNarrationOpen(false);
+                            onOpenManualSplit({
+                              audioUrl: project.audioSettings.masterVoSrc || undefined,
+                              cacheKey: project.audioSettings.masterVoBatchCacheKey || undefined,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-amber-600/60 bg-amber-950/40 px-2 py-1 text-[10px] font-medium text-amber-200 hover:bg-amber-900/50"
+                        >
+                          <Scissors className="h-3 w-3" />
+                          <span>Split Manual</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => sceneAudioRefs.current[s.id]?.play().catch(() => {})}
+                        onClick={() => {
+                          const el = masterAudioRef.current;
+                          if (!el) return;
+                          if (!el.paused) {
+                            el.pause();
+                          } else {
+                            registerSingleAudioElement('modal-master-vo', el);
+                            el.play().catch(() => {});
+                          }
+                        }}
                         className="rounded border border-[#242938] bg-[#090B10] px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-800"
                       >
-                        Putar
+                        {activePreviewId === 'modal-master-vo' ? 'Stop' : 'Putar'}
                       </button>
+                    </div>
+                  </div>
+                  <audio
+                    ref={masterAudioRef}
+                    controls
+                    src={project.audioSettings.masterVoSrc}
+                    data-preview-id="modal-master-vo"
+                    onPlay={(e) => registerSingleAudioElement('modal-master-vo', e.currentTarget)}
+                    className="h-8 w-full"
+                  />
+                </div>
+              )}
+              {scenes.map((s, i) => {
+                const modalSceneId = `modal-scene-vo:${s.id}`;
+                const isModalScenePlaying = activePreviewId === modalSceneId;
+                return (
+                  <div key={s.id ?? i} className="rounded border border-[#242938] bg-[#181C27] p-3">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-indigo-300">
+                        Adegan {i + 1}{s.title ? ` — ${s.title}` : ''}
+                      </p>
+                      {s.audio?.src && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const el = sceneAudioRefs.current[s.id];
+                            if (!el) return;
+                            if (!el.paused) {
+                              el.pause();
+                            } else {
+                              registerSingleAudioElement(modalSceneId, el);
+                              el.play().catch(() => {});
+                            }
+                          }}
+                          className={`rounded border px-2 py-1 text-[10px] font-medium ${
+                            isModalScenePlaying
+                              ? 'border-amber-500/60 bg-amber-950/40 text-amber-200'
+                              : 'border-[#242938] bg-[#090B10] text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          {isModalScenePlaying ? 'Stop' : 'Putar'}
+                        </button>
+                      )}
+                    </div>
+                    <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-100">
+                      {(s.narrationText ?? '').trim() || '— (belum ada narasi) —'}
+                    </p>
+                    {s.audio?.src ? (
+                      <audio
+                        ref={(el) => {
+                          sceneAudioRefs.current[s.id] = el;
+                        }}
+                        controls
+                        src={s.audio.src}
+                        data-preview-id={modalSceneId}
+                        onPlay={(e) => registerSingleAudioElement(modalSceneId, e.currentTarget)}
+                        className="mt-2 h-8 w-full"
+                      />
+                    ) : (
+                      <p className="mt-2 text-[10px] text-slate-500">Belum ada audio.</p>
                     )}
                   </div>
-                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-100">
-                    {(s.narrationText ?? '').trim() || '— (belum ada narasi) —'}
-                  </p>
-                  {s.audio?.src ? (
-                    <audio
-                      ref={(el) => {
-                        sceneAudioRefs.current[s.id] = el;
-                      }}
-                      controls
-                      src={s.audio.src}
-                      className="mt-2 h-8 w-full"
-                    />
-                  ) : (
-                    <p className="mt-2 text-[10px] text-slate-500">Belum ada audio.</p>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-[#242938] px-4 py-3">
               <span className="text-[11px] text-slate-400">

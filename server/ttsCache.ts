@@ -20,9 +20,18 @@ export interface TtsCacheIdentity {
   stylePrompt?: string;
 }
 
+export interface TtsBatchSegmentMeta {
+  sceneId: string;
+  title?: string;
+  text: string;
+  startSec: number;
+  endSec: number;
+}
+
 export interface TtsCacheEntry {
   key: string;
   file: string;
+  audioUrl?: string;
   provider: TtsProviderId;
   voice: string;
   text: string;
@@ -34,6 +43,9 @@ export interface TtsCacheEntry {
   projectId: string;
   sceneId: string;
   wordTimings?: Array<{ word: string; start: number; end: number }>;
+  isBatch?: boolean;
+  sceneCount?: number;
+  batchSegments?: TtsBatchSegmentMeta[];
 }
 
 export interface TtsCacheSummary {
@@ -47,6 +59,10 @@ function ensureCacheDir() {
 
 function cacheFilePath(file: string): string {
   return path.resolve(TTS_CACHE_DIR, path.basename(file));
+}
+
+function buildCacheAudioUrl(key: string): string {
+  return `/api/tts/cache/${encodeURIComponent(key)}/audio`;
 }
 
 function readEntries(): TtsCacheEntry[] {
@@ -91,18 +107,34 @@ export function computeTtsCacheKey(identity: TtsCacheIdentity): string {
     .slice(0, 40);
 }
 
-export function findTtsCacheEntry(
-  identity: TtsCacheIdentity
-): TtsCacheEntry | null {
-  const key = computeTtsCacheKey(identity);
+export function getTtsCacheAudioPathByKey(key: string): string | null {
+  if (!CACHE_KEY_PATTERN.test(String(key || ''))) return null;
+  const entry = readEntries().find((item) => item.key === key);
+  if (!entry) return null;
+  const resolved = cacheFilePath(entry.file);
+  if (!resolved.startsWith(TTS_CACHE_DIR + path.sep) || !fs.existsSync(resolved)) {
+    return null;
+  }
+  return resolved;
+}
+
+export function findTtsCacheEntryByKey(key: string): TtsCacheEntry | null {
+  if (!CACHE_KEY_PATTERN.test(String(key || ''))) return null;
   const entry = readEntries().find((item) => item.key === key);
   if (!entry) return null;
   try {
     entry.bytes = fs.statSync(cacheFilePath(entry.file)).size;
+    entry.audioUrl = buildCacheAudioUrl(entry.key);
     return entry;
   } catch {
     return null;
   }
+}
+
+export function findTtsCacheEntry(
+  identity: TtsCacheIdentity
+): TtsCacheEntry | null {
+  return findTtsCacheEntryByKey(computeTtsCacheKey(identity));
 }
 
 export function touchTtsCacheEntry(key: string) {
@@ -113,6 +145,22 @@ export function touchTtsCacheEntry(key: string) {
   writeEntries(entries);
 }
 
+export function updateTtsCacheBatchSegments(
+  key: string,
+  batchSegments: TtsBatchSegmentMeta[]
+): TtsCacheEntry | null {
+  if (!CACHE_KEY_PATTERN.test(String(key || ''))) return null;
+  const entries = readEntries();
+  const entry = entries.find((item) => item.key === key);
+  if (!entry) return null;
+  entry.isBatch = true;
+  entry.sceneCount = batchSegments.length;
+  entry.batchSegments = batchSegments;
+  entry.lastUsedAt = new Date().toISOString();
+  writeEntries(entries);
+  return { ...entry, audioUrl: buildCacheAudioUrl(entry.key) };
+}
+
 export function storeTtsCacheEntry(input: {
   identity: TtsCacheIdentity;
   projectId: string;
@@ -120,6 +168,9 @@ export function storeTtsCacheEntry(input: {
   sourcePath: string;
   durationSec: number;
   wordTimings?: Array<{ word: string; start: number; end: number }>;
+  isBatch?: boolean;
+  sceneCount?: number;
+  batchSegments?: TtsBatchSegmentMeta[];
 }): TtsCacheEntry {
   ensureCacheDir();
   const key = computeTtsCacheKey(input.identity);
@@ -139,6 +190,7 @@ export function storeTtsCacheEntry(input: {
   const entry: TtsCacheEntry = {
     key,
     file,
+    audioUrl: buildCacheAudioUrl(key),
     provider: input.identity.provider,
     voice: input.identity.voice,
     text: input.identity.text.trim(),
@@ -150,6 +202,9 @@ export function storeTtsCacheEntry(input: {
     projectId: input.projectId,
     sceneId: input.sceneId,
     wordTimings: input.wordTimings,
+    ...(input.isBatch ? { isBatch: true } : {}),
+    ...(typeof input.sceneCount === 'number' ? { sceneCount: input.sceneCount } : {}),
+    ...(Array.isArray(input.batchSegments) ? { batchSegments: input.batchSegments } : {}),
   };
 
   const rest = readEntries().filter((item) => item.key !== key);
@@ -163,7 +218,7 @@ export async function materializeTtsCacheEntry(
   entry: TtsCacheEntry,
   projectId: string,
   sceneId: string
-): Promise<{ audioUrl: string; durationSec: number; filename: string }> {
+): Promise<{ audioUrl: string; filePath: string; durationSec: number; filename: string }> {
   const source = cacheFilePath(entry.file);
   const dir = getProjectMediaDir(projectId);
   const safeScene =
@@ -190,6 +245,7 @@ export async function materializeTtsCacheEntry(
     audioUrl: `/api/media/${encodeURIComponent(projectId)}/${encodeURIComponent(
       filename
     )}`,
+    filePath: target,
     durationSec,
     filename,
   };
@@ -201,10 +257,15 @@ export function listTtsCache(): {
 } {
   const entries = readEntries()
     .map((entry) => {
+      const audioUrl = buildCacheAudioUrl(entry.key);
       try {
-        return { ...entry, bytes: fs.statSync(cacheFilePath(entry.file)).size };
+        return {
+          ...entry,
+          audioUrl,
+          bytes: fs.statSync(cacheFilePath(entry.file)).size,
+        };
       } catch {
-        return entry;
+        return { ...entry, audioUrl };
       }
     })
     .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));

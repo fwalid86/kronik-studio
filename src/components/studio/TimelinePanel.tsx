@@ -53,6 +53,7 @@ import {
   snapTimelineClipRange,
   snapTimelinePoint,
 } from '../../shared/objectTimeline';
+import { registerSingleAudioElement } from '../../utils/singleAudioPreview';
 
 function AudioClipWaveform({ src }: { src?: string }) {
   const peaks = useAudioWaveform(src, 72);
@@ -1564,7 +1565,12 @@ export function TimelinePanel({
                 loop={narrationLoop}
                 preload="metadata"
                 className="hidden"
-                onPlay={() => setMainNarrationPlaying(true)}
+                onPlay={(e) => {
+                  registerSingleAudioElement('timeline-main-narration', e.currentTarget, () =>
+                    setMainNarrationPlaying(false)
+                  );
+                  setMainNarrationPlaying(true);
+                }}
                 onPause={() => setMainNarrationPlaying(false)}
                 onEnded={() => setMainNarrationPlaying(false)}
               />

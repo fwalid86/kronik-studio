@@ -28,10 +28,12 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Scissors,
   Search,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Square,
   Strikethrough,
   Trash2,
   Type,
@@ -116,6 +118,13 @@ import {
   PRESENTATION_SHAPE_PRESETS,
   SHAPE_PRESET_CATEGORIES,
 } from '../../shared/presentationShapes';
+import { DownloadedNarratorPicker } from './DownloadedNarratorPicker';
+import type { TtsCacheEntryInfo } from '../../utils/studioApi';
+import {
+  playSingleAudioUrl,
+  registerSingleAudioElement,
+  useSingleAudioPreviewId,
+} from '../../utils/singleAudioPreview';
 
 /** Dropdown kecil untuk memasukkan objek ke grup objek adegan. */
 function GroupAssignment({
@@ -737,6 +746,10 @@ interface InspectorPanelProps {
   onCollapseSidebar?: () => void;
   focusAnimationNonce?: number;
   focusPropertiesNonce?: number;
+  onOpenManualAudioSplit?: (opts?: { audioUrl?: string; cacheKey?: string }) => void;
+  onBatchGenerateTts?: (onlyMissing?: boolean) => void;
+  onApplyCachedAudioToScene?: (sceneId: string, entry: TtsCacheEntryInfo) => Promise<void> | void;
+  onApplySavedNarration?: (entry: TtsCacheEntryInfo) => Promise<void> | void;
 }
 
 type SelectionKind = 'scene' | 'layer' | 'text' | 'subtitle' | 'audio' | 'shape' | 'group';
@@ -858,10 +871,15 @@ export function InspectorPanel({
   onCollapseSidebar,
   focusAnimationNonce,
   focusPropertiesNonce,
+  onOpenManualAudioSplit,
+  onBatchGenerateTts,
+  onApplyCachedAudioToScene: _onApplyCachedAudioToScene,
+  onApplySavedNarration,
 }: InspectorPanelProps) {
   const [customAiPrompt, setCustomAiPrompt] = useState('');
   const [narrationSplitOpen, setNarrationSplitOpen] = useState(false);
   const narrationRef = useRef<HTMLTextAreaElement | null>(null);
+  const activeAudioPreviewId = useSingleAudioPreviewId();
 
   const [playTime, setPlayTime] = useState(localTimeSec);
   useEffect(() => {
@@ -1457,6 +1475,18 @@ export function InspectorPanel({
                         <span>Sinkron Sub & Shot</span>
                       </button>
                     )}
+                    {onOpenManualAudioSplit && (
+                      <button
+                        type="button"
+                        disabled={Boolean(busyMessage)}
+                        onClick={() => onOpenManualAudioSplit()}
+                        title="Pecah audio master/cache menjadi potongan VO per adegan secara manual"
+                        className="inline-flex h-6 items-center gap-1 rounded border border-amber-500/40 bg-amber-950/30 px-2 text-[10px] font-medium text-amber-200 transition-colors hover:bg-amber-950/50 disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <Scissors className="h-3 w-3" />
+                        <span>Split Suara</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={Boolean(busyMessage) || !scene.narrationText?.trim()}
@@ -1497,15 +1527,93 @@ export function InspectorPanel({
                   placeholder="Tulis narasi voiceover untuk adegan ini..."
                   className="w-full rounded border border-[#242938] bg-[#090B10] px-2.5 py-2 text-xs leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-[#6366F1] focus:outline-none"
                 />
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
-                  <span className="font-mono tabular-nums">
-                    {scene.audio?.src
-                      ? `Audio VO aktif · ${scene.audio.durationSec.toFixed(1)}s`
-                      : 'Belum ada audio VO'}
-                  </span>
-                  <span className="font-mono tabular-nums">
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {scene.audio?.src && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playSingleAudioUrl(`inspector-scene-vo:${scene.id}`, scene.audio.src!)
+                        }
+                        title={
+                          activeAudioPreviewId === `inspector-scene-vo:${scene.id}`
+                            ? 'Hentikan preview suara adegan'
+                            : 'Putar preview suara adegan ini'
+                        }
+                        className={`inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[10px] font-medium whitespace-nowrap ${
+                          activeAudioPreviewId === `inspector-scene-vo:${scene.id}`
+                            ? 'border-amber-500/60 bg-amber-950/40 text-amber-200'
+                            : 'border-[#242938] bg-[#181C27] text-slate-200 hover:border-indigo-500/60'
+                        }`}
+                      >
+                        {activeAudioPreviewId === `inspector-scene-vo:${scene.id}` ? (
+                          <>
+                            <Square className="h-2.5 w-2.5 fill-amber-300" />
+                            <span>Stop</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-2.5 w-2.5 text-indigo-300" />
+                            <span>Putar</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <span className="truncate font-mono tabular-nums">
+                      {scene.audio?.src
+                        ? `Audio VO aktif · ${scene.audio.durationSec.toFixed(1)}s`
+                        : 'Belum ada audio VO'}
+                    </span>
+                  </div>
+                  <span className="font-mono tabular-nums shrink-0">
                     {scene.narrationText.length} karakter
                   </span>
+                </div>
+
+                {onBatchGenerateTts && (
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMessage)}
+                      onClick={() => onBatchGenerateTts(false)}
+                      title="Buat narasi seluruh adegan bernarasi dalam 1-batch request TTS"
+                      className="inline-flex h-7 items-center justify-center gap-1 rounded border border-indigo-500/40 bg-indigo-950/35 px-2 text-[10px] font-medium text-indigo-100 hover:bg-indigo-900/50 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Mic className="h-3 w-3 text-indigo-300" />
+                      <span>1-Batch Full</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMessage)}
+                      onClick={() => onBatchGenerateTts(true)}
+                      title="Hanya unduh suara TTS untuk adegan yang masih kosong dalam 1 batch"
+                      className="inline-flex h-7 items-center justify-center gap-1 rounded border border-[#242938] bg-[#181C27] px-2 text-[10px] font-medium text-slate-200 hover:border-indigo-500/60 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Mic className="h-3 w-3 text-slate-400" />
+                      <span>Unduh Kosong Saja</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-2">
+                  <DownloadedNarratorPicker
+                    compact
+                    currentProvider={project.ttsProvider}
+                    currentVoice={project.ttsVoice}
+                    onSelectVoice={(provider, voice) =>
+                      onUpdateProject({ ttsProvider: provider, ttsVoice: voice })
+                    }
+                    onApplySavedNarration={onApplySavedNarration}
+                    onOpenManualSplit={
+                      onOpenManualAudioSplit
+                        ? (entry) =>
+                            onOpenManualAudioSplit({
+                              audioUrl: entry.audioUrl,
+                              cacheKey: entry.key,
+                            })
+                        : undefined
+                    }
+                  />
                 </div>
               </InspectorSection>
 
@@ -5414,7 +5522,12 @@ export function InspectorPanel({
                     src={scene.audio.src}
                     loop
                     onEnded={() => setNarrationPlaying(false)}
-                    onPlay={() => setNarrationPlaying(true)}
+                    onPlay={(e) => {
+                      registerSingleAudioElement('inspector-split-audio', e.currentTarget, () =>
+                        setNarrationPlaying(false)
+                      );
+                      setNarrationPlaying(true);
+                    }}
                     onPause={() => setNarrationPlaying(false)}
                     preload="metadata"
                     className="hidden"

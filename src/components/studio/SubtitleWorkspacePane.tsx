@@ -34,6 +34,7 @@ import {
   setSubtitleCueClipboard,
   SUBTITLE_SAFE_ZONE_PRESETS,
 } from '../../utils/subtitleWorkspaceHelpers';
+import { registerSingleAudioElement } from '../../utils/singleAudioPreview';
 
 interface SubtitleWorkspacePaneProps {
   project: ComicProject;
@@ -1339,7 +1340,12 @@ export function SubtitleWorkspacePane({
                     src={scene.audio.src}
                     loop
                     onEnded={() => setNarrationPlaying(false)}
-                    onPlay={() => setNarrationPlaying(true)}
+                    onPlay={(e) => {
+                      registerSingleAudioElement('subtitle-pane-narration', e.currentTarget, () =>
+                        setNarrationPlaying(false)
+                      );
+                      setNarrationPlaying(true);
+                    }}
                     onPause={() => setNarrationPlaying(false)}
                     preload="metadata"
                     className="hidden"
